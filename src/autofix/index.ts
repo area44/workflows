@@ -9,7 +9,7 @@ import type {
 } from "@/autofix/types";
 
 import { ExecutionEngine } from "@/autofix/engine";
-import { collectErrors, isCancellation } from "@/autofix/exec";
+import { collectErrors, isCancellation, TaskCancelledError } from "@/autofix/exec";
 import { planExecution } from "@/autofix/planner/index";
 import { installAndExecuteJsTasks, resolveJsPm } from "@/autofix/providers/javascript";
 import { installPythonDependencies } from "@/autofix/providers/python";
@@ -94,6 +94,18 @@ export interface RunOptions {
 }
 
 export async function run(cwd: string = process.cwd(), options: RunOptions = {}): Promise<void> {
+  // If cancellation was requested before execution began, do no work at all: skip environment
+  // inspection, planning, provider detection, and every provider lifecycle (dependency setup,
+  // task execution). Report the cancellation as a failure (never as success).
+  if (options.signal?.aborted) {
+    const message = new TaskCancelledError("autofix", "run").message;
+    core.setFailed(`Failed to run scripts: ${message}`);
+    if (process.env.NODE_ENV !== "test") {
+      process.exit(1);
+    }
+    return;
+  }
+
   const context = buildProjectContext(cwd);
 
   // Informational: surface when the project has no JavaScript component, since the JS
@@ -147,11 +159,11 @@ export async function run(cwd: string = process.cwd(), options: RunOptions = {})
 
   // Tasks without an owning provider (standalone adapters) execute generically after providers,
   // unless cancellation already stopped the run.
-  const standaloneTasks = tasksByProvider.get("") ?? [];
-  if (!cancelled && standaloneTasks.length > 0) {
-    const standaloneErrors = collectErrors(await engine.executeTasks(standaloneTasks));
-    errors.push(...standaloneErrors);
-    cancelled = standaloneErrors.some(isCancellation);
+  if (!cancelled) {
+    const standaloneTasks = tasksByProvider.get("") ?? [];
+    if (standaloneTasks.length > 0) {
+      errors.push(...collectErrors(await engine.executeTasks(standaloneTasks)));
+    }
   }
 
   if (errors.length > 0) {

@@ -42,9 +42,9 @@ export interface ExecutionTask {
    * Optional custom error message formatter for non-zero exit codes.
    * Receives the display command and exit code; returns the message to surface.
    *
-   * The returned message is surfaced verbatim (the engine does not prepend the task id) so
-   * adapters can provide fully actionable, tool-specific diagnostics. Adapters that include the
-   * command in their message should not rely on the engine to add it back.
+   * The returned message is prefixed with `Task "<id>": ` by the engine so the failing task is
+   * always identifiable, then surfaced verbatim. Adapters should include the command in their
+   * message (the prefix intentionally does not duplicate it).
    */
   formatFailure?: (displayCmd: string, exitCode: number) => string;
   /**

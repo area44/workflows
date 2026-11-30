@@ -34,13 +34,15 @@ function withTaskContext(task: ExecutionTask, error: Error): Error {
 }
 
 /**
- * Builds the failure message for a non-zero exit. The default includes task id, command, and exit
- * code. An adapter-provided `formatFailure` is surfaced verbatim so tool-specific diagnostics are
- * preserved without the engine duplicating the command name.
+ * Builds the failure message for a non-zero exit. Both paths carry the task id so the failing task
+ * is always identifiable; neither duplicates the command name.
+ * - Default: `Task "<id>" (<command>) failed with exit code <n>.` (the command appears here).
+ * - Adapter `formatFailure`: prefixed with `Task "<id>": ` and otherwise surfaced verbatim, so the
+ *   adapter's tool-specific text (which already names the command) is preserved without duplication.
  */
 function formatFailureMessage(task: ExecutionTask, displayCmd: string, exitCode: number): string {
   if (task.formatFailure) {
-    return task.formatFailure(displayCmd, exitCode);
+    return `Task "${task.id}": ${task.formatFailure(displayCmd, exitCode)}`;
   }
   return `Task "${task.id}" (${displayCmd}) failed with exit code ${exitCode}.`;
 }

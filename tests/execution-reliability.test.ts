@@ -11,7 +11,9 @@ import type { ExecutionTask, LanguageProvider } from "@/autofix/types";
 import { ExecutionEngine } from "@/autofix/engine";
 import {
   collectErrors,
+  DEFAULT_TERMINATION_GRACE_MS,
   isCancellation,
+  runControlledCommand,
   TaskCancelledError,
   TaskTimeoutError,
   validateTaskTimeout,
@@ -150,7 +152,7 @@ describe("ExecutionEngine failure-path reliability", () => {
       expect(core.info).toHaveBeenCalledWith("Executing: eslint --fix .");
     });
 
-    it("uses a task's custom formatFailure message verbatim for non-zero exits", async () => {
+    it("prefixes a task's custom formatFailure message with the task id", async () => {
       vi.mocked(exec.exec).mockResolvedValue(1);
       const engine = new ExecutionEngine("linux");
       const task = makeTask({
@@ -167,9 +169,12 @@ describe("ExecutionEngine failure-path reliability", () => {
       const results = await engine.executeTasks([task]);
 
       expect(results[0].exitCode).toBe(1);
+      // Task id is present for context; the adapter's actionable text is preserved and the
+      // command is not duplicated.
       expect(results[0].error?.message).toBe(
-        'Ruff command "ruff format ." failed. Check Python and Ruff configuration.',
+        'Task "ruff-format": Ruff command "ruff format ." failed. Check Python and Ruff configuration.',
       );
+      expect(results[0].error?.message.match(/ruff format/g)).toHaveLength(1);
     });
 
     it("records exit code 0 with no error on success", async () => {
@@ -313,8 +318,13 @@ describe("ExecutionEngine failure-path reliability", () => {
   const FIXTURE_SOURCE = `const fs = require("node:fs");
 const mode = process.argv[2] || "exit:0";
 const out = process.argv[3];
+const events = process.argv[4];
+const mark = (m) => { if (events) { try { fs.appendFileSync(events, m + "\\n"); } catch {} } };
 if (out) { try { fs.writeFileSync(out, String(process.pid)); } catch {} }
+mark(mode + ":start");
 if (mode === "loop") { setInterval(() => {}, 1000); return; }
+if (mode === "ignore-term") { process.on("SIGTERM", () => {}); setInterval(() => {}, 1000); return; }
+if (mode === "slow-die") { process.on("SIGTERM", () => { setTimeout(() => { mark("slow-die:term"); process.exit(1); }, 150); }); setInterval(() => {}, 1000); return; }
 if (mode.startsWith("exit:")) { setTimeout(() => process.exit(Number(mode.slice(5)) || 0), 15); return; }
 if (mode.startsWith("sleep:")) { setTimeout(() => process.exit(0), Number(mode.slice(6)) || 0); return; }
 process.exit(0);
@@ -347,6 +357,22 @@ process.exit(0);
     }
     const value = Number.parseInt(fs.readFileSync(pidFile, "utf8").trim(), 10);
     return Number.isNaN(value) ? null : value;
+  };
+
+  // Resolves once the child has written its PID (i.e. it has actually started), so a subsequent
+  // abort is guaranteed to land while the process is running rather than racing node startup.
+  const waitForPid = async (pidFile: string, timeoutMs = 3000): Promise<number> => {
+    const start = Date.now();
+    for (;;) {
+      const pid = readPid(pidFile);
+      if (pid !== null) {
+        return pid;
+      }
+      if (Date.now() - start > timeoutMs) {
+        throw new Error("child process did not write its pid in time");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
   };
 
   // Polls until the process is gone (process.kill(pid, 0) throws ESRCH once reaped).
@@ -482,6 +508,30 @@ process.exit(0);
         vi.useRealTimers();
       }
     });
+
+    it.skipIf(process.platform === "win32")(
+      "force-kills a process that ignores SIGTERM after the grace period",
+      async () => {
+        const pidFile = path.join(tempDir, "pid-stubborn.txt");
+        const fixture = writeFixture();
+        const result = await runControlledCommand(
+          "node",
+          [fixture, "ignore-term", pidFile],
+          os.tmpdir(),
+          () => process.execPath,
+          { timeoutMs: 100, terminationGraceMs: 100 },
+        );
+
+        expect(result.kind).toBe("timeout");
+        const pid = readPid(pidFile);
+        expect(pid).not.toBeNull();
+        // The stubborn process is actually gone (SIGKILL escalation worked), not still running.
+        expect(await waitForExit(pid as number)).toBe(true);
+        // The default grace constant is a positive, finite duration.
+        expect(Number.isFinite(DEFAULT_TERMINATION_GRACE_MS)).toBe(true);
+        expect(DEFAULT_TERMINATION_GRACE_MS).toBeGreaterThan(0);
+      },
+    );
   });
 
   describe("cancellation", () => {
@@ -512,15 +562,15 @@ process.exit(0);
       const controller = new AbortController();
       const engine = new ExecutionEngine("linux", { signal: controller.signal });
       const task = procTask("loop", pidFile, { id: "during", timeoutMs: 10000 });
-      setTimeout(() => controller.abort(), 80);
 
-      const results = await engine.executeTasks([task]);
+      const runPromise = engine.executeTasks([task]);
+      const pid = await waitForPid(pidFile); // ensure the child is actually running
+      controller.abort();
+      const results = await runPromise;
 
       expect(results[0].error).toBeInstanceOf(TaskCancelledError);
       expect(results[0].exitCode).not.toBe(0);
-      const pid = readPid(pidFile);
-      expect(pid).not.toBeNull();
-      expect(await waitForExit(pid as number)).toBe(true);
+      expect(await waitForExit(pid)).toBe(true);
     });
 
     it("prevents the next task from starting once cancelled between sequential tasks", async () => {
@@ -562,11 +612,13 @@ process.exit(0);
       const timeoutPid = path.join(tempDir, "pid-dist-timeout.txt");
 
       const cancelController = new AbortController();
-      setTimeout(() => cancelController.abort(), 50);
       const cancelEngine = new ExecutionEngine("linux", { signal: cancelController.signal });
-      const cancelResults = await cancelEngine.executeTasks([
+      const cancelRun = cancelEngine.executeTasks([
         procTask("loop", cancelPid, { id: "c", timeoutMs: 10000 }),
       ]);
+      await waitForPid(cancelPid);
+      cancelController.abort();
+      const cancelResults = await cancelRun;
 
       const timeoutEngine = new ExecutionEngine("linux");
       const timeoutResults = await timeoutEngine.executeTasks([
@@ -589,15 +641,15 @@ process.exit(0);
       expect(timeoutFirstResults[0].error).not.toBeInstanceOf(TaskCancelledError);
 
       // Cancellation fires first.
+      const cancelPid = path.join(tempDir, "pid-race2.txt");
       const cancelController = new AbortController();
-      setTimeout(() => cancelController.abort(), 40);
       const cancelFirst = new ExecutionEngine("linux", { signal: cancelController.signal });
-      const cancelFirstResults = await cancelFirst.executeTasks([
-        procTask("loop", path.join(tempDir, "pid-race2.txt"), {
-          id: "cf",
-          timeoutMs: 10000,
-        }),
+      const cancelRun = cancelFirst.executeTasks([
+        procTask("loop", cancelPid, { id: "cf", timeoutMs: 10000 }),
       ]);
+      await waitForPid(cancelPid);
+      cancelController.abort();
+      const cancelFirstResults = await cancelRun;
       expect(cancelFirstResults[0].error).toBeInstanceOf(TaskCancelledError);
       expect(cancelFirstResults[0].error).not.toBeInstanceOf(TaskTimeoutError);
       // Exactly one result is produced.
@@ -635,7 +687,67 @@ process.exit(0);
 
       expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
     });
+
+    it.skipIf(process.platform === "win32")(
+      "keeps the first termination cause when cancellation and timeout race",
+      async () => {
+        const pidFile = path.join(tempDir, "pid-cause.txt");
+        const fixture = writeFixture();
+        const controller = new AbortController();
+        // Cancellation fires first (~40ms); the timeout (~100ms) arrives while the process is
+        // still terminating (it ignores SIGTERM). The locked cause must remain "cancelled".
+        setTimeout(() => controller.abort(), 40);
+        const result = await runControlledCommand(
+          "node",
+          [fixture, "ignore-term", pidFile],
+          os.tmpdir(),
+          () => process.execPath,
+          { timeoutMs: 100, signal: controller.signal, terminationGraceMs: 120 },
+        );
+
+        expect(result.kind).toBe("cancelled");
+        const pid = readPid(pidFile);
+        expect(await waitForExit(pid as number)).toBe(true);
+      },
+    );
   });
+
+  it.skipIf(process.platform === "win32")(
+    "does not start the next task before the previous process has closed",
+    async () => {
+      const eventsFile = path.join(tempDir, "events.log");
+      const fixture = writeFixture();
+      // A signal forces the controlled path for both tasks; the first times out (its SIGTERM
+      // handler writes a marker, then it exits after a short delay), the second records its start.
+      const engine = new ExecutionEngine("linux", { signal: new AbortController().signal });
+      const tasks = [
+        makeTask({
+          id: "slow",
+          executable: process.execPath,
+          args: [fixture, "slow-die", "", eventsFile],
+          cwd: os.tmpdir(),
+          timeoutMs: 100,
+        }),
+        makeTask({
+          id: "next",
+          executable: process.execPath,
+          args: [fixture, "exit:0", "", eventsFile],
+          cwd: os.tmpdir(),
+        }),
+      ];
+
+      await engine.executeTasks(tasks);
+
+      const events = fs.readFileSync(eventsFile, "utf8");
+      const termIdx = events.indexOf("slow-die:term");
+      const nextIdx = events.indexOf("exit:0:start");
+      expect(termIdx).toBeGreaterThanOrEqual(0);
+      expect(nextIdx).toBeGreaterThanOrEqual(0);
+      // The engine waited for the first process to close (termination marker written) before
+      // launching the next task.
+      expect(termIdx).toBeLessThan(nextIdx);
+    },
+  );
 
   describe("orchestration stops on cancellation", () => {
     it("does not start subsequent providers after one reports cancellation", async () => {
@@ -682,6 +794,45 @@ process.exit(0);
         await run(tempDir, { signal: controller.signal });
 
         expect(secondRan).toBe(false);
+        expect(core.setFailed).toHaveBeenCalledWith(expect.stringContaining("was cancelled"));
+      } finally {
+        defaultRegistry.clear();
+        defaultRegistry.registerProvider(new PythonLanguageProvider());
+        defaultRegistry.registerProvider(new JavaScriptLanguageProvider());
+      }
+    });
+
+    it("runs no provider lifecycle when the signal is already aborted", async () => {
+      const controller = new AbortController();
+      controller.abort();
+      let detectCalled = false;
+      let runCalled = false;
+
+      class SpyProvider implements LanguageProvider {
+        public readonly id = "spy-provider";
+        public readonly name = "Spy Provider";
+        public detect(): boolean {
+          detectCalled = true;
+          return true;
+        }
+        public getAdapters(): [] {
+          return [];
+        }
+        public run(): Promise<Error[]> {
+          runCalled = true;
+          return Promise.resolve([]);
+        }
+      }
+
+      defaultRegistry.registerProvider(new SpyProvider());
+      try {
+        vi.mocked(exec.exec).mockResolvedValue(0);
+
+        await run(tempDir, { signal: controller.signal });
+
+        // Pre-aborted: neither detection nor any provider lifecycle runs.
+        expect(detectCalled).toBe(false);
+        expect(runCalled).toBe(false);
         expect(core.setFailed).toHaveBeenCalledWith(expect.stringContaining("was cancelled"));
       } finally {
         defaultRegistry.clear();

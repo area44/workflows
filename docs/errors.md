@@ -38,7 +38,7 @@ Each bundled entrypoint wraps its work in a top-level boundary:
 Two paths produce a non-zero-exit error, and they differ intentionally:
 
 - **Default formatting** (no `formatFailure`): `Task "<id>" (<command>) failed with exit code <n>.` — includes the task id, the command, and the exit code.
-- **Adapter-provided `task.formatFailure`**: surfaced **verbatim** so the adapter can emit richer, tool-specific diagnostics. Examples: Ruff emits `Ruff command "<command>" failed. Check Python and Ruff configuration.`; the JavaScript script adapter emits `Script "<name>" failed while executing "<command>".`. The engine does not prepend the task id to these messages, which avoids duplicating the command name that the adapter already includes. The task id is still available in the surrounding aggregated output and logs.
+- **Adapter-provided `task.formatFailure`**: prefixed with `Task "<id>": ` and otherwise surfaced verbatim, so the adapter can emit richer, tool-specific diagnostics while the failing task stays identifiable. The prefix intentionally does not repeat the command (the adapter message already names it). Examples: `Task "ruff-lint-fix": Ruff command "ruff check --fix ." failed. Check Python and Ruff configuration.`; `Task "script-fix": Script "fix" failed while executing "npm run fix".`.
 
 ### Resolution and launch failures
 
@@ -61,7 +61,7 @@ Both are opt-in and never applied by default, so existing workflows are unaffect
 
 ### Process termination and limitations
 
-Process termination uses Node's `child_process.spawn` with an `AbortSignal` (the default path uses `@actions/exec`, which has no termination API). On timeout or cancellation the child is killed and the engine waits for the `close` event before returning, so no orphaned process is left behind by the task itself. Only the **direct** child is terminated; if a tool spawns its own subprocesses that do not die with the parent, those descendants may outlive the task. Portable, safe process-tree termination is intentionally out of scope.
+Process termination uses Node's `child_process.spawn` with an `AbortSignal` (the default path uses `@actions/exec`, which has no termination API). On timeout or cancellation the child first receives the platform termination signal; if it does not exit within an internal grace period (default 1s) it is force-killed (`SIGKILL` on POSIX, `TerminateProcess` on Windows). The engine settles **only on the child `close` event** — never on the abort-induced `error` event — so a timed-out/cancelled process is fully reaped before the next task starts, and no orphaned process is left behind by the task itself. The first termination cause (timeout vs cancellation) is locked, so a race resolves deterministically. Only the **direct** child is terminated; if a tool spawns its own subprocesses that do not die with the parent, those descendants may outlive the task. Portable, safe process-tree termination is intentionally out of scope. Cancelling before `run()` starts any provider (a pre-aborted signal) skips provider detection and lifecycle entirely and reports the cancellation.
 
 ### Troubleshooting
 

@@ -248,7 +248,15 @@ export interface ControlledRunOptions {
   timeoutMs?: number;
   /** External cancellation signal. When aborted, the child process is terminated. */
   signal?: AbortSignal;
+  /**
+   * Internal grace period (ms) between the initial termination signal and a forced kill, used when
+   * a process ignores the initial signal. Defaults to {@link DEFAULT_TERMINATION_GRACE_MS}.
+   */
+  terminationGraceMs?: number;
 }
+
+/** Default grace period before escalating a termination to a forced kill. */
+export const DEFAULT_TERMINATION_GRACE_MS = 1000;
 
 /**
  * Discriminated outcome of a controlled run. `timeout` and `cancelled` are control-flow outcomes
@@ -259,18 +267,27 @@ export type ControlledRunResult =
   | { kind: "timeout"; exitCode: number }
   | { kind: "cancelled"; exitCode: number };
 
+/** The first termination cause wins; later signals never override it. */
+type TerminationCause = "timeout" | "cancelled";
+
 /**
  * Runs a command with optional timeout and cancellation, terminating the actual child process
  * (not merely abandoning the awaited promise) via `child_process.spawn`'s `AbortSignal` support.
  *
  * Lifecycle and cleanup guarantees:
  * - Resolution runs first; a resolution failure throws before any `Executing:` line is logged.
- * - A timeout or external abort triggers `AbortController.abort()`, which makes `spawn` terminate
- *   the child; the promise settles only once the process `close` (or abort `error`) fires.
- * - The timeout timer and the external abort listener are always removed on every settle path.
- * - A process that has already exited is never terminated (the timeout callback checks
- *   `child.exitCode`).
- * - Launch failures reject with the original error so callers keep the useful diagnostic.
+ * - The promise settles **only on the child `close` event** (or a handled termination failure),
+ *   never on the abort-induced `error` event — `close` fires once the process is actually reaped,
+ *   so sequential execution never advances while a prior process is still terminating.
+ * - The first termination cause (timeout vs cancellation) is locked; later signals do not
+ *   overwrite it, so races resolve deterministically.
+ * - On timeout/cancellation the child first receives the platform termination signal (via the
+ *   `AbortSignal`). If it does not exit within `terminationGraceMs`, it is force-killed
+ *   (`SIGKILL` on POSIX; `TerminateProcess` on Windows). The escalation timer is always cleared.
+ * - The timeout timer, escalation timer, and external abort listener are always removed on every
+ *   settle path. A process that has already exited is never terminated.
+ * - Launch failures (e.g. `ENOENT`, where no process starts and no `close` fires) reject with the
+ *   original error so callers keep the useful diagnostic.
  *
  * Limitation: only the direct child is terminated. If the executable spawns its own subprocesses
  * that do not die with the parent, those descendants may outlive the task. Portable, safe
@@ -287,6 +304,7 @@ export function runControlledCommand(
     logExecuting(displayExecutable, args);
 
     const { env, timeoutMs, signal } = options;
+    const graceMs = options.terminationGraceMs ?? DEFAULT_TERMINATION_GRACE_MS;
 
     // Cancellation requested before launch: never spawn.
     if (signal?.aborted) {
@@ -296,14 +314,19 @@ export function runControlledCommand(
     return new Promise<ControlledRunResult>((resolveResult, reject) => {
       const controller = new AbortController();
       let child: ReturnType<typeof spawn> | undefined;
-      let timedOut = false;
+      let cause: TerminationCause | undefined;
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let killTimer: ReturnType<typeof setTimeout> | undefined;
 
       const cleanup = (): void => {
         if (timer !== undefined) {
           clearTimeout(timer);
           timer = undefined;
+        }
+        if (killTimer !== undefined) {
+          clearTimeout(killTimer);
+          killTimer = undefined;
         }
         signal?.removeEventListener("abort", onExternalAbort);
       };
@@ -323,11 +346,33 @@ export function runControlledCommand(
         cleanup();
         reject(error);
       };
-      const onExternalAbort = (): void => {
-        if (settled) {
+      // Records the first termination cause and triggers termination. Idempotent: a second cause
+      // (e.g. a timeout arriving after cancellation) never overrides the first.
+      const terminate = (next: TerminationCause): void => {
+        if (settled || cause !== undefined) {
           return;
         }
+        cause = next;
         controller.abort();
+        // Escalate to a forced kill if the process ignores the initial termination signal.
+        if (killTimer === undefined) {
+          killTimer = setTimeout(() => {
+            killTimer = undefined;
+            if (settled || !child || child.exitCode !== null) {
+              return;
+            }
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // The process is already gone or cannot be killed; treat as a handled termination
+              // failure and settle with the locked cause rather than hanging.
+              settle({ kind: cause ?? "cancelled", exitCode: 1 });
+            }
+          }, graceMs);
+        }
+      };
+      const onExternalAbort = (): void => {
+        terminate("cancelled");
       };
 
       signal?.addEventListener("abort", onExternalAbort, { once: true });
@@ -338,15 +383,11 @@ export function runControlledCommand(
 
       if (timeoutMs !== undefined) {
         timer = setTimeout(() => {
-          if (settled) {
-            return;
-          }
           // The process already exited; let the close handler settle as a normal exit.
-          if (child && child.exitCode !== null) {
+          if (settled || (child && child.exitCode !== null)) {
             return;
           }
-          timedOut = true;
-          controller.abort();
+          terminate("timeout");
         }, timeoutMs);
       }
 
@@ -369,20 +410,21 @@ export function runControlledCommand(
       }
 
       child.on("error", (error) => {
-        // An abort-induced error is the expected consequence of timeout/cancellation.
+        // An abort-induced error is the expected consequence of termination; the process is still
+        // terminating, so wait for `close` instead of settling early. Genuine launch failures
+        // (no process started, no `close` will follow) reject immediately.
         if (controller.signal.aborted) {
-          settle({ kind: timedOut ? "timeout" : "cancelled", exitCode: 1 });
           return;
         }
         fail(toError(error));
       });
 
       child.on("close", (code) => {
-        if (timedOut) {
+        if (cause === "timeout") {
           settle({ kind: "timeout", exitCode: code ?? 1 });
           return;
         }
-        if (controller.signal.aborted) {
+        if (cause === "cancelled") {
           settle({ kind: "cancelled", exitCode: code ?? 1 });
           return;
         }
