@@ -13,6 +13,7 @@ import {
   collectErrors,
   DEFAULT_TERMINATION_GRACE_MS,
   isCancellation,
+  isCancellationOutcome,
   runControlledCommand,
   TaskCancelledError,
   TaskTerminationError,
@@ -771,6 +772,15 @@ process.exit(0);
     it("is not treated as a cancellation by isCancellation", () => {
       expect(isCancellation(new TaskTerminationError("t", "cmd", "cancelled"))).toBe(false);
     });
+
+    it("isCancellationOutcome recognizes a cancelled termination but not a timed-out one", () => {
+      expect(isCancellationOutcome(new TaskCancelledError("t", "cmd"))).toBe(true);
+      expect(isCancellationOutcome(new TaskTerminationError("t", "cmd", "cancelled"))).toBe(true);
+      // A timeout-cause termination failure must follow the timeout policy, not cancellation.
+      expect(isCancellationOutcome(new TaskTerminationError("t", "cmd", "timeout"))).toBe(false);
+      expect(isCancellationOutcome(new Error("boom"))).toBe(false);
+      expect(isCancellationOutcome(undefined)).toBe(false);
+    });
   });
 
   describe("provider setup cancellation", () => {
@@ -894,6 +904,61 @@ process.exit(0);
         expect(detectCalled).toBe(false);
         expect(runCalled).toBe(false);
         expect(core.setFailed).toHaveBeenCalledWith(expect.stringContaining("was cancelled"));
+      } finally {
+        defaultRegistry.clear();
+        defaultRegistry.registerProvider(new PythonLanguageProvider());
+        defaultRegistry.registerProvider(new JavaScriptLanguageProvider());
+      }
+    });
+
+    it("stops subsequent providers when a provider reports a cancelled termination (install force-kill failed)", async () => {
+      let secondRan = false;
+
+      class CancelledInstallProvider implements LanguageProvider {
+        public readonly id = "cancel-install";
+        public readonly name = "Cancelled Install Provider";
+        public readonly executionOrder = 0;
+        public detect(): boolean {
+          return true;
+        }
+        public getAdapters(): [] {
+          return [];
+        }
+        public run(): Promise<Error[]> {
+          // Simulate a dependency install that was cancelled but whose process could not be killed.
+          return Promise.resolve([
+            new TaskTerminationError("js-install", "npm install", "cancelled"),
+          ]);
+        }
+      }
+
+      class SecondProvider implements LanguageProvider {
+        public readonly id = "second-provider";
+        public readonly name = "Second Provider";
+        public readonly executionOrder = 1;
+        public detect(): boolean {
+          return true;
+        }
+        public getAdapters(): [] {
+          return [];
+        }
+        public run(): Promise<Error[]> {
+          secondRan = true;
+          return Promise.resolve([]);
+        }
+      }
+
+      defaultRegistry.registerProvider(new CancelledInstallProvider());
+      defaultRegistry.registerProvider(new SecondProvider());
+      try {
+        vi.mocked(exec.exec).mockResolvedValue(0);
+
+        await run(tempDir);
+
+        expect(secondRan).toBe(false);
+        expect(core.setFailed).toHaveBeenCalledWith(
+          expect.stringContaining("could not be terminated"),
+        );
       } finally {
         defaultRegistry.clear();
         defaultRegistry.registerProvider(new PythonLanguageProvider());

@@ -1,3 +1,4 @@
+import * as core from "@actions/core";
 import { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite-plus/test";
@@ -124,6 +125,25 @@ describe("controlled run termination failure", () => {
     controller.abort();
 
     await expect(promise).rejects.toBeInstanceOf(TaskTerminationError);
+  });
+
+  it("does not log Executing: or spawn when the signal aborts during resolution", async () => {
+    const controller = new AbortController();
+    const result = await runControlledCommand(
+      "node",
+      ["loop"],
+      process.cwd(),
+      () => {
+        // Abort while the (async) executable resolution is in flight.
+        controller.abort();
+        return "node";
+      },
+      { signal: controller.signal },
+    );
+
+    expect(result).toMatchObject({ kind: "cancelled" });
+    expect(core.info).not.toHaveBeenCalledWith(expect.stringContaining("Executing:"));
+    expect(mockedSpawn).not.toHaveBeenCalled();
   });
 
   it("engine surfaces termination-failed as TaskTerminationError (timeout cause continues)", async () => {

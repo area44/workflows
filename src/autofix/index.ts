@@ -9,7 +9,7 @@ import type {
 } from "@/autofix/types";
 
 import { ExecutionEngine } from "@/autofix/engine";
-import { collectErrors, isCancellation, TaskCancelledError } from "@/autofix/exec";
+import { collectErrors, isCancellationOutcome, TaskCancelledError } from "@/autofix/exec";
 import { planExecution } from "@/autofix/planner/index";
 import { installAndExecuteJsTasks, resolveJsPm } from "@/autofix/providers/javascript";
 import { installPythonDependencies } from "@/autofix/providers/python";
@@ -157,8 +157,10 @@ export async function run(cwd: string = process.cwd(), options: RunOptions = {})
     const providerTasks = tasksByProvider.get(provider.id) ?? [];
     const providerErrors = await runProvider(provider, context, providerTasks, engine);
     errors.push(...providerErrors);
-    // Explicit cancellation stops further providers, regardless of continue-on-error.
-    if (providerErrors.some(isCancellation)) {
+    // Explicit cancellation stops further providers, regardless of continue-on-error. A
+    // cancellation whose process could not be terminated (TaskTerminationError, cause cancelled)
+    // also stops the run, consistent with the documented contract.
+    if (providerErrors.some(isCancellationOutcome)) {
       cancelled = true;
       break;
     }

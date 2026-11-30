@@ -180,6 +180,22 @@ export function isCancellation(error: unknown): error is TaskCancelledError {
 }
 
 /**
+ * Type guard identifying an error that represents a cancellation the orchestrator must honor by
+ * stopping the run — either a clean {@link TaskCancelledError} or a {@link TaskTerminationError}
+ * whose original cause was cancellation (the process could not be terminated, but the user asked to
+ * cancel). A `TaskTerminationError` with `cause === "timeout"` is deliberately excluded: it must
+ * follow the timeout policy (continue-on-error), not the cancellation policy.
+ */
+export function isCancellationOutcome(
+  error: unknown,
+): error is TaskCancelledError | TaskTerminationError {
+  if (error instanceof TaskCancelledError) {
+    return true;
+  }
+  return error instanceof TaskTerminationError && error.cause === "cancelled";
+}
+
+/**
  * Error raised when a task's process could not be terminated after a timeout or cancellation and
  * may still be running. Distinct from a clean timeout/cancellation: the caller must not assume the
  * process is gone, so the original termination cause is preserved on `cause`.
@@ -373,15 +389,16 @@ export function runControlledCommand(
   options: ControlledRunOptions,
 ): Promise<ControlledRunResult> {
   return Promise.resolve(resolve()).then((resolvedExecutable) => {
-    logExecuting(displayExecutable, args);
-
     const { env, timeoutMs, signal } = options;
     const graceMs = options.terminationGraceMs ?? DEFAULT_TERMINATION_GRACE_MS;
 
-    // Cancellation requested before launch: never spawn.
+    // Cancellation requested while resolution was in flight: return before logging or spawning, so
+    // no misleading `Executing:` line is emitted for a command that never started.
     if (signal?.aborted) {
       return Promise.resolve<ControlledRunResult>({ kind: "cancelled", exitCode: 1 });
     }
+
+    logExecuting(displayExecutable, args);
 
     return new Promise<ControlledRunResult>((resolveResult, reject) => {
       const controller = new AbortController();
