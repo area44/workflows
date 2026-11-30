@@ -15,13 +15,18 @@ import {
   isCancellation,
   runControlledCommand,
   TaskCancelledError,
+  TaskTerminationError,
   TaskTimeoutError,
   validateTaskTimeout,
 } from "@/autofix/exec";
 import { run } from "@/autofix/index";
-import { JavaScriptLanguageProvider } from "@/autofix/providers/javascript";
-import { PythonLanguageProvider } from "@/autofix/providers/python";
+import {
+  installAndExecuteJsTasks,
+  JavaScriptLanguageProvider,
+} from "@/autofix/providers/javascript";
+import { installPythonDependencies, PythonLanguageProvider } from "@/autofix/providers/python";
 import { defaultRegistry } from "@/autofix/registry";
+import { inspectJsProjectEnvironment } from "@/javascript-env";
 
 vi.mock("@actions/core");
 vi.mock("@actions/exec");
@@ -748,6 +753,61 @@ process.exit(0);
       expect(termIdx).toBeLessThan(nextIdx);
     },
   );
+
+  describe("TaskTerminationError", () => {
+    it("carries the task, command, and original cause", () => {
+      const timeoutErr = new TaskTerminationError("t1", "tool run", "timeout");
+      expect(timeoutErr).toBeInstanceOf(Error);
+      expect(timeoutErr.name).toBe("TaskTerminationError");
+      expect(timeoutErr.cause).toBe("timeout");
+      expect(timeoutErr.message).toContain('Task "t1" (tool run) timed out');
+      expect(timeoutErr.message).toContain("could not be terminated");
+
+      const cancelErr = new TaskTerminationError("t2", "tool run", "cancelled");
+      expect(cancelErr.cause).toBe("cancelled");
+      expect(cancelErr.message).toContain("was cancelled");
+    });
+
+    it("is not treated as a cancellation by isCancellation", () => {
+      expect(isCancellation(new TaskTerminationError("t", "cmd", "cancelled"))).toBe(false);
+    });
+  });
+
+  describe("provider setup cancellation", () => {
+    it("cancels a JavaScript dependency install before it spawns", async () => {
+      const controller = new AbortController();
+      controller.abort();
+      const engine = new ExecutionEngine("linux", { signal: controller.signal });
+      const context = {
+        cwd: tempDir,
+        javascript: { env: inspectJsProjectEnvironment(tempDir), packageManager: "npm" as const },
+      };
+
+      const errors = await installAndExecuteJsTasks(context, [], engine);
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toBeInstanceOf(TaskCancelledError);
+      // Pre-aborted: the install never resolves, logs, or spawns.
+      expect(exec.exec).not.toHaveBeenCalled();
+      expect(core.info).not.toHaveBeenCalledWith(expect.stringContaining("Executing:"));
+    });
+
+    it("cancels a Python dependency install before it spawns", async () => {
+      vi.mocked(io.which).mockResolvedValue("/usr/bin/pip");
+      const controller = new AbortController();
+      controller.abort();
+      const pmInfo = {
+        name: "pip" as const,
+        installCommands: [{ executable: "pip", args: ["install", "-e", "."] }],
+        execPrefix: "",
+      };
+
+      await expect(
+        installPythonDependencies(pmInfo, tempDir, controller.signal),
+      ).rejects.toBeInstanceOf(TaskCancelledError);
+      expect(exec.exec).not.toHaveBeenCalled();
+    });
+  });
 
   describe("orchestration stops on cancellation", () => {
     it("does not start subsequent providers after one reports cancellation", async () => {

@@ -147,6 +147,13 @@ export async function run(cwd: string = process.cwd(), options: RunOptions = {})
 
   let cancelled = false;
   for (const provider of activeProviders) {
+    // Honor cancellation requested after a previous provider finished (e.g. it had no tasks and
+    // never observed the abort). Record it as a failure and stop launching further providers.
+    if (options.signal?.aborted) {
+      errors.push(new TaskCancelledError(provider.id, "run"));
+      cancelled = true;
+      break;
+    }
     const providerTasks = tasksByProvider.get(provider.id) ?? [];
     const providerErrors = await runProvider(provider, context, providerTasks, engine);
     errors.push(...providerErrors);

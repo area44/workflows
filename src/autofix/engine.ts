@@ -3,7 +3,12 @@ import * as io from "@actions/io";
 import type { ExecutableResolution, ExecutionTask } from "@/autofix/types";
 
 import { formatCommand, runControlledCommand, runLoggedCommand } from "@/autofix/exec";
-import { TaskCancelledError, TaskTimeoutError, validateTaskTimeout } from "@/autofix/exec";
+import {
+  TaskCancelledError,
+  TaskTerminationError,
+  TaskTimeoutError,
+  validateTaskTimeout,
+} from "@/autofix/exec";
 import { resolveProjectBinary } from "@/autofix/executable-resolver";
 
 export interface ExecutionResult {
@@ -70,6 +75,15 @@ export class ExecutionEngine {
     options: ExecutionEngineOptions = {},
   ) {
     this.signal = options.signal;
+  }
+
+  /**
+   * The cancellation signal this engine was constructed with, if any. Providers use it to make
+   * their own setup commands (e.g. dependency installation) cancellable, so cancellation reaches
+   * work that runs outside {@link executeTasks}.
+   */
+  public getSignal(): AbortSignal | undefined {
+    return this.signal;
   }
 
   /**
@@ -167,6 +181,20 @@ export class ExecutionEngine {
               error: new TaskCancelledError(task.id, displayCmd),
             });
             break;
+          }
+          if (outcome.kind === "termination-failed") {
+            // The process could not be terminated and may still be running. Surface a distinct
+            // error (never a clean exit). A cancellation that cannot be honored stops the loop, just
+            // like a clean cancellation; a timeout that cannot be honored continues per policy.
+            results.push({
+              task,
+              exitCode: outcome.exitCode,
+              error: new TaskTerminationError(task.id, displayCmd, outcome.cause),
+            });
+            if (outcome.cause === "cancelled") {
+              break;
+            }
+            continue;
           }
           exitCode = outcome.exitCode;
         } else {

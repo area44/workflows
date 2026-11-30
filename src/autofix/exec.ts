@@ -57,6 +57,19 @@ function logExecuting(executable: string, args: readonly string[]): void {
  */
 export type ExecutableResolver = () => Promise<string> | string;
 
+export interface RunLoggedOptions {
+  env?: Record<string, string>;
+  /**
+   * When set, the command runs through the controlled (spawn + `AbortSignal`) path so the actual
+   * process can be terminated. On cancellation or a termination failure the command throws a
+   * distinguishable error instead of returning an exit code. Omit to keep the default
+   * `@actions/exec` behavior (no cancellation).
+   */
+  signal?: AbortSignal;
+  /** Identifies the command in cancellation/termination error messages (defaults to the executable). */
+  taskId?: string;
+}
+
 /**
  * Runs a command after logging it, returning the exit code.
  *
@@ -67,6 +80,11 @@ export type ExecutableResolver = () => Promise<string> | string;
  * The logged command uses `displayExecutable` (the logical tool name) so logs stay readable,
  * while the process is invoked via the resolved executable (which may be an absolute path).
  *
+ * When `options.signal` is provided the command runs on the controlled path and throws
+ * `TaskCancelledError` / `TaskTerminationError` if it is cancelled or cannot be terminated, so
+ * provider setup (dependency installation) is cancellable too. Without a signal the behavior is
+ * unchanged (`@actions/exec`).
+ *
  * Callers are responsible for handling non-zero exit codes.
  */
 export async function runLoggedCommand(
@@ -74,15 +92,42 @@ export async function runLoggedCommand(
   args: readonly string[],
   cwd: string,
   resolve: ExecutableResolver,
-  options?: { env?: Record<string, string> },
+  options?: RunLoggedOptions,
 ): Promise<number> {
-  const resolvedExecutable = await resolve();
-  logExecuting(displayExecutable, args);
-  return exec.exec(resolvedExecutable, [...args], {
-    cwd,
-    env: options?.env,
-    ignoreReturnCode: true,
+  // Cancellation requested before the command starts: never resolve, log, or spawn.
+  if (options?.signal?.aborted) {
+    const displayCmd = formatCommand(displayExecutable, args);
+    throw new TaskCancelledError(options.taskId ?? displayExecutable, displayCmd);
+  }
+
+  if (!options?.signal) {
+    const resolvedExecutable = await resolve();
+    logExecuting(displayExecutable, args);
+    return exec.exec(resolvedExecutable, [...args], {
+      cwd,
+      env: options?.env,
+      ignoreReturnCode: true,
+    });
+  }
+
+  const result = await runControlledCommand(displayExecutable, args, cwd, resolve, {
+    env: options.env,
+    signal: options.signal,
   });
+  if (result.kind === "exit") {
+    return result.exitCode;
+  }
+
+  const displayCmd = formatCommand(displayExecutable, args);
+  const taskId = options.taskId ?? displayExecutable;
+  if (result.kind === "cancelled") {
+    throw new TaskCancelledError(taskId, displayCmd);
+  }
+  if (result.kind === "termination-failed") {
+    throw new TaskTerminationError(taskId, displayCmd, result.cause);
+  }
+  // Unreachable without a configured timeout, but keep the branch explicit and type-safe.
+  throw new TaskTimeoutError(taskId, displayCmd, 0);
 }
 
 const IS_WINDOWS = process.platform === "win32";
@@ -90,6 +135,9 @@ const IS_WINDOWS = process.platform === "win32";
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }
+
+/** The first termination cause wins; later signals never override it. */
+type TerminationCause = "timeout" | "cancelled";
 
 /**
  * Error raised when a task exceeds its configured `timeoutMs`. The process is terminated before
@@ -129,6 +177,28 @@ export class TaskCancelledError extends Error {
 /** Type guard identifying a cancellation error so orchestration can stop intentionally. */
 export function isCancellation(error: unknown): error is TaskCancelledError {
   return error instanceof TaskCancelledError;
+}
+
+/**
+ * Error raised when a task's process could not be terminated after a timeout or cancellation and
+ * may still be running. Distinct from a clean timeout/cancellation: the caller must not assume the
+ * process is gone, so the original termination cause is preserved on `cause`.
+ */
+export class TaskTerminationError extends Error {
+  public readonly taskId: string;
+  public readonly command: string;
+  public readonly cause: TerminationCause;
+
+  constructor(taskId: string, command: string, cause: TerminationCause) {
+    const reason = cause === "timeout" ? "timed out" : "was cancelled";
+    super(
+      `Task "${taskId}" (${command}) ${reason} but the process could not be terminated and may still be running.`,
+    );
+    this.name = "TaskTerminationError";
+    this.taskId = taskId;
+    this.command = command;
+    this.cause = cause;
+  }
 }
 
 /**
@@ -259,16 +329,15 @@ export interface ControlledRunOptions {
 export const DEFAULT_TERMINATION_GRACE_MS = 1000;
 
 /**
- * Discriminated outcome of a controlled run. `timeout` and `cancelled` are control-flow outcomes
- * (the process was terminated), not ordinary exit codes, so callers can apply the correct policy.
+ * Discriminated outcome of a controlled run. `timeout`, `cancelled`, and `termination-failed` are
+ * control-flow outcomes (the process was terminated, or termination was attempted but failed), not
+ * ordinary exit codes, so callers can apply the correct policy.
  */
 export type ControlledRunResult =
   | { kind: "exit"; exitCode: number }
   | { kind: "timeout"; exitCode: number }
-  | { kind: "cancelled"; exitCode: number };
-
-/** The first termination cause wins; later signals never override it. */
-type TerminationCause = "timeout" | "cancelled";
+  | { kind: "cancelled"; exitCode: number }
+  | { kind: "termination-failed"; exitCode: number; cause: TerminationCause };
 
 /**
  * Runs a command with optional timeout and cancellation, terminating the actual child process
@@ -284,6 +353,9 @@ type TerminationCause = "timeout" | "cancelled";
  * - On timeout/cancellation the child first receives the platform termination signal (via the
  *   `AbortSignal`). If it does not exit within `terminationGraceMs`, it is force-killed
  *   (`SIGKILL` on POSIX; `TerminateProcess` on Windows). The escalation timer is always cleared.
+ * - A forced kill that cannot be delivered (throws or returns `false`) settles as
+ *   `termination-failed` rather than a clean `timeout`/`cancelled`, preserving the original cause:
+ *   the caller must not assume the process is gone. A delivered kill still waits for `close`.
  * - The timeout timer, escalation timer, and external abort listener are always removed on every
  *   settle path. A process that has already exited is never terminated.
  * - Launch failures (e.g. `ENOENT`, where no process starts and no `close` fires) reject with the
@@ -361,13 +433,22 @@ export function runControlledCommand(
             if (settled || !child || child.exitCode !== null) {
               return;
             }
+            const lockedCause = cause ?? "cancelled";
+            let killed: boolean;
             try {
-              child.kill("SIGKILL");
+              killed = child.kill("SIGKILL");
             } catch {
-              // The process is already gone or cannot be killed; treat as a handled termination
-              // failure and settle with the locked cause rather than hanging.
-              settle({ kind: cause ?? "cancelled", exitCode: 1 });
+              killed = false;
             }
+            if (!killed) {
+              // The forced kill could not be delivered. Do not report a clean termination: the
+              // process may still be running. Surface a distinct failure that preserves the
+              // original cause so the caller reacts and the log stays honest about it.
+              settle({ kind: "termination-failed", exitCode: 1, cause: lockedCause });
+              return;
+            }
+            // The signal was delivered; wait for `close` to confirm the process was actually
+            // reaped before settling, so sequential execution never advances while it terminates.
           }, graceMs);
         }
       };

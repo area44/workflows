@@ -55,17 +55,30 @@ export function resolveJsPm(context: ProjectContext): SupportedPackageManager {
  * Installs JavaScript dependencies using the resolved package manager's install plan.
  * Resolves the package manager executable on PATH before logging; if it is unavailable, throws
  * without emitting an `Executing:` line. Surfaces an actionable error on non-zero exit.
+ *
+ * When `signal` is provided the install runs on the controlled path and throws a cancellation
+ * error if aborted mid-install, so cancellation reaches dependency setup too.
  */
-async function installJsDependencies(cwd: string, pm: SupportedPackageManager): Promise<void> {
+async function installJsDependencies(
+  cwd: string,
+  pm: SupportedPackageManager,
+  signal?: AbortSignal,
+): Promise<void> {
   const plan = getJsInstallationPlan(pm);
-  const exitCode = await runLoggedCommand(plan.command, plan.args, cwd, async () => {
-    const resolved = await io.which(plan.command, false);
-    if (!resolved) {
-      throw new Error(`Required package manager '${plan.command}' is not available in PATH.`);
-    }
-    // Validate availability, but invoke via the logical name to preserve existing behavior.
-    return plan.command;
-  });
+  const exitCode = await runLoggedCommand(
+    plan.command,
+    plan.args,
+    cwd,
+    async () => {
+      const resolved = await io.which(plan.command, false);
+      if (!resolved) {
+        throw new Error(`Required package manager '${plan.command}' is not available in PATH.`);
+      }
+      // Validate availability, but invoke via the logical name to preserve existing behavior.
+      return plan.command;
+    },
+    { signal, taskId: `${pm}-install` },
+  );
   if (exitCode !== 0) {
     const displayCmd = formatCommand(plan.command, plan.args);
     throw new Error(
@@ -85,7 +98,7 @@ export async function installAndExecuteJsTasks(
 ): Promise<Error[]> {
   try {
     const pm = resolveJsPm(context);
-    await installJsDependencies(context.cwd, pm);
+    await installJsDependencies(context.cwd, pm, engine.getSignal());
   } catch (error) {
     return [toError(error)];
   }
