@@ -22,7 +22,25 @@ Each bundled entrypoint wraps its work in a top-level boundary:
 
 `.github/workflows/test-actions.yml` asserts both the exit code and the exact log contents for negative scenarios.
 
+## Autofix execution failures
+
+`ExecutionEngine.executeTasks()` (`src/autofix/engine.ts`) runs tasks sequentially and applies a **continue-on-error** policy: a failing task records an error but does not stop the remaining tasks. All task errors are aggregated (in order) and reported together via `core.setFailed` after every provider has run, so one language's failure never suppresses another's diagnostics.
+
+Each failure message identifies the failing task and command:
+
+- Non-zero exit code: `Task "<id>" (<command>) failed with exit code <n>.` A task may override this with `formatFailure` (e.g. Ruff emits `Ruff command "<command>" failed. Check Python and Ruff configuration.`).
+- Executable resolution or process launch failure: `Task "<id>" (<command>) could not be executed: <original message>`. The original actionable text is preserved verbatim as a suffix — for example `Configured tool "Prettier" could not run: executable "prettier" is not available in node_modules/.bin or PATH. Please install "prettier" in project dependencies.` or `Required binary 'ruff' is not available in PATH.`
+
+Resolution runs before the `Executing:` log line, so an unavailable executable never produces a misleading `Executing:` entry.
+
+### Troubleshooting
+
+- `could not be executed: ... is not available` — the tool's executable was not found in `node_modules/.bin` or `PATH`. Install the named package in the project, or provision the binary (e.g. the Ruff action) before autofix runs.
+- `failed with exit code <n>` — the command launched but returned non-zero. Inspect the task's command in the message and the streamed command output above it.
+- Multiple `Task "..."` lines under `Failed to run scripts:` — each line is an independent failure; fix them in any order, then re-run.
+
 ## Invariants
 
 - **No silent failures** — any unhandled error terminates the step non-zero.
 - **Aggregated diagnostics** — in `autofix`, one language's failure does not suppress the other; all errors are logged before `setFailed`.
+- **Continue-on-error within a provider** — a failing task does not abort the remaining tasks; every failure is reported with its task id and command.

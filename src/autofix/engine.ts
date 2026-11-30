@@ -11,6 +11,18 @@ export interface ExecutionResult {
   error?: Error;
 }
 
+/**
+ * Wraps an exceptional execution error (executable resolution failure, process launch
+ * failure, or any other thrown value) with the failing task's id and display command so the
+ * surfaced message is sufficient to diagnose which task and command failed. The original
+ * message is preserved verbatim as a suffix so existing actionable text (e.g. the
+ * "Configured tool ... could not run" resolution error) is never lost.
+ */
+function withTaskContext(task: ExecutionTask, error: Error): Error {
+  const displayCmd = formatCommand(task.executable, task.args);
+  return new Error(`Task "${task.id}" (${displayCmd}) could not be executed: ${error.message}`);
+}
+
 export class ExecutionEngine {
   constructor(private readonly platform: NodeJS.Platform = process.platform) {}
 
@@ -87,11 +99,13 @@ export class ExecutionEngine {
           results.push({ task, exitCode });
         }
       } catch (err) {
+        // Resolution and process-launch failures land here. Wrap with task + command context
+        // so the error identifies the failing task; the original message is preserved.
         const error = err instanceof Error ? err : new Error(String(err));
         results.push({
           task,
           exitCode: 1,
-          error,
+          error: withTaskContext(task, error),
         });
       }
     }
