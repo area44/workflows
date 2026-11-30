@@ -12,7 +12,9 @@ Current behavior: **uv wins** — priority order is `["uv", "pip"]` (see `PYTHON
 Signals for uv:
 
 - `uv.lock` file present (requires a valid `pyproject.toml` with `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array)
-- An object-valued `[tool.uv]` table in `pyproject.toml` (once a Python project has been identified through other signals)
+- An object-valued `[tool.uv]` table in `pyproject.toml`:
+  - A valid `[tool.uv.workspace]` or recognized `dev-dependencies` array can also establish Python project identity.
+  - Other `[tool.uv]` configurations contribute to uv selection only after a Python project has been identified through another supported signal.
 - A successfully parsed `uv.toml` configuration file (once a Python project has been identified through other signals)
 
 Signals for pip:
