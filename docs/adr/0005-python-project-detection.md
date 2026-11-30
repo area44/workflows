@@ -41,7 +41,10 @@ Current behavior: A repo with only `main.py` and no `pyproject.toml`/`requiremen
   - `setup.py`
   - `setup.cfg`
   - `uv.lock` with valid `pyproject.toml` containing `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array
-  - An object-valued `[tool.uv]` table in `pyproject.toml` or `uv.toml`:
+  - An object-valued `[tool.uv]` table in `pyproject.toml`:
+    - If `requirements.txt` exists: runs `uv pip install -r requirements.txt`
+    - Otherwise: requires a valid project configuration (`[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) and runs `uv sync`
+  - A successfully parsed `uv.toml` configuration file:
     - If `requirements.txt` exists: runs `uv pip install -r requirements.txt`
     - Otherwise: requires a valid project configuration (`[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) and runs `uv sync`
       Source-only projects without such configuration skip dependency installation entirely.
