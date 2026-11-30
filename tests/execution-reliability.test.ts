@@ -26,7 +26,7 @@ vi.mock("@actions/exec");
 vi.mock("@actions/io");
 
 /**
- * Phase 3 — Failure-path and execution reliability coverage for the sequential execution
+ * Failure-path and execution reliability coverage for the sequential execution
  * engine. These tests pin the intended execution policy (sequential, continue-on-error,
  * aggregate at the end) and assert that every failure path produces an error message with
  * enough context to identify the failing task and command.
