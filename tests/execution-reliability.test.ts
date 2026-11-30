@@ -6,10 +6,20 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { ExecutionTask } from "@/autofix/types";
+import type { ExecutionTask, LanguageProvider } from "@/autofix/types";
 
 import { ExecutionEngine } from "@/autofix/engine";
-import { collectErrors } from "@/autofix/exec";
+import {
+  collectErrors,
+  isCancellation,
+  TaskCancelledError,
+  TaskTimeoutError,
+  validateTaskTimeout,
+} from "@/autofix/exec";
+import { run } from "@/autofix/index";
+import { JavaScriptLanguageProvider } from "@/autofix/providers/javascript";
+import { PythonLanguageProvider } from "@/autofix/providers/python";
+import { defaultRegistry } from "@/autofix/registry";
 
 vi.mock("@actions/core");
 vi.mock("@actions/exec");
@@ -41,7 +51,8 @@ describe("ExecutionEngine failure-path reliability", () => {
   afterEach(() => {
     process.env = { ...originalEnv };
     if (fs.existsSync(tempDir)) {
-      fs.rmSync(tempDir, { recursive: true, force: true });
+      // maxRetries handles transient Windows locks (e.g. handle release lag after a child exits).
+      fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
   });
 
@@ -292,6 +303,391 @@ describe("ExecutionEngine failure-path reliability", () => {
       const results = await engine.executeTasks([]);
       expect(results).toEqual([]);
       expect(exec.exec).not.toHaveBeenCalled();
+    });
+  });
+
+  // --- Timeout & cancellation fixtures -------------------------------------------------------
+  // A real child process (node running a tiny CJS script) so tests assert actual process
+  // termination rather than only that a promise rejected. The script writes its PID to a file
+  // on start and then either loops forever, exits with a code, or sleeps then exits.
+  const FIXTURE_SOURCE = `const fs = require("node:fs");
+const mode = process.argv[2] || "exit:0";
+const out = process.argv[3];
+if (out) { try { fs.writeFileSync(out, String(process.pid)); } catch {} }
+if (mode === "loop") { setInterval(() => {}, 1000); return; }
+if (mode.startsWith("exit:")) { setTimeout(() => process.exit(Number(mode.slice(5)) || 0), 15); return; }
+if (mode.startsWith("sleep:")) { setTimeout(() => process.exit(0), Number(mode.slice(6)) || 0); return; }
+process.exit(0);
+`;
+
+  const writeFixture = (): string => {
+    const fixturePath = path.join(tempDir, "fixture.cjs");
+    fs.writeFileSync(fixturePath, FIXTURE_SOURCE);
+    return fixturePath;
+  };
+
+  const procTask = (
+    mode: string,
+    pidFile: string,
+    overrides: Partial<ExecutionTask> = {},
+  ): ExecutionTask =>
+    makeTask({
+      id: "proc",
+      executable: process.execPath,
+      args: [writeFixture(), mode, pidFile],
+      // Run in a stable directory (not the per-test temp dir) so the child's cwd never locks
+      // the directory the test removes in afterEach on Windows.
+      cwd: os.tmpdir(),
+      ...overrides,
+    });
+
+  const readPid = (pidFile: string): number | null => {
+    if (!fs.existsSync(pidFile)) {
+      return null;
+    }
+    const value = Number.parseInt(fs.readFileSync(pidFile, "utf8").trim(), 10);
+    return Number.isNaN(value) ? null : value;
+  };
+
+  // Polls until the process is gone (process.kill(pid, 0) throws ESRCH once reaped).
+  const waitForExit = async (pid: number, timeoutMs = 3000): Promise<boolean> => {
+    const start = Date.now();
+    for (;;) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        return true;
+      }
+      if (Date.now() - start > timeoutMs) {
+        return false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  };
+
+  describe("per-task timeout", () => {
+    it("terminates a task that exceeds its timeout and reports a TaskTimeoutError", async () => {
+      const pidFile = path.join(tempDir, "pid-timeout.txt");
+      const engine = new ExecutionEngine("linux");
+      const task = procTask("loop", pidFile, { id: "looper", timeoutMs: 300 });
+
+      const results = await engine.executeTasks([task]);
+
+      expect(results).toHaveLength(1);
+      expect(results[0].error).toBeInstanceOf(TaskTimeoutError);
+      expect(results[0].error?.message).toContain('Task "looper"');
+      expect(results[0].error?.message).toContain("timed out after 300ms.");
+      // The actual child process must be gone, not merely abandoned.
+      const pid = readPid(pidFile);
+      expect(pid).not.toBeNull();
+      expect(await waitForExit(pid as number)).toBe(true);
+      // The timed-out task is never reported as successful.
+      expect(results[0].exitCode).not.toBe(0);
+    });
+
+    it("succeeds when the task completes before its timeout", async () => {
+      const pidFile = path.join(tempDir, "pid-fast.txt");
+      const engine = new ExecutionEngine("linux");
+      const task = procTask("exit:0", pidFile, { id: "fast", timeoutMs: 5000 });
+
+      const results = await engine.executeTasks([task]);
+
+      expect(results[0].error).toBeUndefined();
+      expect(results[0].exitCode).toBe(0);
+      expect(collectErrors(results)).toEqual([]);
+    });
+
+    it("runs a task without a timeout to completion via the controlled path", async () => {
+      const pidFile = path.join(tempDir, "pid-notimeout.txt");
+      // A signal forces the controlled path; absence of timeoutMs must not impose one.
+      const engine = new ExecutionEngine("linux", { signal: new AbortController().signal });
+      const task = procTask("exit:0", pidFile, { id: "no-timeout" });
+
+      const results = await engine.executeTasks([task]);
+
+      expect(results[0].error).toBeUndefined();
+      expect(results[0].exitCode).toBe(0);
+    });
+
+    it("preserves the default (exec.exec) path when no timeout or signal is configured", async () => {
+      const pidFile = path.join(tempDir, "pid-default.txt");
+      const engine = new ExecutionEngine("linux");
+      const task = procTask("loop", pidFile, { id: "default-path" });
+
+      const results = await engine.executeTasks([task]);
+
+      // The mocked exec.exec resolves 0; the real fixture is never spawned.
+      expect(results[0].exitCode).toBe(0);
+      expect(exec.exec).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(pidFile)).toBe(false);
+    });
+
+    it("continues with subsequent tasks after a timeout (continue-on-error)", async () => {
+      const pidFile = path.join(tempDir, "pid-timeout-then-next.txt");
+      vi.mocked(exec.exec).mockReset();
+      vi.mocked(exec.exec).mockResolvedValue(0);
+      const engine = new ExecutionEngine("linux");
+      const tasks = [
+        procTask("loop", pidFile, { id: "slow", timeoutMs: 150 }),
+        makeTask({ id: "next", executable: "next-tool", args: ["run"] }),
+      ];
+
+      const results = await engine.executeTasks(tasks);
+
+      expect(results).toHaveLength(2);
+      expect(results[0].error).toBeInstanceOf(TaskTimeoutError);
+      // The second task still ran through the default path.
+      expect(results[1].error).toBeUndefined();
+      expect(exec.exec).toHaveBeenCalledWith(
+        "next-tool",
+        ["run"],
+        expect.objectContaining({ cwd: tempDir }),
+      );
+    });
+
+    it("rejects invalid timeout values without launching the task", async () => {
+      const engine = new ExecutionEngine("linux");
+      for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const pidFile = path.join(tempDir, `pid-invalid-${String(bad)}.txt`);
+        const task = procTask("loop", pidFile, { id: "bad", timeoutMs: bad });
+        // Reset the exec mock so we can assert it is never called for this task.
+        vi.mocked(exec.exec).mockClear();
+
+        const results = await engine.executeTasks([task]);
+
+        expect(results[0].error?.message).toContain("invalid timeout");
+        expect(exec.exec).not.toHaveBeenCalled();
+        expect(fs.existsSync(pidFile)).toBe(false);
+      }
+    });
+
+    it("validateTaskTimeout accepts undefined and positive finite values", () => {
+      expect(validateTaskTimeout(undefined, "t")).toBeUndefined();
+      expect(validateTaskTimeout(1, "t")).toBe(1);
+      expect(validateTaskTimeout(1234, "t")).toBe(1234);
+    });
+
+    it("clears the timeout timer after a successful run (no lingering timer)", async () => {
+      vi.useFakeTimers();
+      try {
+        const pidFile = path.join(tempDir, "pid-cleanup.txt");
+        const engine = new ExecutionEngine("linux", { signal: new AbortController().signal });
+        const task = procTask("exit:0", pidFile, { id: "cleanup", timeoutMs: 100000 });
+
+        const results = await engine.executeTasks([task]);
+
+        expect(results[0].error).toBeUndefined();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe("cancellation", () => {
+    it("isCancellation identifies cancellation errors only", () => {
+      expect(isCancellation(new TaskCancelledError("t", "cmd"))).toBe(true);
+      expect(isCancellation(new TaskTimeoutError("t", "cmd", 1))).toBe(false);
+      expect(isCancellation(new Error("boom"))).toBe(false);
+      expect(isCancellation(undefined)).toBe(false);
+    });
+
+    it("prevents process launch when cancelled before execution starts", async () => {
+      const pidFile = path.join(tempDir, "pid-precancel.txt");
+      const controller = new AbortController();
+      controller.abort();
+      const engine = new ExecutionEngine("linux", { signal: controller.signal });
+      const task = procTask("loop", pidFile, { id: "pre" });
+
+      const results = await engine.executeTasks([task]);
+
+      expect(results[0].error).toBeInstanceOf(TaskCancelledError);
+      expect(results[0].error).not.toBeInstanceOf(TaskTimeoutError);
+      expect(exec.exec).not.toHaveBeenCalled();
+      expect(fs.existsSync(pidFile)).toBe(false);
+    });
+
+    it("terminates the running process when cancelled during execution", async () => {
+      const pidFile = path.join(tempDir, "pid-during.txt");
+      const controller = new AbortController();
+      const engine = new ExecutionEngine("linux", { signal: controller.signal });
+      const task = procTask("loop", pidFile, { id: "during", timeoutMs: 10000 });
+      setTimeout(() => controller.abort(), 80);
+
+      const results = await engine.executeTasks([task]);
+
+      expect(results[0].error).toBeInstanceOf(TaskCancelledError);
+      expect(results[0].exitCode).not.toBe(0);
+      const pid = readPid(pidFile);
+      expect(pid).not.toBeNull();
+      expect(await waitForExit(pid as number)).toBe(true);
+    });
+
+    it("prevents the next task from starting once cancelled between sequential tasks", async () => {
+      const firstPid = path.join(tempDir, "pid-between-1.txt");
+      const secondPid = path.join(tempDir, "pid-between-2.txt");
+      const controller = new AbortController();
+      const engine = new ExecutionEngine("linux", { signal: controller.signal });
+
+      // First task runs and completes while the signal is not yet aborted.
+      const first = await engine.executeTasks([procTask("exit:0", firstPid, { id: "first" })]);
+      expect(first[0].error).toBeUndefined();
+
+      // Cancellation requested between tasks.
+      controller.abort();
+
+      const second = await engine.executeTasks([procTask("loop", secondPid, { id: "second" })]);
+
+      expect(second[0].error).toBeInstanceOf(TaskCancelledError);
+      // The second task never launched.
+      expect(fs.existsSync(secondPid)).toBe(false);
+    });
+
+    it("does not convert a completed task into a cancellation when aborted afterwards", async () => {
+      const pidFile = path.join(tempDir, "pid-late.txt");
+      const controller = new AbortController();
+      const engine = new ExecutionEngine("linux", { signal: controller.signal });
+      const task = procTask("exit:0", pidFile, { id: "late", timeoutMs: 5000 });
+
+      const results = await engine.executeTasks([task]);
+      // Abort only after the process already exited.
+      controller.abort();
+
+      expect(results[0].error).toBeUndefined();
+      expect(results[0].exitCode).toBe(0);
+    });
+
+    it("is distinguishable from a timeout", async () => {
+      const cancelPid = path.join(tempDir, "pid-dist-cancel.txt");
+      const timeoutPid = path.join(tempDir, "pid-dist-timeout.txt");
+
+      const cancelController = new AbortController();
+      setTimeout(() => cancelController.abort(), 50);
+      const cancelEngine = new ExecutionEngine("linux", { signal: cancelController.signal });
+      const cancelResults = await cancelEngine.executeTasks([
+        procTask("loop", cancelPid, { id: "c", timeoutMs: 10000 }),
+      ]);
+
+      const timeoutEngine = new ExecutionEngine("linux");
+      const timeoutResults = await timeoutEngine.executeTasks([
+        procTask("loop", timeoutPid, { id: "t", timeoutMs: 120 }),
+      ]);
+
+      expect(cancelResults[0].error).toBeInstanceOf(TaskCancelledError);
+      expect(cancelResults[0].error).not.toBeInstanceOf(TaskTimeoutError);
+      expect(timeoutResults[0].error).toBeInstanceOf(TaskTimeoutError);
+      expect(timeoutResults[0].error).not.toBeInstanceOf(TaskCancelledError);
+    });
+
+    it("resolves a timeout-vs-cancel race deterministically to whichever fires first", async () => {
+      // Timeout fires first.
+      const timeoutFirst = new ExecutionEngine("linux");
+      const timeoutFirstResults = await timeoutFirst.executeTasks([
+        procTask("loop", path.join(tempDir, "pid-race1.txt"), { id: "tf", timeoutMs: 60 }),
+      ]);
+      expect(timeoutFirstResults[0].error).toBeInstanceOf(TaskTimeoutError);
+      expect(timeoutFirstResults[0].error).not.toBeInstanceOf(TaskCancelledError);
+
+      // Cancellation fires first.
+      const cancelController = new AbortController();
+      setTimeout(() => cancelController.abort(), 40);
+      const cancelFirst = new ExecutionEngine("linux", { signal: cancelController.signal });
+      const cancelFirstResults = await cancelFirst.executeTasks([
+        procTask("loop", path.join(tempDir, "pid-race2.txt"), {
+          id: "cf",
+          timeoutMs: 10000,
+        }),
+      ]);
+      expect(cancelFirstResults[0].error).toBeInstanceOf(TaskCancelledError);
+      expect(cancelFirstResults[0].error).not.toBeInstanceOf(TaskTimeoutError);
+      // Exactly one result is produced.
+      expect(cancelFirstResults).toHaveLength(1);
+    });
+
+    it("preserves launch-failure diagnostics and does not spawn when pre-cancelled", async () => {
+      // Launch failure (nonexistent executable) without cancellation. A signal forces the
+      // controlled (real spawn) path so the missing binary actually fails to launch.
+      const engine = new ExecutionEngine("linux", { signal: new AbortController().signal });
+      const missing = makeTask({
+        id: "missing-launch",
+        executable: "definitely-not-a-real-binary-xyz",
+        args: [],
+      });
+      const results = await engine.executeTasks([missing]);
+      expect(results[0].error?.message).toContain("could not be executed");
+      expect(results[0].error).not.toBeInstanceOf(TaskCancelledError);
+
+      // Pre-cancelled: the missing executable is never launched, reported as cancelled.
+      const controller = new AbortController();
+      controller.abort();
+      const cancelledEngine = new ExecutionEngine("linux", { signal: controller.signal });
+      const cancelled = await cancelledEngine.executeTasks([missing]);
+      expect(cancelled[0].error).toBeInstanceOf(TaskCancelledError);
+    });
+
+    it("cleans up the abort listener after completion", async () => {
+      const controller = new AbortController();
+      const removeSpy = vi.spyOn(controller.signal, "removeEventListener");
+      const engine = new ExecutionEngine("linux", { signal: controller.signal });
+      const task = procTask("exit:0", path.join(tempDir, "pid-listener.txt"), { id: "listener" });
+
+      await engine.executeTasks([task]);
+
+      expect(removeSpy).toHaveBeenCalledWith("abort", expect.any(Function));
+    });
+  });
+
+  describe("orchestration stops on cancellation", () => {
+    it("does not start subsequent providers after one reports cancellation", async () => {
+      const controller = new AbortController();
+      let secondRan = false;
+
+      class CancellingProvider implements LanguageProvider {
+        public readonly id = "cancel-provider";
+        public readonly name = "Cancel Provider";
+        public readonly executionOrder = 0;
+        public detect(): boolean {
+          return true;
+        }
+        public getAdapters(): [] {
+          return [];
+        }
+        public run(): Promise<Error[]> {
+          controller.abort();
+          return Promise.resolve([new TaskCancelledError("p1", "cancel-provider-cmd")]);
+        }
+      }
+
+      class SecondProvider implements LanguageProvider {
+        public readonly id = "second-provider";
+        public readonly name = "Second Provider";
+        public readonly executionOrder = 1;
+        public detect(): boolean {
+          return true;
+        }
+        public getAdapters(): [] {
+          return [];
+        }
+        public run(): Promise<Error[]> {
+          secondRan = true;
+          return Promise.resolve([]);
+        }
+      }
+
+      defaultRegistry.registerProvider(new CancellingProvider());
+      defaultRegistry.registerProvider(new SecondProvider());
+      try {
+        vi.mocked(exec.exec).mockResolvedValue(0);
+
+        await run(tempDir, { signal: controller.signal });
+
+        expect(secondRan).toBe(false);
+        expect(core.setFailed).toHaveBeenCalledWith(expect.stringContaining("was cancelled"));
+      } finally {
+        defaultRegistry.clear();
+        defaultRegistry.registerProvider(new PythonLanguageProvider());
+        defaultRegistry.registerProvider(new JavaScriptLanguageProvider());
+      }
     });
   });
 });

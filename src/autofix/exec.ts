@@ -1,5 +1,6 @@
 import * as core from "@actions/core";
 import * as exec from "@actions/exec";
+import { spawn } from "node:child_process";
 
 export interface ExecutionResultLike {
   error?: Error;
@@ -81,5 +82,312 @@ export async function runLoggedCommand(
     cwd,
     env: options?.env,
     ignoreReturnCode: true,
+  });
+}
+
+const IS_WINDOWS = process.platform === "win32";
+
+function toError(value: unknown): Error {
+  return value instanceof Error ? value : new Error(String(value));
+}
+
+/**
+ * Error raised when a task exceeds its configured `timeoutMs`. The process is terminated before
+ * this error is surfaced. Distinct from an ordinary non-zero exit and from cancellation.
+ */
+export class TaskTimeoutError extends Error {
+  public readonly taskId: string;
+  public readonly command: string;
+  public readonly timeoutMs: number;
+
+  constructor(taskId: string, command: string, timeoutMs: number) {
+    super(`Task "${taskId}" (${command}) timed out after ${timeoutMs}ms.`);
+    this.name = "TaskTimeoutError";
+    this.taskId = taskId;
+    this.command = command;
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+/**
+ * Error raised when execution is cancelled via an `AbortSignal` while a task is running or before
+ * it starts. The active process is terminated. Distinct from an ordinary non-zero exit and from a
+ * timeout. Orchestration uses {@link isCancellation} to stop launching further work.
+ */
+export class TaskCancelledError extends Error {
+  public readonly taskId: string;
+  public readonly command: string;
+
+  constructor(taskId: string, command: string) {
+    super(`Task "${taskId}" (${command}) was cancelled.`);
+    this.name = "TaskCancelledError";
+    this.taskId = taskId;
+    this.command = command;
+  }
+}
+
+/** Type guard identifying a cancellation error so orchestration can stop intentionally. */
+export function isCancellation(error: unknown): error is TaskCancelledError {
+  return error instanceof TaskCancelledError;
+}
+
+/**
+ * Validates a task's optional timeout. Returns the value unchanged when it is `undefined` (no
+ * timeout). Rejects zero, negative, `NaN`, and non-finite values, which can never represent a
+ * usable duration.
+ */
+export function validateTaskTimeout(
+  timeoutMs: number | undefined,
+  taskId: string,
+): number | undefined {
+  if (timeoutMs === undefined) {
+    return undefined;
+  }
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new Error(
+      `Task "${taskId}" has an invalid timeout of ${timeoutMs}. Timeout must be a positive, finite number of milliseconds.`,
+    );
+  }
+  return timeoutMs;
+}
+
+function isCmdFile(toolPath: string): boolean {
+  const upper = toolPath.toUpperCase();
+  return upper.endsWith(".CMD") || upper.endsWith(".BAT");
+}
+
+/**
+ * Quotes a single argument for the Windows `cmd.exe` command-line parser (used only when the
+ * resolved executable is a `.cmd`/`.bat` shim). Ported from `@actions/exec`'s ToolRunner so the
+ * controlled spawn path matches the quoting the default path already relies on. This is verbatim
+ * argument construction (no shell re-parsing of user input), not unsafe shell string building.
+ */
+function quoteCmdArg(arg: string): string {
+  if (arg.length === 0) {
+    return '""';
+  }
+  const cmdSpecialChars = [
+    " ",
+    "\t",
+    "&",
+    "(",
+    ")",
+    "[",
+    "]",
+    "{",
+    "}",
+    "^",
+    "=",
+    ";",
+    "!",
+    "'",
+    "+",
+    ",",
+    "`",
+    "~",
+    "|",
+    "<",
+    ">",
+    '"',
+  ];
+  let needsQuotes = false;
+  for (const char of arg) {
+    if (cmdSpecialChars.includes(char)) {
+      needsQuotes = true;
+      break;
+    }
+  }
+  if (!needsQuotes) {
+    return arg;
+  }
+  let reverse = '"';
+  let quoteHit = true;
+  for (let i = arg.length; i > 0; i--) {
+    reverse += arg[i - 1];
+    if (quoteHit && arg[i - 1] === "\\") {
+      reverse += "\\";
+    } else if (arg[i - 1] === '"') {
+      quoteHit = true;
+      reverse += '"';
+    } else {
+      quoteHit = false;
+    }
+  }
+  reverse += '"';
+  return reverse.split("").reverse().join("");
+}
+
+interface SpawnTarget {
+  file: string;
+  args: string[];
+  verbatim: boolean;
+}
+
+/**
+ * Computes the actual executable and arguments to hand to `child_process.spawn`. On Windows a
+ * `.cmd`/`.bat` shim cannot be spawned directly, so it is launched through `%COMSPEC%`
+ * (`cmd.exe /D /S /C`) with verbatim arguments — mirroring `@actions/exec`. Other platforms and
+ * `.exe` files are spawned directly and Node applies its own argument quoting.
+ */
+function getSpawnTarget(executable: string, args: readonly string[]): SpawnTarget {
+  if (IS_WINDOWS && isCmdFile(executable)) {
+    const comspec = process.env.COMSPEC || "cmd.exe";
+    let argline = `/D /S /C "${quoteCmdArg(executable)}`;
+    for (const arg of args) {
+      argline += ` ${quoteCmdArg(arg)}`;
+    }
+    argline += '"';
+    return { file: comspec, args: [argline], verbatim: true };
+  }
+  return { file: executable, args: [...args], verbatim: false };
+}
+
+export interface ControlledRunOptions {
+  env?: Record<string, string>;
+  /** Positive, finite duration in milliseconds. Omit for no timeout. */
+  timeoutMs?: number;
+  /** External cancellation signal. When aborted, the child process is terminated. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Discriminated outcome of a controlled run. `timeout` and `cancelled` are control-flow outcomes
+ * (the process was terminated), not ordinary exit codes, so callers can apply the correct policy.
+ */
+export type ControlledRunResult =
+  | { kind: "exit"; exitCode: number }
+  | { kind: "timeout"; exitCode: number }
+  | { kind: "cancelled"; exitCode: number };
+
+/**
+ * Runs a command with optional timeout and cancellation, terminating the actual child process
+ * (not merely abandoning the awaited promise) via `child_process.spawn`'s `AbortSignal` support.
+ *
+ * Lifecycle and cleanup guarantees:
+ * - Resolution runs first; a resolution failure throws before any `Executing:` line is logged.
+ * - A timeout or external abort triggers `AbortController.abort()`, which makes `spawn` terminate
+ *   the child; the promise settles only once the process `close` (or abort `error`) fires.
+ * - The timeout timer and the external abort listener are always removed on every settle path.
+ * - A process that has already exited is never terminated (the timeout callback checks
+ *   `child.exitCode`).
+ * - Launch failures reject with the original error so callers keep the useful diagnostic.
+ *
+ * Limitation: only the direct child is terminated. If the executable spawns its own subprocesses
+ * that do not die with the parent, those descendants may outlive the task. Portable, safe
+ * process-tree termination is out of scope for this opt-in path.
+ */
+export function runControlledCommand(
+  displayExecutable: string,
+  args: readonly string[],
+  cwd: string,
+  resolve: ExecutableResolver,
+  options: ControlledRunOptions,
+): Promise<ControlledRunResult> {
+  return Promise.resolve(resolve()).then((resolvedExecutable) => {
+    logExecuting(displayExecutable, args);
+
+    const { env, timeoutMs, signal } = options;
+
+    // Cancellation requested before launch: never spawn.
+    if (signal?.aborted) {
+      return Promise.resolve<ControlledRunResult>({ kind: "cancelled", exitCode: 1 });
+    }
+
+    return new Promise<ControlledRunResult>((resolveResult, reject) => {
+      const controller = new AbortController();
+      let child: ReturnType<typeof spawn> | undefined;
+      let timedOut = false;
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
+      const cleanup = (): void => {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        signal?.removeEventListener("abort", onExternalAbort);
+      };
+      const settle = (result: ControlledRunResult): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        resolveResult(result);
+      };
+      const fail = (error: Error): void => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(error);
+      };
+      const onExternalAbort = (): void => {
+        if (settled) {
+          return;
+        }
+        controller.abort();
+      };
+
+      signal?.addEventListener("abort", onExternalAbort, { once: true });
+      // Close the race where the signal aborted between the pre-check and the listener.
+      if (signal?.aborted) {
+        onExternalAbort();
+      }
+
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          if (settled) {
+            return;
+          }
+          // The process already exited; let the close handler settle as a normal exit.
+          if (child && child.exitCode !== null) {
+            return;
+          }
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs);
+      }
+
+      const target = getSpawnTarget(resolvedExecutable, args);
+      try {
+        child = spawn(target.file, target.args, {
+          cwd,
+          env,
+          signal: controller.signal,
+          // Inherit stdout/stderr so command output streams to the runner log; ignore stdin so a
+          // tool cannot block reading the parent's input.
+          stdio: ["ignore", "inherit", "inherit"],
+          windowsHide: true,
+          windowsVerbatimArguments: target.verbatim,
+          ...(target.verbatim ? { argv0: `"${resolvedExecutable}"` } : {}),
+        });
+      } catch (error) {
+        fail(toError(error));
+        return;
+      }
+
+      child.on("error", (error) => {
+        // An abort-induced error is the expected consequence of timeout/cancellation.
+        if (controller.signal.aborted) {
+          settle({ kind: timedOut ? "timeout" : "cancelled", exitCode: 1 });
+          return;
+        }
+        fail(toError(error));
+      });
+
+      child.on("close", (code) => {
+        if (timedOut) {
+          settle({ kind: "timeout", exitCode: code ?? 1 });
+          return;
+        }
+        if (controller.signal.aborted) {
+          settle({ kind: "cancelled", exitCode: code ?? 1 });
+          return;
+        }
+        settle({ kind: "exit", exitCode: code ?? 0 });
+      });
+    });
   });
 }

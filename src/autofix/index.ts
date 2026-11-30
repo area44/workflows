@@ -9,7 +9,7 @@ import type {
 } from "@/autofix/types";
 
 import { ExecutionEngine } from "@/autofix/engine";
-import { collectErrors } from "@/autofix/exec";
+import { collectErrors, isCancellation } from "@/autofix/exec";
 import { planExecution } from "@/autofix/planner/index";
 import { installAndExecuteJsTasks, resolveJsPm } from "@/autofix/providers/javascript";
 import { installPythonDependencies } from "@/autofix/providers/python";
@@ -84,7 +84,16 @@ async function runProvider(
   return collectErrors(await engine.executeTasks(tasks));
 }
 
-export async function run(cwd: string = process.cwd()): Promise<void> {
+export interface RunOptions {
+  /**
+   * Optional cancellation signal. When aborted, the engine terminates the active task's process
+   * and stops launching new tasks; providers that have not started yet do not begin work. The
+   * cancellation is surfaced as a failure (never as success).
+   */
+  signal?: AbortSignal;
+}
+
+export async function run(cwd: string = process.cwd(), options: RunOptions = {}): Promise<void> {
   const context = buildProjectContext(cwd);
 
   // Informational: surface when the project has no JavaScript component, since the JS
@@ -108,7 +117,7 @@ export async function run(cwd: string = process.cwd()): Promise<void> {
   }
 
   const tasksByProvider = groupTasksByProvider(overallPlan.tasks);
-  const engine = new ExecutionEngine();
+  const engine = new ExecutionEngine(process.platform, { signal: options.signal });
   const errors: Error[] = [];
 
   // Determine which providers are active for this project up front, so lifecycle hooks
@@ -124,15 +133,25 @@ export async function run(cwd: string = process.cwd()): Promise<void> {
     }
   }
 
+  let cancelled = false;
   for (const provider of activeProviders) {
     const providerTasks = tasksByProvider.get(provider.id) ?? [];
-    errors.push(...(await runProvider(provider, context, providerTasks, engine)));
+    const providerErrors = await runProvider(provider, context, providerTasks, engine);
+    errors.push(...providerErrors);
+    // Explicit cancellation stops further providers, regardless of continue-on-error.
+    if (providerErrors.some(isCancellation)) {
+      cancelled = true;
+      break;
+    }
   }
 
-  // Tasks without an owning provider (standalone adapters) execute generically after providers.
+  // Tasks without an owning provider (standalone adapters) execute generically after providers,
+  // unless cancellation already stopped the run.
   const standaloneTasks = tasksByProvider.get("") ?? [];
-  if (standaloneTasks.length > 0) {
-    errors.push(...collectErrors(await engine.executeTasks(standaloneTasks)));
+  if (!cancelled && standaloneTasks.length > 0) {
+    const standaloneErrors = collectErrors(await engine.executeTasks(standaloneTasks));
+    errors.push(...standaloneErrors);
+    cancelled = standaloneErrors.some(isCancellation);
   }
 
   if (errors.length > 0) {

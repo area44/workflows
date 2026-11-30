@@ -4,7 +4,14 @@ How errors are thrown, propagated, and reported across the composite actions and
 
 ## Propagation
 
-Modules throw native `Error` instances with actionable messages. There are no custom error classes or error-wrapping utilities; `core.setFailed(message)` and `core.error(message)` report failures to the runner.
+Modules throw native JavaScript `Error` instances with actionable messages; `core.setFailed(message)` and `core.error(message)` report failures to the runner.
+
+The project does **not** use a custom error-class hierarchy. Ordinary failures are plain `Error` instances. Two narrow, purpose-built `Error` subclasses exist only to carry execution-control semantics that the orchestrator must distinguish (see [Timeout and cancellation](#timeout-and-cancellation)):
+
+- `TaskTimeoutError` — a task exceeded its `timeoutMs` and its process was terminated.
+- `TaskCancelledError` — execution was cancelled via an `AbortSignal` and the active process was terminated.
+
+A helper, `withTaskContext()` in `src/autofix/engine.ts`, **wraps** an exceptional execution error (executable-resolution or process-launch failure) with the failing task's id and display command: `Task "<id>" (<command>) could not be executed: <original message>`. The original message is preserved verbatim as a suffix, so no diagnostic information is lost. This is error _enrichment_, not a class hierarchy — the wrapper is a plain `Error`.
 
 Each bundled entrypoint wraps its work in a top-level boundary:
 
@@ -24,23 +31,50 @@ Each bundled entrypoint wraps its work in a top-level boundary:
 
 ## Autofix execution failures
 
-`ExecutionEngine.executeTasks()` (`src/autofix/engine.ts`) runs tasks sequentially and applies a **continue-on-error** policy: a failing task records an error but does not stop the remaining tasks. All task errors are aggregated (in order) and reported together via `core.setFailed` after every provider has run, so one language's failure never suppresses another's diagnostics.
+`ExecutionEngine.executeTasks()` (`src/autofix/engine.ts`) runs tasks sequentially and applies a **continue-on-error** policy for ordinary failures: a failing task records an error but does not stop the remaining tasks. All task errors are aggregated (in order) and reported together via `core.setFailed` after every provider has run, so one language's failure never suppresses another's diagnostics.
 
-Each failure message identifies the failing task and command:
+### Non-zero exit formatting
 
-- Non-zero exit code: `Task "<id>" (<command>) failed with exit code <n>.` A task may override this with `formatFailure` (e.g. Ruff emits `Ruff command "<command>" failed. Check Python and Ruff configuration.`).
-- Executable resolution or process launch failure: `Task "<id>" (<command>) could not be executed: <original message>`. The original actionable text is preserved verbatim as a suffix — for example `Configured tool "Prettier" could not run: executable "prettier" is not available in node_modules/.bin or PATH. Please install "prettier" in project dependencies.` or `Required binary 'ruff' is not available in PATH.`
+Two paths produce a non-zero-exit error, and they differ intentionally:
+
+- **Default formatting** (no `formatFailure`): `Task "<id>" (<command>) failed with exit code <n>.` — includes the task id, the command, and the exit code.
+- **Adapter-provided `task.formatFailure`**: surfaced **verbatim** so the adapter can emit richer, tool-specific diagnostics. Examples: Ruff emits `Ruff command "<command>" failed. Check Python and Ruff configuration.`; the JavaScript script adapter emits `Script "<name>" failed while executing "<command>".`. The engine does not prepend the task id to these messages, which avoids duplicating the command name that the adapter already includes. The task id is still available in the surrounding aggregated output and logs.
+
+### Resolution and launch failures
+
+Executable resolution or process launch failure: `Task "<id>" (<command>) could not be executed: <original message>`. The original actionable text is preserved verbatim as a suffix — for example `Configured tool "Prettier" could not run: executable "prettier" is not available in node_modules/.bin or PATH. Please install "prettier" in project dependencies.` or `Required binary 'ruff' is not available in PATH.`
 
 Resolution runs before the `Executing:` log line, so an unavailable executable never produces a misleading `Executing:` entry.
+
+### Timeout and cancellation
+
+Both are opt-in and never applied by default, so existing workflows are unaffected.
+
+- **Per-task timeout** — set `timeoutMs` (a positive, finite number of milliseconds) on an `ExecutionTask`. Invalid values (`0`, negative, `NaN`, non-finite) are rejected before the task runs. When a task exceeds its timeout, the engine terminates the actual child process, waits for it to exit, records a `TaskTimeoutError` (`Task "<id>" (<command>) timed out after <n>ms.`), and continues with the next task (continue-on-error still applies). A timed-out task is never reported as successful.
+- **Cancellation** — pass an `AbortSignal` to `run(cwd, { signal })` (or construct `ExecutionEngine` with `{ signal }`). When aborted, the engine terminates the active process, records a `TaskCancelledError` (`Task "<id>" (<command>) was cancelled.`), and **stops launching new tasks** — subsequent tasks and providers do not start, regardless of continue-on-error. Cancellation before a task starts prevents that task from launching; cancellation after a process already exited is a no-op. Cancellation is reported as a failure (never as success) and is distinguishable from both timeout and ordinary failure via `instanceof TaskCancelledError` / `TaskTimeoutError` (or `isCancellation()`).
+
+| Outcome   | Trigger                        | Process terminated | Continues to next task  | Error type           |
+| --------- | ------------------------------ | ------------------ | ----------------------- | -------------------- |
+| Ordinary  | Non-zero exit / launch failure | n/a                | Yes (continue-on-error) | `Error`              |
+| Timeout   | `timeoutMs` exceeded           | Yes                | Yes                     | `TaskTimeoutError`   |
+| Cancelled | `AbortSignal` aborted          | Yes                | No (stops the run)      | `TaskCancelledError` |
+
+### Process termination and limitations
+
+Process termination uses Node's `child_process.spawn` with an `AbortSignal` (the default path uses `@actions/exec`, which has no termination API). On timeout or cancellation the child is killed and the engine waits for the `close` event before returning, so no orphaned process is left behind by the task itself. Only the **direct** child is terminated; if a tool spawns its own subprocesses that do not die with the parent, those descendants may outlive the task. Portable, safe process-tree termination is intentionally out of scope.
 
 ### Troubleshooting
 
 - `could not be executed: ... is not available` — the tool's executable was not found in `node_modules/.bin` or `PATH`. Install the named package in the project, or provision the binary (e.g. the Ruff action) before autofix runs.
 - `failed with exit code <n>` — the command launched but returned non-zero. Inspect the task's command in the message and the streamed command output above it.
+- `timed out after <n>ms` — the task exceeded its configured `timeoutMs` and was terminated. Raise `timeoutMs` for that task or investigate why the command hangs.
+- `was cancelled` — an `AbortSignal` was aborted. The run stopped intentionally; no further tasks or providers were started.
 - Multiple `Task "..."` lines under `Failed to run scripts:` — each line is an independent failure; fix them in any order, then re-run.
 
 ## Invariants
 
 - **No silent failures** — any unhandled error terminates the step non-zero.
 - **Aggregated diagnostics** — in `autofix`, one language's failure does not suppress the other; all errors are logged before `setFailed`.
-- **Continue-on-error within a provider** — a failing task does not abort the remaining tasks; every failure is reported with its task id and command.
+- **Continue-on-error within a provider** — an ordinary failing task does not abort the remaining tasks; every failure is reported with its task id and command.
+- **Explicit cancellation stops the run** — cancellation terminates the active process and prevents subsequent tasks and providers from starting, regardless of continue-on-error.
+- **Deterministic aggregation** — errors are collected in task order; timeout and cancellation are distinct, typed outcomes that are never reported as success.
