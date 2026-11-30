@@ -87,7 +87,10 @@ Python source files (`.py`/`.pyi`) found within the project tree, excluding know
 
 **uv** or **pip**. Determined by:
 
-- `uv` when a valid `uv.lock` (with valid `pyproject.toml` containing `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array), an object-valued `[tool.uv]` table in `pyproject.toml`, or applicable `uv.toml` configuration is detected for an identified Python project (subject to project configuration validity).
+- `uv` when a valid `uv.lock` (with valid `pyproject.toml` containing `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) is detected for an identified Python project.
+- `uv` when an object-valued `[tool.uv]` table in `pyproject.toml` or `uv.toml` is detected for an identified Python project:
+  - If `requirements.txt` exists: uv is selected and runs `uv pip install -r requirements.txt`.
+  - Otherwise: uv is selected only when a valid project configuration exists (`[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array), and runs `uv sync`.
 - `pip` otherwise (default).
 
 `uv.toml` alone does not establish Python project identity.

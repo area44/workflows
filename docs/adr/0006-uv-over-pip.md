@@ -42,7 +42,9 @@ Signals for pip:
 ### Neutral
 
 - **`uv.lock` validity**: `uv.lock` requires a valid `pyproject.toml` with `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array. A lockfile alone is not sufficient; the project configuration must be recognized.
-- **uv selection without `uv.lock`**: An object-valued `[tool.uv]` table or `uv.toml` can contribute to uv selection, but only when a Python project has already been identified AND the project configuration is valid (`[project]`, `[build-system]`, valid workspace, or recognized `dev-dependencies`).
+- **uv selection without `uv.lock`**: When a Python project is identified and a `[tool.uv]` table or `uv.toml` is present:
+  - If `requirements.txt` exists, uv is selected and runs `uv pip install -r requirements.txt` (does not require a valid `pyproject.toml`).
+  - Otherwise, uv is selected only when a valid project configuration exists (`[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array), and runs `uv sync`.
 - **Explicit opt-out**: To use pip, remove all applicable uv signals:
   - `uv.lock`
   - Any object-valued `[tool.uv]` table in `pyproject.toml`
