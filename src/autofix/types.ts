@@ -41,8 +41,19 @@ export interface ExecutionTask {
   /**
    * Optional custom error message formatter for non-zero exit codes.
    * Receives the display command and exit code; returns the message to surface.
+   *
+   * The returned message is prefixed with `Task "<id>": ` by the engine so the failing task is
+   * always identifiable, then surfaced verbatim. Adapters should include the command in their
+   * message (the prefix intentionally does not duplicate it).
    */
   formatFailure?: (displayCmd: string, exitCode: number) => string;
+  /**
+   * Optional per-task timeout, in milliseconds. When set, the task's process is terminated if it
+   * does not finish within the duration. Must be a positive, finite number; invalid values are
+   * rejected before the task runs. Tasks without a timeout preserve the default behavior (no
+   * timeout). This is an opt-in per-task control, not a global default.
+   */
+  timeoutMs?: number;
 }
 
 export interface JavaScriptProjectContext {

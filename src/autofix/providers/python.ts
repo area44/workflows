@@ -4,7 +4,7 @@ import type { ExecutionEngine } from "@/autofix/engine";
 import type { ExecutionTask, LanguageProvider, ProjectContext, ToolAdapter } from "@/autofix/types";
 
 import { RuffAdapter } from "@/autofix/adapters/python/ruff";
-import { collectErrors, formatCommand, runLoggedCommand } from "@/autofix/exec";
+import { collectErrors, formatCommand, runLoggedCommand, TaskCancelledError } from "@/autofix/exec";
 import {
   detectPythonPackageManager,
   hasPythonProject,
@@ -33,20 +33,30 @@ function anySetupFailed(vars: readonly string[]): boolean {
  * Runs a Python install command, resolving the executable on PATH before logging. If the
  * executable is unavailable, throws without emitting an `Executing:` line. Surfaces an
  * actionable error on non-zero exit.
+ *
+ * When `signal` is provided the command runs on the controlled path and throws a cancellation
+ * error if aborted mid-command, so cancellation reaches dependency setup too.
  */
 async function runPythonInstallCommand(
   executable: string,
   args: string[],
   cwd: string,
+  signal?: AbortSignal,
 ): Promise<void> {
-  const exitCode = await runLoggedCommand(executable, args, cwd, async () => {
-    const resolved = await io.which(executable, false);
-    if (!resolved) {
-      throw new Error(`Required executable '${executable}' is not available in PATH.`);
-    }
-    // Validate availability, but invoke via the logical name to preserve existing behavior.
-    return executable;
-  });
+  const exitCode = await runLoggedCommand(
+    executable,
+    args,
+    cwd,
+    async () => {
+      const resolved = await io.which(executable, false);
+      if (!resolved) {
+        throw new Error(`Required executable '${executable}' is not available in PATH.`);
+      }
+      // Validate availability, but invoke via the logical name to preserve existing behavior.
+      return executable;
+    },
+    { signal, taskId: `${executable}-install` },
+  );
   if (exitCode !== 0) {
     const displayCmd = formatCommand(executable, args);
     throw new Error(
@@ -62,11 +72,23 @@ async function runPythonInstallCommand(
 export async function installPythonDependencies(
   pmInfo: PythonPackageManagerInfo,
   cwd: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   validatePythonPmInfoStructure(pmInfo, 'Invalid Python environment: "pmInfo" must be an object');
 
+  // Cancellation requested before any work: never probe PATH or report a no-op success.
+  if (signal?.aborted) {
+    throw new TaskCancelledError(`${pmInfo.name}-install`, "python dependency setup");
+  }
+
   const requiredBin = pmInfo.name === "pip" ? "pip" : pmInfo.name;
   const hasPmBin = Boolean(await io.which(requiredBin, false));
+
+  // Re-check after the async PATH lookup: cancellation may have arrived while it was in flight,
+  // and the standalone / no-install branches below must not report success in that case.
+  if (signal?.aborted) {
+    throw new TaskCancelledError(`${pmInfo.name}-install`, "python dependency setup");
+  }
 
   if (!hasPmBin && !pmInfo.isStandalone) {
     throw new Error(`Required Python package manager '${requiredBin}' is not available in PATH.`);
@@ -77,7 +99,7 @@ export async function installPythonDependencies(
   }
 
   for (const { executable, args } of pmInfo.installCommands) {
-    await runPythonInstallCommand(executable, args, cwd);
+    await runPythonInstallCommand(executable, args, cwd, signal);
   }
 }
 
@@ -103,7 +125,7 @@ async function runPythonProvider(
     });
     if (pmInfo) {
       try {
-        await installPythonDependencies(pmInfo, context.cwd);
+        await installPythonDependencies(pmInfo, context.cwd, engine.getSignal());
       } catch (error) {
         errors.push(toError(error));
       }

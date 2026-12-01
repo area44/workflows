@@ -7,6 +7,7 @@ const ignorePatterns = [
   "**/build",
   "**/dist",
   "**/out",
+  "**/.agents",
   "**/.github",
   "**/.next",
   "**/.astro",

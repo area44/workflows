@@ -9,7 +9,7 @@ import type {
 } from "@/autofix/types";
 
 import { ExecutionEngine } from "@/autofix/engine";
-import { collectErrors } from "@/autofix/exec";
+import { collectErrors, isCancellationOutcome, TaskCancelledError } from "@/autofix/exec";
 import { planExecution } from "@/autofix/planner/index";
 import { installAndExecuteJsTasks, resolveJsPm } from "@/autofix/providers/javascript";
 import { installPythonDependencies } from "@/autofix/providers/python";
@@ -84,7 +84,113 @@ async function runProvider(
   return collectErrors(await engine.executeTasks(tasks));
 }
 
-export async function run(cwd: string = process.cwd()): Promise<void> {
+export interface RunOptions {
+  /**
+   * Optional cancellation signal. When aborted, the engine terminates the active task's process
+   * and stops launching new tasks; providers that have not started yet do not begin work. The
+   * cancellation is surfaced as a failure (never as success).
+   */
+  signal?: AbortSignal;
+}
+
+/** Reports a fatal run failure to the runner and exits non-zero outside tests. */
+function failRun(message: string): void {
+  core.setFailed(message);
+  if (process.env.NODE_ENV !== "test") {
+    process.exit(1);
+  }
+}
+
+/**
+ * Plans execution, surfacing a planning failure as a fatal run error. Returns `undefined` after
+ * reporting the failure so the caller can stop without running providers with no plan.
+ */
+async function planOrFail(context: ProjectContext): Promise<PlannedExecution | undefined> {
+  try {
+    return await planExecution(defaultRegistry, context, "fix");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    failRun(`Failed to plan autofix execution: ${message}`);
+    return undefined;
+  }
+}
+
+/** Detects the providers active for this project, ordered by their execution order. */
+async function detectActiveProviders(context: ProjectContext): Promise<LanguageProvider[]> {
+  const providersByExecutionOrder = [...defaultRegistry.getProviders()].sort(
+    (a, b) => (a.executionOrder ?? 0) - (b.executionOrder ?? 0),
+  );
+  const activeProviders: LanguageProvider[] = [];
+  for (const provider of providersByExecutionOrder) {
+    if (await provider.detect(context)) {
+      activeProviders.push(provider);
+    }
+  }
+  return activeProviders;
+}
+
+interface ProviderRunOutcome {
+  errors: Error[];
+  cancelled: boolean;
+}
+
+/**
+ * Runs each provider's lifecycle in order, aggregating errors. Stops early (reporting
+ * `cancelled`) when the signal is aborted before a provider, when a provider reports a
+ * cancellation, or when the signal aborts during a provider that did not self-report it.
+ */
+async function runProviders(
+  providers: readonly LanguageProvider[],
+  context: ProjectContext,
+  tasksByProvider: Map<string, ExecutionTask[]>,
+  engine: ExecutionEngine,
+  signal: AbortSignal | undefined,
+): Promise<ProviderRunOutcome> {
+  const errors: Error[] = [];
+  for (const provider of providers) {
+    // Honor cancellation requested after a previous provider finished (e.g. it had no tasks and
+    // never observed the abort). Record it as a failure and stop launching further providers.
+    if (signal?.aborted) {
+      errors.push(new TaskCancelledError(provider.id, "run"));
+      return { errors, cancelled: true };
+    }
+    const providerTasks = tasksByProvider.get(provider.id) ?? [];
+    const providerErrors = await runProvider(provider, context, providerTasks, engine);
+    errors.push(...providerErrors);
+    // Explicit cancellation stops further providers, regardless of continue-on-error. A
+    // cancellation whose process could not be terminated (TaskTerminationError, cause cancelled)
+    // also stops the run, consistent with the documented contract.
+    if (providerErrors.some(isCancellationOutcome)) {
+      return { errors, cancelled: true };
+    }
+    // Defense-in-depth: a provider can complete without self-reporting a cancellation that
+    // arrived during its lifecycle (e.g. a no-op setup path that returned before checking the
+    // signal). Honor it here so cancellation is never silently dropped.
+    if (signal?.aborted) {
+      errors.push(new TaskCancelledError(provider.id, "run"));
+      return { errors, cancelled: true };
+    }
+  }
+  // The loop can complete without observing an abort (e.g. an empty provider list, or the signal
+  // aborted after the last provider's check). Never report a silent success in that case.
+  if (signal?.aborted) {
+    errors.push(new TaskCancelledError("autofix", "run"));
+    return { errors, cancelled: true };
+  }
+  return { errors, cancelled: false };
+}
+
+export async function run(cwd: string = process.cwd(), options: RunOptions = {}): Promise<void> {
+  const signal = options.signal;
+
+  // If cancellation was requested before execution began, do no work at all: skip environment
+  // inspection, planning, provider detection, and every provider lifecycle (dependency setup,
+  // task execution). Report the cancellation as a failure (never as success).
+  if (signal?.aborted) {
+    failRun(`Failed to run scripts: ${new TaskCancelledError("autofix", "run").message}`);
+    return;
+  }
+
   const context = buildProjectContext(cwd);
 
   // Informational: surface when the project has no JavaScript component, since the JS
@@ -94,53 +200,41 @@ export async function run(cwd: string = process.cwd()): Promise<void> {
   }
 
   // Planning is authoritative: a planning failure is a real error, not an empty plan.
-  // Surface it and skip execution so we never silently run providers with no tasks.
-  let overallPlan: PlannedExecution;
-  try {
-    overallPlan = await planExecution(defaultRegistry, context, "fix");
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    core.setFailed(`Failed to plan autofix execution: ${message}`);
-    if (process.env.NODE_ENV !== "test") {
-      process.exit(1);
-    }
+  const overallPlan = await planOrFail(context);
+  if (!overallPlan) {
     return;
   }
 
   const tasksByProvider = groupTasksByProvider(overallPlan.tasks);
-  const engine = new ExecutionEngine();
-  const errors: Error[] = [];
+  const engine = new ExecutionEngine(process.platform, { signal });
+  const activeProviders = await detectActiveProviders(context);
 
-  // Determine which providers are active for this project up front, so lifecycle hooks
-  // run only for providers whose detect() returned true.
-  const providersByExecutionOrder = [...defaultRegistry.getProviders()].sort(
-    (a, b) => (a.executionOrder ?? 0) - (b.executionOrder ?? 0),
+  // Detection is async: the signal may have been aborted while a provider's detect() was in
+  // flight. Honor it before running any provider so an empty active set cannot silently succeed.
+  if (signal?.aborted) {
+    failRun(`Failed to run scripts: ${new TaskCancelledError("autofix", "run").message}`);
+    return;
+  }
+
+  const { errors, cancelled } = await runProviders(
+    activeProviders,
+    context,
+    tasksByProvider,
+    engine,
+    signal,
   );
 
-  const activeProviders: LanguageProvider[] = [];
-  for (const provider of providersByExecutionOrder) {
-    if (await provider.detect(context)) {
-      activeProviders.push(provider);
+  // Tasks without an owning provider (standalone adapters) execute generically after providers,
+  // unless cancellation already stopped the run.
+  if (!cancelled) {
+    const standaloneTasks = tasksByProvider.get("") ?? [];
+    if (standaloneTasks.length > 0) {
+      errors.push(...collectErrors(await engine.executeTasks(standaloneTasks)));
     }
-  }
-
-  for (const provider of activeProviders) {
-    const providerTasks = tasksByProvider.get(provider.id) ?? [];
-    errors.push(...(await runProvider(provider, context, providerTasks, engine)));
-  }
-
-  // Tasks without an owning provider (standalone adapters) execute generically after providers.
-  const standaloneTasks = tasksByProvider.get("") ?? [];
-  if (standaloneTasks.length > 0) {
-    errors.push(...collectErrors(await engine.executeTasks(standaloneTasks)));
   }
 
   if (errors.length > 0) {
-    const combinedMessage = errors.map((e) => e.message).join("\n");
-    core.setFailed(`Failed to run scripts: ${combinedMessage}`);
-    if (process.env.NODE_ENV !== "test") {
-      process.exit(1);
-    }
+    failRun(`Failed to run scripts: ${errors.map((e) => e.message).join("\n")}`);
   }
 }
 

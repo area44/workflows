@@ -1299,7 +1299,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       expect(core.setFailed).toHaveBeenCalledWith(
         expect.stringMatching(
-          /Failed to run scripts: Script "lint:fix" failed while executing "npm run lint:fix"\.\nRuff command "ruff check --fix \." failed\./,
+          /Failed to run scripts: Task "script-lint:fix": Script "lint:fix" failed while executing "npm run lint:fix"\.\nTask "ruff-lint-fix": Ruff command "ruff check --fix \." failed\./,
         ),
       );
     });

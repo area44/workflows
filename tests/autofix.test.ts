@@ -1400,7 +1400,7 @@ describe("autofix", () => {
       await run();
 
       expect(core.setFailed).toHaveBeenCalledWith(
-        'Failed to run scripts: Script "fix" failed while executing "npm run fix".',
+        'Failed to run scripts: Task "script-fix": Script "fix" failed while executing "npm run fix".',
       );
     });
   });
@@ -1629,7 +1629,7 @@ describe("autofix", () => {
       );
       expect(core.setFailed).toHaveBeenCalledWith(
         expect.stringMatching(
-          /Failed to run scripts: Script "fix" failed while executing "npm run fix"\.\nRuff command "ruff check --fix \." failed\./,
+          /Failed to run scripts: Task "script-fix": Script "fix" failed while executing "npm run fix"\.\nTask "ruff-lint-fix": Ruff command "ruff check --fix \." failed\./,
         ),
       );
     });
