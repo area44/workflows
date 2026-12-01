@@ -817,6 +817,41 @@ process.exit(0);
       ).rejects.toBeInstanceOf(TaskCancelledError);
       expect(exec.exec).not.toHaveBeenCalled();
     });
+
+    it("reports cancellation (not a no-op success) when aborted during the PATH lookup for a standalone project", async () => {
+      const controller = new AbortController();
+      // Abort while io.which() is in flight; the standalone/no-install branch must not win.
+      vi.mocked(io.which).mockImplementation(async () => {
+        controller.abort();
+        return "";
+      });
+      const pmInfo = {
+        name: "pip" as const,
+        isStandalone: true,
+        installCommands: [],
+        execPrefix: "",
+      };
+
+      await expect(
+        installPythonDependencies(pmInfo, tempDir, controller.signal),
+      ).rejects.toBeInstanceOf(TaskCancelledError);
+      expect(exec.exec).not.toHaveBeenCalled();
+    });
+
+    it("keeps the normal no-op behavior for a standalone project when not cancelled", async () => {
+      vi.mocked(io.which).mockResolvedValue("");
+      const pmInfo = {
+        name: "pip" as const,
+        isStandalone: true,
+        installCommands: [],
+        execPrefix: "",
+      };
+
+      await expect(
+        installPythonDependencies(pmInfo, tempDir, new AbortController().signal),
+      ).resolves.toBeUndefined();
+      expect(exec.exec).not.toHaveBeenCalled();
+    });
   });
 
   describe("orchestration stops on cancellation", () => {
@@ -959,6 +994,59 @@ process.exit(0);
         expect(core.setFailed).toHaveBeenCalledWith(
           expect.stringContaining("could not be terminated"),
         );
+      } finally {
+        defaultRegistry.clear();
+        defaultRegistry.registerProvider(new PythonLanguageProvider());
+        defaultRegistry.registerProvider(new JavaScriptLanguageProvider());
+      }
+    });
+
+    it("honors a cancellation a provider did not self-report (aborted mid-lifecycle, no error returned)", async () => {
+      const controller = new AbortController();
+      let secondRan = false;
+
+      class QuietAbortProvider implements LanguageProvider {
+        public readonly id = "quiet-abort";
+        public readonly name = "Quiet Abort Provider";
+        public readonly executionOrder = 0;
+        public detect(): boolean {
+          return true;
+        }
+        public getAdapters(): [] {
+          return [];
+        }
+        public run(): Promise<Error[]> {
+          // Aborts but returns no error, as a no-op setup path might.
+          controller.abort();
+          return Promise.resolve([]);
+        }
+      }
+
+      class SecondProvider implements LanguageProvider {
+        public readonly id = "second-provider";
+        public readonly name = "Second Provider";
+        public readonly executionOrder = 1;
+        public detect(): boolean {
+          return true;
+        }
+        public getAdapters(): [] {
+          return [];
+        }
+        public run(): Promise<Error[]> {
+          secondRan = true;
+          return Promise.resolve([]);
+        }
+      }
+
+      defaultRegistry.registerProvider(new QuietAbortProvider());
+      defaultRegistry.registerProvider(new SecondProvider());
+      try {
+        vi.mocked(exec.exec).mockResolvedValue(0);
+
+        await run(tempDir, { signal: controller.signal });
+
+        expect(secondRan).toBe(false);
+        expect(core.setFailed).toHaveBeenCalledWith(expect.stringContaining("was cancelled"));
       } finally {
         defaultRegistry.clear();
         defaultRegistry.registerProvider(new PythonLanguageProvider());

@@ -4,7 +4,7 @@ import type { ExecutionEngine } from "@/autofix/engine";
 import type { ExecutionTask, LanguageProvider, ProjectContext, ToolAdapter } from "@/autofix/types";
 
 import { RuffAdapter } from "@/autofix/adapters/python/ruff";
-import { collectErrors, formatCommand, runLoggedCommand } from "@/autofix/exec";
+import { collectErrors, formatCommand, runLoggedCommand, TaskCancelledError } from "@/autofix/exec";
 import {
   detectPythonPackageManager,
   hasPythonProject,
@@ -76,8 +76,19 @@ export async function installPythonDependencies(
 ): Promise<void> {
   validatePythonPmInfoStructure(pmInfo, 'Invalid Python environment: "pmInfo" must be an object');
 
+  // Cancellation requested before any work: never probe PATH or report a no-op success.
+  if (signal?.aborted) {
+    throw new TaskCancelledError(`${pmInfo.name}-install`, "python dependency setup");
+  }
+
   const requiredBin = pmInfo.name === "pip" ? "pip" : pmInfo.name;
   const hasPmBin = Boolean(await io.which(requiredBin, false));
+
+  // Re-check after the async PATH lookup: cancellation may have arrived while it was in flight,
+  // and the standalone / no-install branches below must not report success in that case.
+  if (signal?.aborted) {
+    throw new TaskCancelledError(`${pmInfo.name}-install`, "python dependency setup");
+  }
 
   if (!hasPmBin && !pmInfo.isStandalone) {
     throw new Error(`Required Python package manager '${requiredBin}' is not available in PATH.`);
