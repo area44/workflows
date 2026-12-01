@@ -121,8 +121,8 @@ Note: Dependency installation occurs inside the Python provider during the "Run 
 
 ### uv Lockfile Behavior
 
-- `uv sync` is the single command used for uv projects.
-- It automatically updates `uv.lock` when the lockfile is missing or outdated relative to `pyproject.toml`.
+- uv projects use either `uv sync` (when a valid `pyproject.toml` with `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array is present) or `uv pip install -r requirements.txt` (when only `requirements.txt` is present alongside uv signals such as `uv.toml` or `[tool.uv]`).
+- `uv sync` automatically updates `uv.lock` when the lockfile is missing or outdated relative to `pyproject.toml`.
 - No separate `uv lock` command is run.
 - No `--locked`, `--frozen`, or `--upgrade` flags are used by default.
 
