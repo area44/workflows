@@ -164,9 +164,10 @@ jobs:
             ${{ matrix.ruff_version != null && format('--ruff-version "{0}"', matrix.ruff_version) || '' }}
 
       - name: Clean Build Outputs Before Execution
+        env:
+          BUILD_PATH: ${{ matrix.build_path }}
         run: |
-          TARGET_PATH="${{ matrix.build_path }}"
-          TARGET_PATH="${TARGET_PATH:-dist}"
+          TARGET_PATH="${BUILD_PATH:-dist}"
           rm -rf "$TARGET_PATH" dist
           if [ -n "${RUNNER_TEMP:-}" ]; then
             rm -f "${RUNNER_TEMP}/pages_build_error.log"
