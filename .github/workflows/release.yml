@@ -7,14 +7,13 @@ on:
 
 concurrency: release-${{ github.ref }}
 
-permissions:
-  contents: write
-  pull-requests: write
-
 jobs:
   release:
     name: Release / Version PR
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,6 +37,20 @@ jobs:
 
       - name: Build project
         run: npm run build
+
+      - name: Validate generated artifacts
+        shell: bash
+        run: |
+          for artifact in \
+            dist/autofix.mjs \
+            dist/environment-resolver.mjs \
+            dist/pages/build-command.mjs \
+            dist/pages/site-variables.mjs; do
+            if [ ! -f "$artifact" ]; then
+              echo "Error: Expected generated artifact '$artifact' is missing." >&2
+              exit 1
+            fi
+          done
 
       - name: Create Version PR or Tag Release
         id: changesets
