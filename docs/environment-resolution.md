@@ -149,6 +149,15 @@ environment inspection does not repeat within a single action execution:
    `context.javascript.env.hasPackageJson` / `context.python.hasProject`; `runPythonProvider`
    passes the precomputed `ctx`/`hasSource`/`isProject` to `detectPythonPackageManager`, so
    `findPythonProjectContext` is not invoked a second time.
+4. **Vite+ state** (`src/autofix/adapters/javascript/tools.ts`) — `VitePlusAdapter` resolves
+   Vite+ state (`resolveVitePlusState`, which includes the `vp` binary resolution) once in
+   `detect()` and caches it on the adapter instance; `plan()` reuses the cached state instead
+   of re-resolving it. The cache is reset at the start of each `detect()` so it never leaks
+   across `run()` calls.
+5. **JavaScript package manager** (`src/autofix/providers/javascript.ts`) — `runJsProvider`
+   preserves `context.javascript.packageManager` (spreading `{ ...context.javascript, env: jsEnv }`)
+   instead of replacing `javascript` with only `env`, so `installAndExecuteJsTasks` →
+   `resolveJsPm` returns early and `resolveJsPackageManager` is not called a second time.
 
 ### Lifetime and invalidation
 
@@ -156,6 +165,10 @@ The resolved context is a short-lived, per-`run()` value. It is constructed from
 filesystem at the start of `run()` and discarded when `run()` returns. No global or module-level
 cache is used, so there is no invalidation concern: a fresh inspection is performed on every
 `run()` call, and detection results always reflect the current on-disk project state.
+
+The Vite+ adapter cache is instance-scoped and reset at the start of each `detect()`, so it is
+valid only within a single detect→plan cycle of one `run()` and never carries stale state across
+`run()` calls.
 
 ### Results
 
@@ -165,6 +178,9 @@ Within a single `run()`, each of the following is performed at most once:
 - `hasPythonProject(cwd)` (manifest discovery)
 - `findPythonProjectContext(cwd)` (project-context inspection)
 - `inspectJsProjectEnvironment(cwd)` (JavaScript project inspection)
+- `resolveVitePlusState(context)` / `resolveProjectBinary(context.cwd, "vp")` (Vite+ detection)
+- `resolveJsPackageManager(...)` (JavaScript package manager resolution)
 
-This is verified by `tests/python-detection-redundancy.test.ts`, which asserts the project
-directory is walked exactly once per `run()`.
+This is verified by `tests/python-detection-redundancy.test.ts` (project directory walked exactly
+once per `run()`) and `tests/p1-p2-redundancy.test.ts` (Vite+ binary resolved once per `run()`;
+JavaScript package manager resolved once per `run()`).
