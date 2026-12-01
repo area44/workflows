@@ -184,7 +184,13 @@ Within a single `run()`, each of the following is performed at most once:
 - `resolveVitePlusState(context)` / `resolveProjectBinary(context.cwd, "vp")` (Vite+ detection)
 - `resolveJsPackageManager(...)` (JavaScript package manager resolution)
 
+Package manager resolution runs once on the success path (in `buildProjectContext()`). If
+`resolveJsPm()` throws there, the error is swallowed, `packageManager` is left `undefined`, and
+the JavaScript provider may attempt resolution again during execution to surface a proper error.
+The "at most once" claim therefore covers the normal success path; a failed initial resolution
+can trigger one retry at execution time.
+
 This was verified by manually instrumenting the code paths: before the fix, Vite+ state was
 resolved multiple times per `run()` (once in detect, again in plan, again at execution), and the
 JavaScript package manager was resolved twice per `run()` (once in buildProjectContext, again in
-installAndExecuteJsTasks). After the fix, each runs exactly once per `run()`.
+installAndExecuteJsTasks). After the fix, each runs exactly once per `run()` on the success path.
