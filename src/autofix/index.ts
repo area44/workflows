@@ -171,6 +171,12 @@ async function runProviders(
       return { errors, cancelled: true };
     }
   }
+  // The loop can complete without observing an abort (e.g. an empty provider list, or the signal
+  // aborted after the last provider's check). Never report a silent success in that case.
+  if (signal?.aborted) {
+    errors.push(new TaskCancelledError("autofix", "run"));
+    return { errors, cancelled: true };
+  }
   return { errors, cancelled: false };
 }
 
@@ -202,6 +208,13 @@ export async function run(cwd: string = process.cwd(), options: RunOptions = {})
   const tasksByProvider = groupTasksByProvider(overallPlan.tasks);
   const engine = new ExecutionEngine(process.platform, { signal });
   const activeProviders = await detectActiveProviders(context);
+
+  // Detection is async: the signal may have been aborted while a provider's detect() was in
+  // flight. Honor it before running any provider so an empty active set cannot silently succeed.
+  if (signal?.aborted) {
+    failRun(`Failed to run scripts: ${new TaskCancelledError("autofix", "run").message}`);
+    return;
+  }
 
   const { errors, cancelled } = await runProviders(
     activeProviders,

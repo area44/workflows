@@ -1053,5 +1053,42 @@ process.exit(0);
         defaultRegistry.registerProvider(new JavaScriptLanguageProvider());
       }
     });
+
+    it("reports cancellation when the signal aborts during async detection and no provider is active", async () => {
+      const controller = new AbortController();
+
+      class AsyncDetectProvider implements LanguageProvider {
+        public readonly id = "async-detect";
+        public readonly name = "Async Detect Provider";
+        public readonly executionOrder = 0;
+        public detect(): Promise<boolean> {
+          // Abort while detection is in flight, then report not-active so the active set is empty.
+          return new Promise((resolve) => {
+            controller.abort();
+            resolve(false);
+          });
+        }
+        public getAdapters(): [] {
+          return [];
+        }
+        public run(): Promise<Error[]> {
+          return Promise.resolve([]);
+        }
+      }
+
+      defaultRegistry.registerProvider(new AsyncDetectProvider());
+      try {
+        vi.mocked(exec.exec).mockResolvedValue(0);
+
+        await run(tempDir, { signal: controller.signal });
+
+        // No active provider and no standalone tasks: cancellation must still be a failure.
+        expect(core.setFailed).toHaveBeenCalledWith(expect.stringContaining("was cancelled"));
+      } finally {
+        defaultRegistry.clear();
+        defaultRegistry.registerProvider(new PythonLanguageProvider());
+        defaultRegistry.registerProvider(new JavaScriptLanguageProvider());
+      }
+    });
   });
 });
