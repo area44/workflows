@@ -120,8 +120,9 @@ async function runPythonProvider(
   // Install Python dependencies for detected Python projects
   if (isPythonProject && !anySetupFailed(PYTHON_SETUP_OUTCOME_VARS)) {
     const pmInfo = detectPythonPackageManager(context.cwd, undefined, {
+      ctx: context.python?.inspection ?? undefined,
       hasSource: hasSourceCode,
-      isProject: true,
+      isProject: isPythonProject,
     });
     if (pmInfo) {
       try {

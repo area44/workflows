@@ -19,7 +19,12 @@ import {
   sanitizePackageManager,
   type SupportedPackageManager,
 } from "@/javascript-env";
-import { hasPythonProject, hasPythonSource, type PythonPackageManagerInfo } from "@/python-env";
+import {
+  findPythonProjectContext,
+  hasPythonProject,
+  hasPythonSource,
+  type PythonPackageManagerInfo,
+} from "@/python-env";
 import { isMainModule } from "@/utils/is-main-module";
 
 export { sanitizePackageManager };
@@ -32,7 +37,8 @@ export { sanitizePackageManager };
 function buildProjectContext(cwd: string): ProjectContext {
   const jsEnv = inspectJsProjectEnvironment(cwd);
   const hasSource = hasPythonSource(cwd);
-  const hasProject = hasPythonProject(cwd);
+  const ctx = findPythonProjectContext(cwd);
+  const hasProject = hasPythonProject(cwd, { ctx, hasSource });
 
   let jsPm: SupportedPackageManager | undefined;
   if (jsEnv.hasPackageJson) {
@@ -48,7 +54,7 @@ function buildProjectContext(cwd: string): ProjectContext {
   if (jsEnv) {
     context.javascript = { env: jsEnv, packageManager: jsPm };
   }
-  context.python = { hasSource: hasSource, hasProject: hasProject };
+  context.python = { hasSource, hasProject, inspection: ctx };
   return context;
 }
 

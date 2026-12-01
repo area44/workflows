@@ -40,7 +40,10 @@ export class Planner {
         env: resolvedJsEnv,
         packageManager: context.javascript?.packageManager,
       },
-      python: { hasSource: resolvedHasPythonSource },
+      python: {
+        hasSource: resolvedHasPythonSource,
+        hasProject: context.python?.hasProject,
+      },
     };
 
     const selectedTools: ToolRecord[] = [];

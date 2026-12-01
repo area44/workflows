@@ -131,3 +131,40 @@ Note: Dependency installation occurs inside the Python provider during the "Run 
 - Installs from detected configuration files.
 - Does not generate or update lockfiles.
 - Standalone projects (no dependency configuration) skip installation entirely.
+
+## Autofix Detection Context
+
+The Autofix action (`src/autofix/index.ts`) resolves the project environment once per
+`run()` invocation and threads the resolved context through every downstream layer, so
+environment inspection does not repeat within a single action execution:
+
+1. **`buildProjectContext(cwd)`** — inspects the JavaScript project (`inspectJsProjectEnvironment`),
+   detects Python source (`hasPythonSource`), resolves the Python project context once
+   (`findPythonProjectContext`), and derives the Python project flag (`hasPythonProject`,
+   passed the precomputed `ctx` and `hasSource` so it does not re-walk or re-inspect).
+2. **Planner** (`src/autofix/planner/index.ts`) — builds `effectiveContext` from the supplied
+   context, carrying `python.hasSource` and `python.hasProject` forward. Provider and adapter
+   `detect()` calls read these precomputed flags instead of re-probing the filesystem.
+3. **Providers** — `JavaScriptLanguageProvider.detect` and `PythonLanguageProvider.detect` read
+   `context.javascript.env.hasPackageJson` / `context.python.hasProject`; `runPythonProvider`
+   passes the precomputed `ctx`/`hasSource`/`isProject` to `detectPythonPackageManager`, so
+   `findPythonProjectContext` is not invoked a second time.
+
+### Lifetime and invalidation
+
+The resolved context is a short-lived, per-`run()` value. It is constructed from the
+filesystem at the start of `run()` and discarded when `run()` returns. No global or module-level
+cache is used, so there is no invalidation concern: a fresh inspection is performed on every
+`run()` call, and detection results always reflect the current on-disk project state.
+
+### Results
+
+Within a single `run()`, each of the following is performed at most once:
+
+- `hasPythonSource(cwd)` (directory walk)
+- `hasPythonProject(cwd)` (manifest discovery)
+- `findPythonProjectContext(cwd)` (project-context inspection)
+- `inspectJsProjectEnvironment(cwd)` (JavaScript project inspection)
+
+This is verified by `tests/python-detection-redundancy.test.ts`, which asserts the project
+directory is walked exactly once per `run()`.
