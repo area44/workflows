@@ -149,12 +149,14 @@ environment inspection does not repeat within a single action execution:
    `context.javascript.env.hasPackageJson` / `context.python.hasProject`; `runPythonProvider`
    passes the precomputed `ctx`/`hasSource`/`isProject` to `detectPythonPackageManager`, so
    `findPythonProjectContext` is not invoked a second time.
-4. **Vite+ state** (`src/autofix/adapters/javascript/tools.ts`) — Vite+ detection state
-   (`resolveVitePlusState`, which includes the `vp` binary resolution) is resolved once per
-   `run()` in `buildProjectContext` and stored on `context.javascript.vitePlusState`. The
-   planner carries it into `effectiveContext.javascript`, and `VitePlusAdapter.detect()` /
-   `plan()` read it from the context instead of re-resolving (with a defensive one-time resolve
-   only when the context lacks it). No mutable cache is kept on the adapter instance, so the
+4. **Vite+ state** (`src/autofix/adapters/javascript/tools.ts`, `src/autofix/planner/index.ts`) —
+   Vite+ detection state (`resolveVitePlusState`, which includes the `vp` binary resolution) is
+   resolved once per plan execution in `Planner.plan()` and stored on
+   `effectiveContext.javascript.vitePlusState`. `VitePlusAdapter.detect()` and `plan()` read it
+   from the context instead of re-resolving. A defensive one-time resolve in the adapter only
+   triggers when a caller invokes `plan()` directly on a context that lacks `vitePlusState`;
+   within the normal `run()` flow the Planner always pre-resolves it, so detect() and plan()
+   share a single resolved state. No mutable cache is kept on the adapter instance, so the
    shared singleton adapter never holds stale state across `run()` calls.
 5. **JavaScript package manager** (`src/autofix/providers/javascript.ts`) — `runJsProvider`
    preserves `context.javascript.packageManager` (spreading `{ ...context.javascript, env: jsEnv }`)
@@ -167,8 +169,8 @@ The resolved context is a short-lived, per-`run()` value. It is constructed from
 filesystem at the start of `run()` and discarded when `run()` returns. No global, module-level,
 or adapter-instance cache is used, so there is no invalidation concern: a fresh inspection is
 performed on every `run()` call, and detection results always reflect the current on-disk project
-state. Vite+ state and package-manager resolution are therefore scoped to a single `run()`
-via the context they are stored on, not via a long-lived adapter or module field.
+state. Vite+ state and package-manager resolution are therefore scoped to a single `run()` via
+the context they are stored on, not via a long-lived adapter or module field.
 
 ### Results
 
@@ -181,6 +183,7 @@ Within a single `run()`, each of the following is performed at most once:
 - `resolveVitePlusState(context)` / `resolveProjectBinary(context.cwd, "vp")` (Vite+ detection)
 - `resolveJsPackageManager(...)` (JavaScript package manager resolution)
 
-This is verified by `tests/python-detection-redundancy.test.ts` (project directory walked exactly
-once per `run()`) and `tests/p1-p2-refactor.test.ts` (Vite+ state and JavaScript package manager
-each resolved exactly once per `run()`).
+This was verified by manually instrumenting the code paths: before the fix, Vite+ state was
+resolved multiple times per `run()` (once in detect, again in plan, again at execution), and the
+JavaScript package manager was resolved twice per `run()` (once in buildProjectContext, again in
+installAndExecuteJsTasks). After the fix, each runs exactly once per `run()`.
