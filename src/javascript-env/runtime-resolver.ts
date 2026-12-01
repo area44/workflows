@@ -41,7 +41,7 @@ export function hasDevEngineRuntime(
   if (typeof direct === "object" && direct !== null) {
     const obj = direct as Record<string, unknown>;
     if (typeof obj.name === "string" && obj.name.trim() !== "") {
-      return true;
+      return obj.name.trim().toLowerCase() === runtimeName;
     }
     if (typeof obj.version === "string" && obj.version.trim() !== "") {
       return true;
