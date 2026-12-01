@@ -49,3 +49,12 @@ Uses `@changesets/cli`. The package is `"private": true`, so it is tagged and re
 2. Merging changeset-bearing PRs into `main` triggers the Changesets action.
 3. The action creates or updates a Version PR by running `npm run version`.
 4. Merging the Version PR triggers `npm run release`, creating git tags and GitHub Releases.
+
+## Public API Compatibility
+
+The public contract for each action is defined by its `action.yml` (`pages/action.yml`, `autofix/action.yml`). Inputs, outputs, and step conditions are versioned together with the package via changesets.
+
+- **Stable outputs** — All outputs declared in each action's `action.yml` (`pages/action.yml`, `autofix/action.yml`) are part of the public contract and are not renamed or removed without a major version bump. This includes ecosystem-prefixed outputs (`javascript-*`, `python-*`) and `vp-version` (pages). Internal setup outputs (`setup-node`, `setup-bun`, `setup-pnpm`, `setup-node-cache`, `python-source-detected`) support composite step orchestration and may change between minor versions.
+- **Inputs** — `pages` accepts `path` and `build-command`; `autofix` accepts no inputs. New inputs are additive only; removing or renaming an input is a breaking change.
+- **Output renames** — Pre-10.0.0 outputs (e.g. `has-js-project`, `runtime`, `package-manager`) were replaced by ecosystem-prefixed equivalents in v10.0.0 and are no longer available.
+- **Consumer requirements** — Consumers should check out their repository before using either action, typically requiring `contents: read`. The Pages action itself only builds the site and uploads the Pages artifact via `actions/upload-pages-artifact`; a separate deployment job using `actions/deploy-pages` requires `pages: write` and `id-token: write`. The Autofix action requires `contents: write` when the workflow is named `autofix.ci` so `autofix-ci/action` can commit fixes.

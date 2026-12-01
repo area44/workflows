@@ -77,6 +77,17 @@ Process termination uses Node's `child_process.spawn` with an `AbortSignal` (the
 - `could not be terminated and may still be running` — a forced kill could not be delivered after a timeout/cancellation. The process may persist; inspect the runner for orphaned processes. This is a `TaskTerminationError`, distinct from a clean timeout/cancellation.
 - Multiple `Task "..."` lines under `Failed to run scripts:` — each line is an independent failure; fix them in any order, then re-run.
 
+## Pages Troubleshooting
+
+- `Build command execution failed with exit code <n>.` — the configured or default build command returned non-zero. Inspect the streamed build output above the error for the underlying failure. For Vite+ projects, ensure `vp` (or `vpr`) is installed and the build succeeds locally.
+- `Build output validation failed: Configured build output directory '<path>' does not exist.` — the `path` input directory was not produced by the build. Verify the build command writes to the expected directory and that `path` matches it (default `dist`).
+- `Build output validation failed: Configured build output path '<path>' is not a directory.` — `path` resolves to a file, not a directory. Correct the `path` input to point at a directory.
+- `Build output validation failed: Configured build output directory '<path>' is empty.` — the output directory exists but contains no files. The build may have produced no artifacts; check the build command and configuration.
+- `Failed to resolve build command: Primary Vite+ executable "vp" and fallback executable "vpr" are both unavailable in PATH.` — Vite+ is detected but neither `vp` nor `vpr` is installed. Install Vite+ in the project or use a custom `build-command` input.
+- `GITHUB_REPOSITORY or GITHUB_REPOSITORY_OWNER not set. Skipping site variables.` — site variables (`SITE`, `BASE`, `BASE_URL`) are only resolved when GitHub repository metadata is available. This warning is expected outside GitHub Actions or in custom environments where these variables are unavailable; the build and upload still proceed.
+- `Invalid GITHUB_REPOSITORY format '...'. Expected 'owner/repo'. Skipping site variables.` — repository metadata is malformed. Site variables are skipped; build and upload are unaffected.
+- `Inconsistent repository owner metadata: ... Skipping site variables.` — `GITHUB_REPOSITORY` owner does not match `GITHUB_REPOSITORY_OWNER`. Site variables are skipped; build and upload are unaffected.
+
 ## Invariants
 
 - **No silent failures** — any unhandled error terminates the step non-zero.
