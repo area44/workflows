@@ -131,3 +131,66 @@ Note: Dependency installation occurs inside the Python provider during the "Run 
 - Installs from detected configuration files.
 - Does not generate or update lockfiles.
 - Standalone projects (no dependency configuration) skip installation entirely.
+
+## Autofix Detection Context
+
+The Autofix action (`src/autofix/index.ts`) resolves the project environment once per
+`run()` invocation and threads the resolved context through every downstream layer, so
+environment inspection does not repeat within a single action execution:
+
+1. **`buildProjectContext(cwd)`** — inspects the JavaScript project (`inspectJsProjectEnvironment`),
+   detects Python source (`hasPythonSource`), resolves the Python project context once
+   (`findPythonProjectContext`), and derives the Python project flag (`hasPythonProject`,
+   passed the precomputed `ctx` and `hasSource` so it does not re-walk or re-inspect).
+2. **Planner** (`src/autofix/planner/index.ts`) — builds `effectiveContext` from the supplied
+   context, carrying `python.hasSource` and `python.hasProject` forward. Provider and adapter
+   `detect()` calls read these precomputed flags instead of re-probing the filesystem.
+3. **Providers** — `JavaScriptLanguageProvider.detect` and `PythonLanguageProvider.detect` read
+   `context.javascript.env.hasPackageJson` / `context.python.hasProject`; `runPythonProvider`
+   passes the precomputed `ctx`/`hasSource`/`isProject` to `detectPythonPackageManager`, so
+   `findPythonProjectContext` is not invoked a second time.
+4. **Vite+ state** (`src/autofix/adapters/javascript/tools.ts`, `src/autofix/planner/index.ts`) —
+   Vite+ detection state (`resolveVitePlusState`, which includes the `vp` binary resolution) is
+   resolved once per plan execution in `Planner.plan()` and stored on
+   `effectiveContext.javascript.vitePlusState`. `VitePlusAdapter.detect()` and `plan()` read it
+   from the context instead of re-resolving when it is present. When a caller invokes an adapter
+   method directly on a context that lacks `vitePlusState`, each method independently falls back
+   to its own `resolveVitePlusState(context)` call (detect() and plan() do not share state with
+   each other); there is no mutable cache kept on the singleton adapter instance, so stale state
+   never leaks across `run()` calls. Within the normal `run()` flow the Planner always pre-resolves
+   Vite+ state once, so detect() and plan() share a single resolved state.
+5. **JavaScript package manager** (`src/autofix/providers/javascript.ts`) — `runJsProvider`
+   preserves `context.javascript.packageManager` (spreading `{ ...context.javascript, env: jsEnv }`)
+   instead of replacing `javascript` with only `env`, so `installAndExecuteJsTasks` →
+   `resolveJsPm` returns early and `resolveJsPackageManager` is not called a second time.
+
+### Lifetime and invalidation
+
+The resolved context is a short-lived, per-`run()` value. It is constructed from the
+filesystem at the start of `run()` and discarded when `run()` returns. No global, module-level,
+or adapter-instance cache is used, so there is no invalidation concern: a fresh inspection is
+performed on every `run()` call, and detection results always reflect the current on-disk project
+state. Vite+ state and package-manager resolution are therefore scoped to a single `run()` via
+the context they are stored on, not via a long-lived adapter or module field.
+
+### Results
+
+Within a single `run()`, each of the following is performed at most once:
+
+- `hasPythonSource(cwd)` (directory walk)
+- `hasPythonProject(cwd)` (manifest discovery)
+- `findPythonProjectContext(cwd)` (project-context inspection)
+- `inspectJsProjectEnvironment(cwd)` (JavaScript project inspection)
+- `resolveVitePlusState(context)` / `resolveProjectBinary(context.cwd, "vp")` (Vite+ detection)
+- `resolveJsPackageManager(...)` (JavaScript package manager resolution)
+
+Package manager resolution runs once on the success path (in `buildProjectContext()`). If
+`resolveJsPm()` throws there, the error is swallowed, `packageManager` is left `undefined`, and
+the JavaScript provider may attempt resolution again during execution to surface a proper error.
+The "at most once" claim therefore covers the normal success path; a failed initial resolution
+can trigger one retry at execution time.
+
+This was verified by manually instrumenting the code paths: before the fix, Vite+ state was
+resolved multiple times per `run()` (once in detect, again in plan, again at execution), and the
+JavaScript package manager was resolved twice per `run()` (once in buildProjectContext, again in
+installAndExecuteJsTasks). After the fix, each runs exactly once per `run()` on the success path.

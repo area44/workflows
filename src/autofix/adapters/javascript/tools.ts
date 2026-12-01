@@ -6,6 +6,7 @@ import type {
   ExecutionMode,
   ExecutionTask,
   ProjectContext,
+  VitePlusState,
 } from "@/autofix/types";
 
 import { resolveProjectBinary } from "@/autofix/executable-resolver";
@@ -21,14 +22,7 @@ import { hasVitePlusScript } from "./vite-plus-detector";
 
 export { detectToolAvailability, type DetectToolOptions };
 
-interface VitePlusState {
-  hasDep: boolean;
-  hasConfig: boolean;
-  hasVpScript: boolean;
-  hasExec: boolean;
-}
-
-async function resolveVitePlusState(context: ProjectContext): Promise<VitePlusState> {
+export async function resolveVitePlusState(context: ProjectContext): Promise<VitePlusState> {
   const pkg = context.javascript?.env.packageJson;
   const hasDep = hasVitePlusDependency(pkg);
   const hasConfig = vitePlusConfig.configFiles.some((f) =>
@@ -38,6 +32,119 @@ async function resolveVitePlusState(context: ProjectContext): Promise<VitePlusSt
   const resolvedBin = await resolveProjectBinary(context.cwd, "vp");
   const hasExec = Boolean(resolvedBin);
   return { hasDep, hasConfig, hasVpScript, hasExec };
+}
+
+function vitePlusDetect(state: VitePlusState): AdapterDetectionResult {
+  const { hasDep, hasConfig, hasVpScript, hasExec } = state;
+
+  if (hasDep) {
+    return {
+      detected: true,
+      reason: "Vite+ dependency and/or configuration detected",
+      hasConfig,
+      hasDependency: true,
+      isExecutableAvailable: hasExec,
+      isEligible: true,
+    };
+  }
+
+  if (hasConfig && hasVpScript) {
+    if (hasExec) {
+      return {
+        detected: true,
+        reason: "Vite+ configuration detected and executable available",
+        hasConfig: true,
+        hasDependency: false,
+        isExecutableAvailable: true,
+        isEligible: true,
+      };
+    }
+    return {
+      detected: false,
+      reason: "Vite+ script detected but executable is unavailable and dependency is not declared",
+      hasConfig: true,
+      hasDependency: false,
+      isExecutableAvailable: false,
+      isEligible: false,
+    };
+  }
+
+  return {
+    detected: false,
+    reason: "no Vite+ dependency or configuration",
+    hasConfig,
+    hasDependency: false,
+    isExecutableAvailable: false,
+    isEligible: false,
+  };
+}
+
+function vitePlusPlan(
+  state: VitePlusState,
+  context: ProjectContext,
+  mode: ExecutionMode,
+): ExecutionTask[] {
+  const { hasDep, hasConfig, hasVpScript, hasExec } = state;
+
+  if (!hasDep && hasConfig && hasVpScript && !hasExec) {
+    return [];
+  }
+
+  if (mode === "fix") {
+    return [
+      {
+        id: "vite-plus-fmt",
+        toolId: "vite-plus",
+        toolName: "Vite+",
+        requiredPackage: "vite-plus",
+        capability: "format",
+        executable: "vp",
+        args: ["fmt"],
+        cwd: context.cwd,
+        mode: "fix",
+        description: "Vite+: vp fmt",
+      },
+      {
+        id: "vite-plus-lint-fix",
+        toolId: "vite-plus",
+        toolName: "Vite+",
+        requiredPackage: "vite-plus",
+        capability: "lint",
+        executable: "vp",
+        args: ["lint", "--fix"],
+        cwd: context.cwd,
+        mode: "fix",
+        description: "Vite+: vp lint --fix",
+      },
+    ];
+  }
+
+  return [
+    {
+      id: "vite-plus-fmt-check",
+      toolId: "vite-plus",
+      toolName: "Vite+",
+      requiredPackage: "vite-plus",
+      capability: "format",
+      executable: "vp",
+      args: ["fmt", "--check"],
+      cwd: context.cwd,
+      mode: "check",
+      description: "Vite+: vp fmt --check",
+    },
+    {
+      id: "vite-plus-lint",
+      toolId: "vite-plus",
+      toolName: "Vite+",
+      requiredPackage: "vite-plus",
+      capability: "lint",
+      executable: "vp",
+      args: ["lint"],
+      cwd: context.cwd,
+      mode: "check",
+      description: "Vite+: vp lint",
+    },
+  ];
 }
 
 const vitePlusConfig: AdapterConfig = {
@@ -79,119 +186,21 @@ const vitePlusConfig: AdapterConfig = {
       description: "Vite+: vp lint",
     },
   ],
-  customDetect: async (context: ProjectContext): Promise<AdapterDetectionResult> => {
-    const { hasDep, hasConfig, hasVpScript, hasExec } = await resolveVitePlusState(context);
-
-    if (hasDep) {
-      return {
-        detected: true,
-        reason: "Vite+ dependency and/or configuration detected",
-        hasConfig,
-        hasDependency: true,
-        isExecutableAvailable: hasExec,
-        isEligible: true,
-      };
-    }
-
-    if (hasConfig && hasVpScript) {
-      if (hasExec) {
-        return {
-          detected: true,
-          reason: "Vite+ configuration detected and executable available",
-          hasConfig: true,
-          hasDependency: false,
-          isExecutableAvailable: true,
-          isEligible: true,
-        };
-      }
-      return {
-        detected: false,
-        reason:
-          "Vite+ script detected but executable is unavailable and dependency is not declared",
-        hasConfig: true,
-        hasDependency: false,
-        isExecutableAvailable: false,
-        isEligible: false,
-      };
-    }
-
-    return {
-      detected: false,
-      reason: "no Vite+ dependency or configuration",
-      hasConfig,
-      hasDependency: false,
-      isExecutableAvailable: false,
-      isEligible: false,
-    };
-  },
-  customPlan: async (context: ProjectContext, mode: ExecutionMode): Promise<ExecutionTask[]> => {
-    const { hasDep, hasConfig, hasVpScript, hasExec } = await resolveVitePlusState(context);
-
-    if (!hasDep && hasConfig && hasVpScript && !hasExec) {
-      return [];
-    }
-
-    if (mode === "fix") {
-      return [
-        {
-          id: "vite-plus-fmt",
-          toolId: "vite-plus",
-          toolName: "Vite+",
-          requiredPackage: "vite-plus",
-          capability: "format",
-          executable: "vp",
-          args: ["fmt"],
-          cwd: context.cwd,
-          mode: "fix",
-          description: "Vite+: vp fmt",
-        },
-        {
-          id: "vite-plus-lint-fix",
-          toolId: "vite-plus",
-          toolName: "Vite+",
-          requiredPackage: "vite-plus",
-          capability: "lint",
-          executable: "vp",
-          args: ["lint", "--fix"],
-          cwd: context.cwd,
-          mode: "fix",
-          description: "Vite+: vp lint --fix",
-        },
-      ];
-    }
-
-    return [
-      {
-        id: "vite-plus-fmt-check",
-        toolId: "vite-plus",
-        toolName: "Vite+",
-        requiredPackage: "vite-plus",
-        capability: "format",
-        executable: "vp",
-        args: ["fmt", "--check"],
-        cwd: context.cwd,
-        mode: "check",
-        description: "Vite+: vp fmt --check",
-      },
-      {
-        id: "vite-plus-lint",
-        toolId: "vite-plus",
-        toolName: "Vite+",
-        requiredPackage: "vite-plus",
-        capability: "lint",
-        executable: "vp",
-        args: ["lint"],
-        cwd: context.cwd,
-        mode: "check",
-        description: "Vite+: vp lint",
-      },
-    ];
-  },
 };
 
 export class VitePlusAdapter extends BaseToolAdapter {
   constructor() {
     super(vitePlusConfig);
+  }
+
+  public async detect(context: ProjectContext): Promise<AdapterDetectionResult> {
+    const state = context.javascript?.vitePlusState ?? (await resolveVitePlusState(context));
+    return vitePlusDetect(state);
+  }
+
+  public async plan(context: ProjectContext, mode: ExecutionMode): Promise<ExecutionTask[]> {
+    const state = context.javascript?.vitePlusState ?? (await resolveVitePlusState(context));
+    return vitePlusPlan(state, context, mode);
   }
 }
 

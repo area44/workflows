@@ -134,7 +134,11 @@ async function runJsProvider(
     return [];
   }
 
-  return installAndExecuteJsTasks({ ...context, javascript: { env: jsEnv } }, tasks, engine);
+  return installAndExecuteJsTasks(
+    { ...context, javascript: { ...context.javascript, env: jsEnv } },
+    tasks,
+    engine,
+  );
 }
 
 export class JavaScriptLanguageProvider implements LanguageProvider {

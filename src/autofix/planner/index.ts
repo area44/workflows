@@ -8,6 +8,7 @@ import type {
   ToolAdapter,
 } from "@/autofix/types";
 
+import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
 import { inspectJsProjectEnvironment } from "@/javascript-env";
 import { hasPythonSource } from "@/python-env";
 
@@ -34,13 +35,29 @@ export class Planner {
   async plan(context: ProjectContext, mode: ExecutionMode = "fix"): Promise<PlannedExecution> {
     const resolvedHasPythonSource = context.python?.hasSource ?? hasPythonSource(context.cwd);
     const resolvedJsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
+
+    // Resolve Vite+ state once per plan execution so detect() and plan() share the same
+    // result instead of each re-inspecting the filesystem or re-resolving the `vp` binary.
+    let vitePlusState = context.javascript?.vitePlusState;
+    if (!vitePlusState && resolvedJsEnv.hasPackageJson) {
+      vitePlusState = await resolveVitePlusState({
+        cwd: context.cwd,
+        javascript: { env: resolvedJsEnv },
+      });
+    }
+
     const effectiveContext: ProjectContext = {
       cwd: context.cwd,
       javascript: {
+        ...context.javascript,
         env: resolvedJsEnv,
         packageManager: context.javascript?.packageManager,
+        vitePlusState,
       },
-      python: { hasSource: resolvedHasPythonSource },
+      python: {
+        hasSource: resolvedHasPythonSource,
+        hasProject: context.python?.hasProject,
+      },
     };
 
     const selectedTools: ToolRecord[] = [];
