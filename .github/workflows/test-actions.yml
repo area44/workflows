@@ -193,7 +193,7 @@ jobs:
           RUNNER_TEMP: ${{ runner.temp }}
         run: |
           set -e
-          node "$ACTION_PATH/../dist/resolve-environment.mjs"
+          node "$ACTION_PATH/../dist/environment-resolver.mjs"
           node "$ACTION_PATH/../dist/pages/site-variables.mjs"
 
           ACTUAL_PM=$(node -e '

@@ -22,7 +22,7 @@ Use **composite actions** with bundled Node entrypoints in `dist/`.
 
 - **Single installation**: Consumers add one step (`uses: area44/workflows/pages@main`), no workflow file management
 - **Version pinning**: Consumers can reference actions using a branch (e.g., `@main`), a version tag (e.g., `@v1`), or a full commit SHA. Branches and tags are movable references; pinning to a full commit SHA provides the strongest reproducibility and supply-chain security.
-- **Monorepo simplicity**: Shared code (`src/resolve-environment`, `src/javascript-env`, `src/python-env`) stays in one place
+- **Monorepo simplicity**: Shared code (`src/environment-resolver`, `src/javascript-env`, `src/python-env`) stays in one place
 - **No Docker overhead**: Runs on standard `ubuntu-latest` runners; no image build/push/maintenance
 - **Transparent debugging**: Entrypoints are readable `.mjs` files; consumers can inspect `dist/` before using
 
@@ -34,7 +34,7 @@ Use **composite actions** with bundled Node entrypoints in `dist/`.
 
 ### Neutral
 
-- **Entrypoint pattern**: Each action has 1-4 entrypoints (`resolve-environment.mjs`, `autofix.mjs`, `site-variables.mjs`, `build-command.mjs`) invoked via `node "$ACTION_PATH/../dist/..."`
+- **Entrypoint pattern**: Each action has 1-4 entrypoints (`environment-resolver.mjs`, `autofix.mjs`, `site-variables.mjs`, `build-command.mjs`) invoked via `node "$ACTION_PATH/../dist/..."`
 
 ## Alternatives Rejected
 

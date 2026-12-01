@@ -17,10 +17,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { resolveEnvironment, writeOutput } from "@/environment-resolver";
 import { inspectJsProjectEnvironment, selectAutofixScripts } from "@/javascript-env";
 import { resolveBuildCommandToParse, resolveBuildOutputPath } from "@/pages/build-command";
 import { resolveSiteVariables, setSiteVariables } from "@/pages/site-variables";
-import { resolveEnvironment, writeOutput } from "@/resolve-environment";
 
 vi.mock("@actions/core");
 

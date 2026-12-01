@@ -16,7 +16,7 @@ A helper, `withTaskContext()` in `src/autofix/engine.ts`, **wraps** an exception
 
 Each bundled entrypoint wraps its work in a top-level boundary:
 
-- `dist/resolve-environment.mjs` — catches unparseable manifests and package-manager conflicts.
+- `dist/environment-resolver.mjs` — catches unparseable manifests and package-manager conflicts.
 - `dist/pages/site-variables.mjs` — warns (does not fail) on missing or inconsistent `GITHUB_REPOSITORY` / `GITHUB_REPOSITORY_OWNER`.
 - `dist/pages/build-command.mjs` — catches non-zero build exit codes and output-directory validation errors.
 - `dist/autofix.mjs` — runs JavaScript and Python independently and aggregates their errors before failing the step.

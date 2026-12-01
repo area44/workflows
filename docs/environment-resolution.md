@@ -2,7 +2,7 @@
 
 How the actions detect a repository's runtimes, package managers, and toolchains. Implemented in:
 
-- `src/resolve-environment.ts` — orchestration and validation
+- `src/environment-resolver.ts` — orchestration and validation
 - `src/javascript-env/` — JavaScript environment resolution
 - `src/python-env/` — Python environment resolution
 - `src/setup-plan.ts` — setup plan generation
@@ -16,7 +16,7 @@ JavaScript/TypeScript and Python resolve independently. A repo may contain eithe
 
 ## Resolution Flow
 
-`run()` in `src/resolve-environment.ts` executes sequentially:
+`run()` in `src/environment-resolver.ts` executes sequentially:
 
 ```mermaid
 flowchart TD

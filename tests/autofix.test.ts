@@ -1452,7 +1452,7 @@ describe("autofix", () => {
 
       const resolveEnvStep = steps.find((s: any) => s.id === "resolve_environment");
       expect(resolveEnvStep).toBeDefined();
-      expect(resolveEnvStep.run).toContain('node "$ACTION_PATH/../dist/resolve-environment.mjs"');
+      expect(resolveEnvStep.run).toContain('node "$ACTION_PATH/../dist/environment-resolver.mjs"');
 
       const setupUvStep = steps.find((s: any) => s.id === "setup_uv");
       expect(setupUvStep).toBeDefined();
@@ -1494,7 +1494,7 @@ describe("autofix", () => {
       expect(autofixCiStep.if).toContain("steps.run_autofix.outcome == 'success'");
 
       // Verify referenced dist entrypoint files exist on disk
-      expect(fs.existsSync(path.resolve(originalCwd, "dist/resolve-environment.mjs"))).toBe(true);
+      expect(fs.existsSync(path.resolve(originalCwd, "dist/environment-resolver.mjs"))).toBe(true);
       expect(fs.existsSync(path.resolve(originalCwd, "dist/autofix.mjs"))).toBe(true);
     });
 

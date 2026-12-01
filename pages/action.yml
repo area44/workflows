@@ -34,7 +34,7 @@ runs:
       id: resolve_environment
       env:
         ACTION_PATH: ${{ github.action_path }}
-      run: node "$ACTION_PATH/../dist/resolve-environment.mjs"
+      run: node "$ACTION_PATH/../dist/environment-resolver.mjs"
 
     - name: Setup PNPM
       id: setup_pnpm

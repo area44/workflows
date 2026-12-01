@@ -141,7 +141,7 @@ The generic executor that resolves executables, logs each run, and aggregates di
 
 ### Entrypoint
 
-A bundled ESM file in `dist/` (e.g., `dist/resolve-environment.mjs`, `dist/autofix.mjs`) invoked by the composite action's steps.
+A bundled ESM file in `dist/` (e.g., `dist/environment-resolver.mjs`, `dist/autofix.mjs`) invoked by the composite action's steps.
 
 ### Dist Commitment
 

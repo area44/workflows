@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import type { ResolvedEnvironment } from "@/resolve-environment";
+import type { ResolvedEnvironment } from "@/environment-resolver";
 
 import { createSetupPlan, planBunSetup, planNodeSetup, planPnpmSetup } from "@/setup-plan";
 

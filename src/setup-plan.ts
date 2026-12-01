@@ -1,5 +1,5 @@
+import type { ResolvedEnvironment } from "@/environment-resolver";
 import type { ResolvedJavaScriptEnvironment } from "@/javascript-env";
-import type { ResolvedEnvironment } from "@/resolve-environment";
 
 export interface NodeSetupPlan {
   shouldSetup: boolean;

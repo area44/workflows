@@ -14,7 +14,7 @@ Factory dimensions (options): `action` (`pages`/`autofix`), `runtime` (`node`/`b
 ## Test layers
 
 1. **Unit + module (`npm test`)** — Vitest (`vp test`), importing `src/` directly:
-   - Unit: `tests/{python-env,javascript-env,resolve-environment,build-command,site-variables,autofix}.test.ts`.
+   - Unit: `tests/{python-env,javascript-env,environment-resolver,build-command,site-variables,autofix}.test.ts`.
    - Module integration: `tests/integration-consumer.test.ts` validates detection, formatting, site variables, custom build commands, and error diagnostics against generated scenarios in `os.tmpdir()`.
    - **GitHub Actions-only:** `tests/generate-consumer-project.test.ts` runs only when `GITHUB_ACTIONS` is set (i.e., in GitHub Actions). It is skipped during local development to avoid spawning consumer-project builds in the local feedback loop. GitHub Actions runs this suite on `ubuntu-latest` through the existing `npm test` command.
 2. **Action matrix (`.github/workflows/test-actions.yml`)** — runs the real composite actions (`./action-source/pages`, `./action-source/autofix`) on live runners. The action repo is checked out to `action-source/`; the consumer project is generated at `$GITHUB_WORKSPACE` so `action-source/` stays pristine.

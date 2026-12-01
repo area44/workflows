@@ -72,7 +72,7 @@ describe("build-command", () => {
 
       const resolveEnvStep = steps.find((s: any) => s.id === "resolve_environment");
       expect(resolveEnvStep).toBeDefined();
-      expect(resolveEnvStep.run).toContain('node "$ACTION_PATH/../dist/resolve-environment.mjs"');
+      expect(resolveEnvStep.run).toContain('node "$ACTION_PATH/../dist/environment-resolver.mjs"');
 
       const siteVarsStep = steps.find((s: any) => s.id === "set_site_variables");
       expect(siteVarsStep).toBeDefined();
@@ -97,7 +97,9 @@ describe("build-command", () => {
       expect(uploadStep.with.path).toBe("${{ steps.build_site.outputs.path }}");
 
       // Verify referenced dist entrypoint files exist on disk
-      expect(fs.existsSync(path.resolve(process.cwd(), "dist/resolve-environment.mjs"))).toBe(true);
+      expect(fs.existsSync(path.resolve(process.cwd(), "dist/environment-resolver.mjs"))).toBe(
+        true,
+      );
       expect(fs.existsSync(path.resolve(process.cwd(), "dist/pages/site-variables.mjs"))).toBe(
         true,
       );

@@ -61,7 +61,7 @@ export default defineConfig({
   },
   pack: [
     {
-      entry: { "resolve-environment": "src/resolve-environment.ts" },
+      entry: { "environment-resolver": "src/environment-resolver.ts" },
       outDir: "dist",
       format: "esm",
       minify: true,

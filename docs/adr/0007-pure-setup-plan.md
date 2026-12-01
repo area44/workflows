@@ -28,7 +28,7 @@ The `createSetupPlan` function transforms a `ResolvedEnvironment` into a `SetupP
 - **Consistency guarantee**: Plan is _derived_ from environment — impossible for plan to drift from environment
 - **Single source of truth**: Environment resolution owns detection; setup plan owns GitHub Actions mapping
 - **Composability**: Can be called from tests, other tools, or future actions without running full resolution
-- **Auditability**: `dist/resolve-environment.mjs` exports `createSetupPlan`; consumers can verify the transform
+- **Auditability**: `dist/environment-resolver.mjs` exports `createSetupPlan`; consumers can verify the transform
 
 ### Negative
 
@@ -50,4 +50,4 @@ The `createSetupPlan` function transforms a `ResolvedEnvironment` into a `SetupP
 - ADR 0001: Composite actions over reusable workflows
 - ADR 0003: Validation fails on contradictory configuration
 - `src/setup-plan.ts` — `createSetupPlan` implementation
-- `src/resolve-environment.ts` — `writeOutput` calls `createSetupPlan`
+- `src/environment-resolver.ts` — `writeOutput` calls `createSetupPlan`

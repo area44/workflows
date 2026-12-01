@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { ResolvedEnvironment } from "@/resolve-environment";
+import type { ResolvedEnvironment } from "@/environment-resolver";
 
 import {
   createSetupPlan,
@@ -14,11 +14,11 @@ import {
   run,
   validateEnvironment,
   writeOutput,
-} from "@/resolve-environment";
+} from "@/environment-resolver";
 
 vi.mock("@actions/core");
 
-describe("resolve-environment", () => {
+describe("environment-resolver", () => {
   const originalEnv = { ...process.env };
   const originalCwd = process.cwd();
   const fixturesDir = os.tmpdir();
