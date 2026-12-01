@@ -8,6 +8,7 @@ import type {
   ProjectContext,
 } from "@/autofix/types";
 
+import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
 import { ExecutionEngine } from "@/autofix/engine";
 import { collectErrors, isCancellationOutcome, TaskCancelledError } from "@/autofix/exec";
 import { planExecution } from "@/autofix/planner/index";
@@ -25,8 +26,6 @@ import {
   hasPythonSource,
   type PythonPackageManagerInfo,
 } from "@/python-env";
-
-import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
 import { isMainModule } from "@/utils/is-main-module";
 
 export { sanitizePackageManager };
