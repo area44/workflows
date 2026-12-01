@@ -104,9 +104,11 @@ The GitHub Actions workflow executes in this order:
 1. **Environment setup** — GitHub Actions provisions Python runtime and package manager (`actions/setup-python` or `astral-sh/setup-uv`).
 2. **Ruff setup** — `astral-sh/ruff-action` provisions Ruff executable.
 3. **Run autofix** — The autofix runner executes the Python provider lifecycle:
-   a. **Dependency installation** — Runs `uv sync` (for uv projects) or `pip install` (for pip projects) automatically for Python projects that have a supported dependency configuration. Standalone projects (source-only with no dependency configuration) skip installation entirely.
-   - For uv: `uv sync` is used without `--locked`, `--frozen`, or `--upgrade`. This allows uv to update `uv.lock` when synchronization requires it.
-   - For pip: Dependencies are installed from detected configuration (`requirements.txt`, `pyproject.toml` `[project]`, `setup.py`, `setup.cfg`). Pip does not generate or update lockfiles.
+   a. **Dependency installation** — Runs the install commands selected during environment resolution for detected Python projects with a supported dependency configuration. Standalone projects (source-only with no dependency configuration) skip installation entirely.
+   - For uv projects with `uv.lock`, runs `uv sync`.
+   - For uv projects without `uv.lock`, runs `uv pip install -r requirements.txt` when `requirements.txt` is present; otherwise, runs `uv sync` when a valid project or workspace configuration (`pyproject.toml` with `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) is available.
+   - For pip projects, installs dependencies from detected configuration (`requirements.txt`, `pyproject.toml` `[project]`, `setup.py`, `setup.cfg`). Pip does not generate or update lockfiles.
+   - For uv projects: `uv sync` is used without `--locked`, `--frozen`, or `--upgrade`. This allows uv to update `uv.lock` when synchronization requires it.
      b. **Ruff lint autofix** — Runs `ruff check --fix .` **only when Python source files are detected**.
      c. **Ruff formatting** — Runs `ruff format .` **only when Python source files are detected**, after lint autofix.
 
