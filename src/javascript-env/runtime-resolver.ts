@@ -34,8 +34,18 @@ export function hasDevEngineRuntime(
 
   const devEngines = pkg.devEngines as Record<string, unknown>;
 
-  if (devEngines[runtimeName] !== undefined && devEngines[runtimeName] !== null) {
+  const direct = devEngines[runtimeName];
+  if (typeof direct === "string" && direct.trim() !== "") {
     return true;
+  }
+  if (typeof direct === "object" && direct !== null) {
+    const obj = direct as Record<string, unknown>;
+    if (typeof obj.name === "string" && obj.name.trim() !== "") {
+      return true;
+    }
+    if (typeof obj.version === "string" && obj.version.trim() !== "") {
+      return true;
+    }
   }
 
   if (devEngines.runtime) {
