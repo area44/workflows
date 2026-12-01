@@ -152,7 +152,7 @@ export abstract class BaseToolAdapter implements ToolAdapter {
     }
 
     const hasPkgConfig = this.config.pkgConfigKeys?.some((key) =>
-      Boolean((context.javascript?.env.packageJson as any)?.[key]),
+      Boolean(context.javascript?.env.packageJson?.[key]),
     );
     const hasConfigFile = hasAnyConfigFile(context.cwd, this.config.configFiles);
     const hasConfig = Boolean(hasPkgConfig || hasConfigFile);

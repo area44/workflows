@@ -26,16 +26,15 @@ function parseDevEnginePmItem(pm: unknown): JsPackageManagerInfo | undefined {
 
 function getDevEnginePackageManager(pkg: JsPackageManifest): JsPackageManagerInfo | undefined {
   if (!pkg.devEngines || typeof pkg.devEngines !== "object") return undefined;
+  const devEngines = pkg.devEngines as Record<string, unknown>;
+  if (!devEngines.packageManager) return undefined;
+  const pmList = Array.isArray(devEngines.packageManager)
+    ? devEngines.packageManager
+    : [devEngines.packageManager];
 
-  if (pkg.devEngines.packageManager) {
-    const pmList = Array.isArray(pkg.devEngines.packageManager)
-      ? pkg.devEngines.packageManager
-      : [pkg.devEngines.packageManager];
-
-    for (const pm of pmList) {
-      const parsed = parseDevEnginePmItem(pm);
-      if (parsed) return parsed;
-    }
+  for (const pm of pmList) {
+    const parsed = parseDevEnginePmItem(pm);
+    if (parsed) return parsed;
   }
 
   return undefined;

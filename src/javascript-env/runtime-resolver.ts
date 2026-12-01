@@ -32,7 +32,7 @@ export function hasDevEngineRuntime(
 ): boolean {
   if (!pkg?.devEngines || typeof pkg.devEngines !== "object") return false;
 
-  const devEngines = pkg.devEngines;
+  const devEngines = pkg.devEngines as Record<string, unknown>;
 
   if (devEngines[runtimeName] !== undefined && devEngines[runtimeName] !== null) {
     return true;
