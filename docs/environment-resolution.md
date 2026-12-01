@@ -109,9 +109,17 @@ The GitHub Actions workflow executes in this order:
    - For uv projects without `uv.lock`, runs `uv pip install -r requirements.txt` when `requirements.txt` is present; otherwise, runs `uv sync` when a valid project or workspace configuration (`pyproject.toml` with `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) is available.
    - For pip projects, installs dependencies from detected configuration (`requirements.txt`, `pyproject.toml` `[project]`, `setup.py`, `setup.cfg`). Pip does not generate or update lockfiles.
    - For uv projects: `uv sync` is used without `--locked`, `--frozen`, or `--upgrade`. This allows uv to update `uv.lock` when synchronization requires it.
+<<<<<<< HEAD
 
    b. **Ruff lint autofix** — Runs `ruff check --fix .` **only when Python source files are detected**.
    c. **Ruff formatting** — Runs `ruff format .` **only when Python source files are detected**, after lint autofix.
+||||||| 640659a
+   b. **Ruff lint autofix** — Runs `ruff check --fix .` **only when Python source files are detected**.
+   c. **Ruff formatting** — Runs `ruff format .` **only when Python source files are detected**, after lint autofix.
+=======
+     b. **Ruff lint autofix** — Runs `ruff check --fix .` **only when Python source files are detected**.
+     c. **Ruff formatting** — Runs `ruff format .` **only when Python source files are detected**, after lint autofix.
+>>>>>>> adeb7c32dffeb92cff4a71ffa6700ad99403d047
 
 Note: Dependency installation occurs inside the Python provider during the "Run autofix" step, not during the GitHub Actions setup steps. This ensures installation happens after the runtime and package manager are provisioned, and before Ruff executes.
 
