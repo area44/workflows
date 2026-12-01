@@ -153,11 +153,12 @@ environment inspection does not repeat within a single action execution:
    Vite+ detection state (`resolveVitePlusState`, which includes the `vp` binary resolution) is
    resolved once per plan execution in `Planner.plan()` and stored on
    `effectiveContext.javascript.vitePlusState`. `VitePlusAdapter.detect()` and `plan()` read it
-   from the context instead of re-resolving. A defensive one-time resolve in the adapter only
-   triggers when a caller invokes `plan()` directly on a context that lacks `vitePlusState`;
-   within the normal `run()` flow the Planner always pre-resolves it, so detect() and plan()
-   share a single resolved state. No mutable cache is kept on the adapter instance, so the
-   shared singleton adapter never holds stale state across `run()` calls.
+   from the context instead of re-resolving when it is present. When a caller invokes an adapter
+   method directly on a context that lacks `vitePlusState`, each method independently falls back
+   to its own `resolveVitePlusState(context)` call (detect() and plan() do not share state with
+   each other); there is no mutable cache kept on the singleton adapter instance, so stale state
+   never leaks across `run()` calls. Within the normal `run()` flow the Planner always pre-resolves
+   Vite+ state once, so detect() and plan() share a single resolved state.
 5. **JavaScript package manager** (`src/autofix/providers/javascript.ts`) — `runJsProvider`
    preserves `context.javascript.packageManager` (spreading `{ ...context.javascript, env: jsEnv }`)
    instead of replacing `javascript` with only `env`, so `installAndExecuteJsTasks` →
