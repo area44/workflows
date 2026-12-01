@@ -26,6 +26,37 @@ export function validateRuntimePackageManagerCompatibility(runtime: string, pmNa
   }
 }
 
+function isDirectRuntimeDeclaration(value: unknown, runtimeName: string): boolean {
+  if (typeof value === "string") {
+    return value.trim() !== "";
+  }
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const obj = value as Record<string, unknown>;
+  if (typeof obj.name === "string" && obj.name.trim() !== "") {
+    return obj.name.trim().toLowerCase() === runtimeName;
+  }
+  return typeof obj.version === "string" && obj.version.trim() !== "";
+}
+
+function isRuntimeEntryMatch(value: unknown, runtimeName: string): boolean {
+  if (typeof value === "string") {
+    const lower = value.trim().toLowerCase();
+    return (
+      lower === runtimeName ||
+      lower.startsWith(`${runtimeName}@`) ||
+      lower.startsWith(`${runtimeName}:`) ||
+      lower.startsWith(`${runtimeName} `)
+    );
+  }
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const name = (value as Record<string, unknown>).name;
+  return typeof name === "string" && name.trim().toLowerCase() === runtimeName;
+}
+
 export function hasDevEngineRuntime(
   pkg: JsPackageManifest | undefined,
   runtimeName: "node" | "bun",
@@ -34,39 +65,15 @@ export function hasDevEngineRuntime(
 
   const devEngines = pkg.devEngines as Record<string, unknown>;
 
-  const direct = devEngines[runtimeName];
-  if (typeof direct === "string" && direct.trim() !== "") {
+  if (isDirectRuntimeDeclaration(devEngines[runtimeName], runtimeName)) {
     return true;
-  }
-  if (typeof direct === "object" && direct !== null) {
-    const obj = direct as Record<string, unknown>;
-    if (typeof obj.name === "string" && obj.name.trim() !== "") {
-      return obj.name.trim().toLowerCase() === runtimeName;
-    }
-    if (typeof obj.version === "string" && obj.version.trim() !== "") {
-      return true;
-    }
   }
 
   if (devEngines.runtime) {
     const runtimes = Array.isArray(devEngines.runtime) ? devEngines.runtime : [devEngines.runtime];
-
     for (const r of runtimes) {
-      if (typeof r === "string") {
-        const lower = r.trim().toLowerCase();
-        if (
-          lower === runtimeName ||
-          lower.startsWith(`${runtimeName}@`) ||
-          lower.startsWith(`${runtimeName}:`) ||
-          lower.startsWith(`${runtimeName} `)
-        ) {
-          return true;
-        }
-      } else if (typeof r === "object" && r !== null) {
-        const objName = (r as Record<string, unknown>).name;
-        if (typeof objName === "string" && objName.trim().toLowerCase() === runtimeName) {
-          return true;
-        }
+      if (isRuntimeEntryMatch(r, runtimeName)) {
+        return true;
       }
     }
   }
