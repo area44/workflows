@@ -8,10 +8,10 @@ import type {
   ToolAdapter,
 } from "@/autofix/types";
 
+import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
 import { inspectJsProjectEnvironment } from "@/javascript-env";
 import { hasPythonSource } from "@/python-env";
 
-import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
 import { processCandidateTools, processStandaloneAdapters } from "./scope-resolver";
 import { formatExecutionPlanSummary } from "./summary-maker";
 
