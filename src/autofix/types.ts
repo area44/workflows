@@ -59,6 +59,23 @@ export interface ExecutionTask {
 export interface JavaScriptProjectContext {
   env: JsProjectEnvironment;
   packageManager?: SupportedPackageManager;
+  /**
+   * Vite+ detection state resolved once per run (in `buildProjectContext` or the standalone
+   * JS entry points). Threaded through planning/execution so `detect()` and `plan()` reuse the
+   * same result instead of re-inspecting the filesystem or re-resolving the `vp` binary.
+   * Lives on the per-run context, never on a shared adapter instance.
+   */
+  vitePlusState?: VitePlusState;
+}
+
+/**
+ * Vite+ environment resolution state. Resolved once per run and carried on the project context.
+ */
+export interface VitePlusState {
+  hasDep: boolean;
+  hasConfig: boolean;
+  hasVpScript: boolean;
+  hasExec: boolean;
 }
 
 export interface PythonProjectContextSummary {

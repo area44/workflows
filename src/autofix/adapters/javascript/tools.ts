@@ -6,6 +6,7 @@ import type {
   ExecutionMode,
   ExecutionTask,
   ProjectContext,
+  VitePlusState,
 } from "@/autofix/types";
 
 import { resolveProjectBinary } from "@/autofix/executable-resolver";
@@ -21,14 +22,7 @@ import { hasVitePlusScript } from "./vite-plus-detector";
 
 export { detectToolAvailability, type DetectToolOptions };
 
-interface VitePlusState {
-  hasDep: boolean;
-  hasConfig: boolean;
-  hasVpScript: boolean;
-  hasExec: boolean;
-}
-
-async function resolveVitePlusState(context: ProjectContext): Promise<VitePlusState> {
+export async function resolveVitePlusState(context: ProjectContext): Promise<VitePlusState> {
   const pkg = context.javascript?.env.packageJson;
   const hasDep = hasVitePlusDependency(pkg);
   const hasConfig = vitePlusConfig.configFiles.some((f) =>
@@ -195,21 +189,17 @@ const vitePlusConfig: AdapterConfig = {
 };
 
 export class VitePlusAdapter extends BaseToolAdapter {
-  private cachedState: VitePlusState | null = null;
-
   constructor() {
     super(vitePlusConfig);
   }
 
   public async detect(context: ProjectContext): Promise<AdapterDetectionResult> {
-    // Resolve Vite+ state once per run and cache it so plan() can reuse it
-    // without re-inspecting the filesystem or re-resolving the `vp` binary.
-    this.cachedState = await resolveVitePlusState(context);
-    return vitePlusDetect(this.cachedState);
+    const state = context.javascript?.vitePlusState ?? (await resolveVitePlusState(context));
+    return vitePlusDetect(state);
   }
 
   public async plan(context: ProjectContext, mode: ExecutionMode): Promise<ExecutionTask[]> {
-    const state = this.cachedState ?? (await resolveVitePlusState(context));
+    const state = context.javascript?.vitePlusState ?? (await resolveVitePlusState(context));
     return vitePlusPlan(state, context, mode);
   }
 }

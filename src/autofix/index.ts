@@ -25,16 +25,19 @@ import {
   hasPythonSource,
   type PythonPackageManagerInfo,
 } from "@/python-env";
+
+import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
 import { isMainModule } from "@/utils/is-main-module";
 
 export { sanitizePackageManager };
 
 /**
  * Builds the project context once: inspects the JavaScript environment, detects Python project
- * and source, and best-effort resolves the JavaScript package manager. All downstream planning and
- * execution reuse this context so environment inspection never runs twice.
+ * and source, best-effort resolves the JavaScript package manager, and resolves Vite+ state
+ * exactly once. All downstream planning and execution reuse this context so environment
+ * inspection never runs twice within a single `run()`.
  */
-function buildProjectContext(cwd: string): ProjectContext {
+async function buildProjectContext(cwd: string): Promise<ProjectContext> {
   const jsEnv = inspectJsProjectEnvironment(cwd);
   const hasSource = hasPythonSource(cwd);
   const ctx = findPythonProjectContext(cwd);
@@ -50,9 +53,15 @@ function buildProjectContext(cwd: string): ProjectContext {
     }
   }
 
+  // Resolve Vite+ state once per run (dependency, config, vp script, vp binary) so detect()
+  // and plan() reuse the same result instead of re-inspecting or re-resolving.
+  const vitePlusState = jsEnv.hasPackageJson
+    ? await resolveVitePlusState({ cwd, javascript: { env: jsEnv } })
+    : undefined;
+
   const context: ProjectContext = { cwd };
   if (jsEnv) {
-    context.javascript = { env: jsEnv, packageManager: jsPm };
+    context.javascript = { env: jsEnv, packageManager: jsPm, vitePlusState };
   }
   context.python = { hasSource, hasProject, inspection: ctx };
   return context;
@@ -197,7 +206,7 @@ export async function run(cwd: string = process.cwd(), options: RunOptions = {})
     return;
   }
 
-  const context = buildProjectContext(cwd);
+  const context = await buildProjectContext(cwd);
 
   // Informational: surface when the project has no JavaScript component, since the JS
   // provider's lifecycle (which previously emitted this) only runs when it is detected.
@@ -268,9 +277,11 @@ export async function executeJsWorkflow(cwd: string = process.cwd()): Promise<vo
     }
   }
 
+  const vitePlusState = await resolveVitePlusState({ cwd, javascript: { env: jsEnv } });
+
   const context: ProjectContext = {
     cwd,
-    javascript: { env: jsEnv, packageManager: jsPm },
+    javascript: { env: jsEnv, packageManager: jsPm, vitePlusState },
     python: { hasSource: false },
   };
   const plan = await planExecution(defaultRegistry, context, "fix");

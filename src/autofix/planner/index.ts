@@ -37,6 +37,7 @@ export class Planner {
     const effectiveContext: ProjectContext = {
       cwd: context.cwd,
       javascript: {
+        ...context.javascript,
         env: resolvedJsEnv,
         packageManager: context.javascript?.packageManager,
       },
