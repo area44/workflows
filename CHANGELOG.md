@@ -1,5 +1,33 @@
 # @area44/workflows
 
+## 10.1.2
+
+### Patch Changes
+
+- d7b3940: fix(autofix): include task id and command in execution failure messages
+
+  Executable resolution and process launch failures now surface as
+  `Task "<id>" (<command>) could not be executed: <original message>`, so the
+  failing task and command are identifiable while the original actionable text is
+  preserved. Adds failure-path coverage for the sequential execution engine.
+
+- 4d95075: feat(autofix): implement new planner architecture
+- 7a01bbc: refactor: improve type safety and clarity in JavaScript environment handling
+- 2e33e4f: refactor: reorganize permissions and enhance artifact validation in workflows
+- d7b3940: feat(autofix): add per-task timeout and AbortSignal cancellation to execution
+
+  Tasks may set an optional `timeoutMs`; the engine terminates the actual child
+  process (via `child_process.spawn` + `AbortSignal`) and reports a `TaskTimeoutError`
+  when it is exceeded. `run(cwd, { signal })` accepts an `AbortSignal` that terminates
+  the active process, records a `TaskCancelledError`, and stops launching subsequent
+  tasks and providers; dependency installation is cancellable too. If a forced kill
+  cannot be delivered, a distinct `TaskTerminationError` is reported (never a false
+  success). Both timeout and cancellation are opt-in and distinguishable from ordinary
+  failures; existing workflows without timeout/cancellation are unchanged.
+
+- 752bc74: fix(autofix): reduce redundant environment detection within a single run()
+- 918277f: test(tests): add new test suites and fix Windows ESM path issues
+
 ## 10.1.1
 
 ### Patch Changes
