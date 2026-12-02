@@ -96,8 +96,154 @@ describe("Consumer Project Module Integration Suite", () => {
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-runtime", "bun");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-toolchain", "vite-plus");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "true");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime-name", "bun");
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("Rust Environment", () => {
+    it("detects a root Cargo project without a toolchain file and plans stable setup", () => {
+      const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_basic_"));
+      createConsumerProject(fixtureDir, {
+        action: "autofix",
+        runtime: "node",
+        pm: "npm",
+        type: "rust-basic",
+        hasJsProject: false,
+        hasPythonSource: false,
+        hasRustProject: true,
+      });
+      process.chdir(fixtureDir);
+
+      try {
+        const env = resolveEnvironment();
+        expect(env.rust.detected).toBe(true);
+        expect(env.rust.hasProject).toBe(true);
+        expect(env.rust.toolchain).toBeUndefined();
+
+        writeOutput(env);
+
+        expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-channel", "");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-dir", "");
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+      }
+    });
+
+    it("reads channel and components from a root rust-toolchain.toml", () => {
+      const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_toml_"));
+      createConsumerProject(fixtureDir, {
+        action: "autofix",
+        runtime: "node",
+        pm: "npm",
+        type: "rust-toolchain-toml",
+        hasJsProject: false,
+        hasPythonSource: false,
+        hasRustProject: true,
+        rustToolchain: "1.75.0",
+        rustToolchainFile: "toml",
+      });
+      process.chdir(fixtureDir);
+
+      try {
+        const env = resolveEnvironment();
+        expect(env.rust.toolchain?.channel).toBe("1.75.0");
+        expect(env.rust.toolchain?.fileName).toBe("rust-toolchain.toml");
+
+        writeOutput(env);
+
+        expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-channel", "1.75.0");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-dir", "");
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+      }
+    });
+
+    it("reads the channel from a legacy rust-toolchain file", () => {
+      const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_plain_"));
+      createConsumerProject(fixtureDir, {
+        action: "autofix",
+        runtime: "node",
+        pm: "npm",
+        type: "rust-toolchain-plain",
+        hasJsProject: false,
+        hasPythonSource: false,
+        hasRustProject: true,
+        rustToolchain: "nightly-2024-01-01",
+        rustToolchainFile: "plain",
+      });
+      process.chdir(fixtureDir);
+
+      try {
+        const env = resolveEnvironment();
+        expect(env.rust.toolchain?.channel).toBe("nightly-2024-01-01");
+        expect(env.rust.toolchain?.fileName).toBe("rust-toolchain");
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+      }
+    });
+
+    it("detects a Cargo project in a subdirectory and reports its toolchain dir", () => {
+      const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_subdir_"));
+      createConsumerProject(fixtureDir, {
+        action: "autofix",
+        runtime: "node",
+        pm: "npm",
+        type: "rust-subdir",
+        hasJsProject: false,
+        hasPythonSource: false,
+        hasRustProject: true,
+        rustSubdir: true,
+        rustToolchain: "stable",
+        rustToolchainFile: "toml",
+      });
+      process.chdir(fixtureDir);
+
+      try {
+        const env = resolveEnvironment();
+        expect(env.rust.detected).toBe(true);
+        expect(env.rust.hasProject).toBe(true);
+        expect(env.rust.toolchain?.channel).toBe("stable");
+
+        writeOutput(env);
+
+        expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-dir", "backend");
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+      }
+    });
+
+    it("does not plan Rust setup when no Cargo project exists", () => {
+      const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_none_"));
+      createConsumerProject(fixtureDir, {
+        action: "autofix",
+        runtime: "node",
+        pm: "npm",
+        type: "basic",
+        hasJsProject: true,
+        hasPythonSource: false,
+        hasRustProject: false,
+      });
+      process.chdir(fixtureDir);
+
+      try {
+        const env = resolveEnvironment();
+        expect(env.rust.detected).toBe(false);
+
+        writeOutput(env);
+
+        expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "false");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(fixtureDir, { recursive: true, force: true });

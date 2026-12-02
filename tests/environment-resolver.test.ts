@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { ResolvedEnvironment } from "@/environment-resolver";
+import type { ResolvedEnvironment, ResolvedRustEnvironment } from "@/environment-resolver";
 
 import {
   createSetupPlan,
@@ -55,6 +55,12 @@ describe("environment-resolver", () => {
             isStandalone: false,
           },
           hasSource: true,
+        },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
         },
       };
     }
@@ -303,6 +309,140 @@ describe("environment-resolver", () => {
     });
   });
 
+  describe("Rust Environment Validation", () => {
+    function createValidRust(): ResolvedRustEnvironment {
+      return {
+        detected: true,
+        hasSource: true,
+        hasProject: true,
+        isWorkspace: false,
+        toolchain: {
+          path: "/repo/rust-toolchain.toml",
+          fileName: "rust-toolchain.toml",
+          channel: "stable",
+        },
+      };
+    }
+
+    it("should validate a valid rust environment", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: false,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: {
+          detected: false,
+          packageManager: null,
+          hasSource: false,
+        },
+        rust: createValidRust(),
+      };
+      expect(() => validateEnvironment(env)).not.toThrow();
+    });
+
+    it("should validate rust environment without toolchain", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: false,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: { detected: false, packageManager: null, hasSource: false },
+        rust: { detected: true, hasSource: true, hasProject: true, isWorkspace: false },
+      };
+      expect(() => validateEnvironment(env)).not.toThrow();
+    });
+
+    it("should reject non-boolean detected in rust section", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: false,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: { detected: false, packageManager: null, hasSource: false },
+        rust: { ...createValidRust(), detected: "yes" as any },
+      };
+      expect(() => validateEnvironment(env)).toThrow(
+        'Invalid Rust environment: "detected" must be a boolean',
+      );
+    });
+
+    it("should reject non-boolean hasSource in rust section", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: false,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: { detected: false, packageManager: null, hasSource: false },
+        rust: { ...createValidRust(), hasSource: 1 as any },
+      };
+      expect(() => validateEnvironment(env)).toThrow(
+        'Invalid Rust environment: "hasSource" must be a boolean',
+      );
+    });
+
+    it("should reject invalid toolchain.fileName in rust section", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: false,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: { detected: false, packageManager: null, hasSource: false },
+        rust: {
+          ...createValidRust(),
+          toolchain: { ...createValidRust().toolchain!, fileName: "Cargo.toml" as any },
+        },
+      };
+      expect(() => validateEnvironment(env)).toThrow(
+        'Invalid Rust environment: "toolchain.fileName" must be "rust-toolchain.toml" or "rust-toolchain"',
+      );
+    });
+
+    it("should reject invalid toolchain.channel in rust section", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: false,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: { detected: false, packageManager: null, hasSource: false },
+        rust: {
+          ...createValidRust(),
+          toolchain: { ...createValidRust().toolchain!, channel: 123 as any },
+        },
+      };
+      expect(() => validateEnvironment(env)).toThrow(
+        'Invalid Rust environment: "toolchain.channel" must be a string when present',
+      );
+    });
+
+    it("should reject missing or invalid rust section", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: false,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: { detected: false, packageManager: null, hasSource: false },
+        rust: null as any,
+      };
+      expect(() => validateEnvironment(env)).toThrow(
+        'Invalid environment: missing or invalid "rust" section',
+      );
+    });
+  });
+
   describe("Scenario Matrix Verification", () => {
     it("Python-only project with stray .nvmrc and .bun-version files", () => {
       const tempDir = fs.mkdtempSync(path.join(fixturesDir, "matrix-py-stray-js-"));
@@ -320,10 +460,11 @@ describe("environment-resolver", () => {
         expect(env.python.detected).toBe(true);
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node-cache", "");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "pip");
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "true");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "pip");
@@ -350,14 +491,16 @@ describe("environment-resolver", () => {
         expect(core.info).not.toHaveBeenCalledWith(expect.stringContaining("Toolchain:"));
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "true");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node", "true");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "npm");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-runtime", "node");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "npm");
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "false");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -381,10 +524,11 @@ describe("environment-resolver", () => {
         expect(core.info).toHaveBeenCalledWith("Package Manager: pip");
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node-cache", "");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "pip");
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "true");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "pip");
@@ -417,12 +561,16 @@ describe("environment-resolver", () => {
         expect(core.info).toHaveBeenCalledWith("Package Manager: pnpm, uv");
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "true");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "pnpm");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "pnpm");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-runtime", "node");
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "true");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "uv");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "uv");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -441,13 +589,16 @@ describe("environment-resolver", () => {
         expect(env.javascript.detected).toBe(false);
         expect(env.python.detected).toBe(false);
 
-        expect(core.info).toHaveBeenCalledWith("No JavaScript or Python environment detected.");
+        expect(core.info).toHaveBeenCalledWith(
+          "No JavaScript, Python, or Rust environment detected.",
+        );
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node-cache", "");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "false");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "");
@@ -497,7 +648,9 @@ describe("environment-resolver", () => {
         expect(env.javascript.packageManager).toMatchObject({ name: "pnpm" });
         expect(core.info).toHaveBeenCalledWith("Runtime: Node.js");
         expect(core.info).toHaveBeenCalledWith("Package Manager: pnpm");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "pnpm");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "pnpm");
       } finally {
         process.chdir(originalCwd);
@@ -522,7 +675,9 @@ describe("environment-resolver", () => {
         expect(env.javascript.packageManager).toMatchObject({ name: "bun" });
         expect(core.info).toHaveBeenCalledWith("Runtime: Bun");
         expect(core.info).toHaveBeenCalledWith("Package Manager: bun");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -551,8 +706,9 @@ describe("environment-resolver", () => {
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-runtime", "bun");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-toolchain", "vite-plus");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "true");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -596,6 +752,79 @@ describe("environment-resolver", () => {
         expect(core.info).toHaveBeenCalledWith("Runtime: Python");
         expect(core.info).toHaveBeenCalledWith("Package Manager: pip");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "pip");
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it("reports Rust outputs when only a Rust project is detected", () => {
+      const tempDir = fs.mkdtempSync(path.join(fixturesDir, "matrix-rust-only-"));
+      fs.mkdirSync(path.join(tempDir, "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tempDir, "Cargo.toml"),
+        '[package]\nname = "rust-app"\nversion = "0.1.0"\n',
+      );
+      fs.writeFileSync(path.join(tempDir, "src/main.rs"), "fn main() {}\n");
+      fs.writeFileSync(
+        path.join(tempDir, "rust-toolchain.toml"),
+        '[toolchain]\nchannel = "1.75.0"\n',
+      );
+
+      process.chdir(tempDir);
+      try {
+        const env = resolveEnvironment();
+        writeOutput(env);
+
+        expect(env.javascript.detected).toBe(false);
+        expect(env.python.detected).toBe(false);
+        expect(env.rust.detected).toBe(true);
+        expect(env.rust.hasProject).toBe(true);
+        expect(env.rust.toolchain?.channel).toBe("1.75.0");
+
+        expect(core.info).toHaveBeenCalledWith("Runtime: Rust");
+        expect(core.info).toHaveBeenCalledWith("Rust Toolchain: 1.75.0");
+
+        expect(core.setOutput).toHaveBeenCalledWith("rust-detected", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-source-detected", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-channel", "1.75.0");
+        expect(core.setOutput).toHaveBeenCalledWith(
+          "rust-toolchain-file-name",
+          "rust-toolchain.toml",
+        );
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-dir", "");
+
+        expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
+
+        expect(core.setOutput).toHaveBeenCalledWith("python-detected", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "");
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it("does not plan Rust setup for source-only Rust without a Cargo project", () => {
+      const tempDir = fs.mkdtempSync(path.join(fixturesDir, "matrix-rust-source-only-"));
+      fs.mkdirSync(path.join(tempDir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(tempDir, "src/lib.rs"), "pub fn f() {}\n");
+
+      process.chdir(tempDir);
+      try {
+        const env = resolveEnvironment();
+        writeOutput(env);
+
+        expect(env.rust.detected).toBe(true);
+        expect(env.rust.hasSource).toBe(true);
+        expect(env.rust.hasProject).toBe(false);
+
+        expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "false");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -655,12 +884,19 @@ describe("environment-resolver", () => {
           packageManager: null,
           hasSource: false,
         },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
       };
 
       const plan = createSetupPlan(env);
 
-      expect(plan.node.shouldSetup).toBe(false);
-      expect(plan.pnpm.shouldSetup).toBe(true);
+      expect(plan.javascript.runtime.shouldSetup).toBe(false);
+      expect(plan.javascript.packageManager.shouldSetup).toBe(true);
+      expect(plan.rust.shouldSetup).toBe(false);
 
       expect(existsSpy).not.toHaveBeenCalled();
       expect(readSpy).not.toHaveBeenCalled();
@@ -769,16 +1005,27 @@ describe("environment-resolver", () => {
           packageManager: null,
           hasSource: false,
         },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
       };
 
       writeOutput(env);
 
       expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "pnpm");
       expect(core.setOutput).toHaveBeenCalledWith("javascript-runtime", "node");
-      expect(core.setOutput).toHaveBeenCalledWith("setup-node", "false");
-      expect(core.setOutput).toHaveBeenCalledWith("setup-node-cache", "");
-      expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "false");
-      expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "true");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "pnpm");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
+      expect(core.setOutput).toHaveBeenCalledWith("rust-detected", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-channel", "");
+      expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-file-name", "");
     });
 
     it("should set python-detected to false when no Python source files exist", () => {
@@ -796,6 +1043,12 @@ describe("environment-resolver", () => {
           packageManager: null,
           hasSource: false,
         },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
       };
 
       writeOutput(env);
@@ -803,6 +1056,49 @@ describe("environment-resolver", () => {
       expect(core.setOutput).toHaveBeenCalledWith("python-detected", "false");
       expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "");
       expect(core.setOutput).toHaveBeenCalledWith("python-source-detected", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("rust-detected", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("rust-source-detected", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
+    });
+
+    it("should output setup-python when Python uv project is detected", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: false,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: {
+          detected: true,
+          packageManager: {
+            name: "uv",
+            execPrefix: "uv run",
+            lockfile: "uv.lock",
+            configFile: "pyproject.toml",
+            installCommands: [{ executable: "uv", args: ["sync"] }],
+            isStandalone: false,
+          },
+          hasSource: true,
+        },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
+      };
+
+      writeOutput(env);
+
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python", "true");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "uv");
+      expect(core.setOutput).toHaveBeenCalledWith("python-detected", "true");
+      expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "uv");
     });
   });
 
@@ -825,10 +1121,9 @@ describe("environment-resolver", () => {
         run();
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "npm");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node", "true");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node-cache", "npm");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "npm");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(fixturePath, { recursive: true, force: true });
@@ -853,9 +1148,9 @@ describe("environment-resolver", () => {
         run();
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "bun");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node", "false");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "true");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(fixturePath, { recursive: true, force: true });
@@ -925,6 +1220,12 @@ describe("environment-resolver", () => {
           packageManager: null,
           hasSource: false,
         },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
       };
 
       logResolvedEnvironment(env);
@@ -952,6 +1253,12 @@ describe("environment-resolver", () => {
             installCommands: [{ executable: "uv", args: ["sync"] }],
           },
           hasSource: true,
+        },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
         },
       };
 
@@ -981,6 +1288,12 @@ describe("environment-resolver", () => {
           },
           hasSource: true,
         },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
       };
 
       logResolvedEnvironment(env);
@@ -1005,13 +1318,21 @@ describe("environment-resolver", () => {
           packageManager: null,
           hasSource: false,
         },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
       };
 
       logResolvedEnvironment(env);
 
       expect(core.startGroup).not.toHaveBeenCalled();
       expect(core.endGroup).not.toHaveBeenCalled();
-      expect(core.info).toHaveBeenCalledWith("No JavaScript or Python environment detected.");
+      expect(core.info).toHaveBeenCalledWith(
+        "No JavaScript, Python, or Rust environment detected.",
+      );
     });
   });
 });

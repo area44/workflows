@@ -73,6 +73,29 @@ describe("Rust Environment Detection", () => {
       }
     });
 
+    it("detects a Cargo project located in a subdirectory of cwd", () => {
+      const dir = makeTempDir("rust-subdir-project-");
+      writeFile(dir, "frontend/package.json", '{"name":"web"}\n');
+      writeFile(dir, "backend/Cargo.toml", '[package]\nname = "api"\nversion = "0.1.0"\n');
+      writeFile(dir, "backend/src/main.rs", "fn main() {}\n");
+      writeFile(dir, "backend/rust-toolchain.toml", '[toolchain]\nchannel = "1.75.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        expect(ctx.cargoTomlDir).toBe(path.join(path.resolve(dir), "backend"));
+        expect(ctx.toolchain?.channel).toBe("1.75.0");
+        expect(ctx.toolchain?.fileName).toBe("rust-toolchain.toml");
+        expect(hasRustProject(dir)).toBe(true);
+
+        const resolved = resolveRustEnvironment(dir);
+        expect(resolved.detected).toBe(true);
+        expect(resolved.hasProject).toBe(true);
+        expect(resolved.toolchain?.channel).toBe("1.75.0");
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     it("distinguishes Rust source (no Cargo.toml) from a Cargo project", () => {
       const sourceOnly = makeTempDir("rust-source-only-");
       writeFile(sourceOnly, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
@@ -1054,8 +1077,9 @@ describe("Rust Environment Detection", () => {
         const ctx = inspectRustProject(dir, { maxScanDirsNoCargo: 10 });
         expect(ctx.hasSource).toBe(false);
         expect(ctx.cargoTomlDir).toBeUndefined();
-        // Source scan is capped at maxScanDirsNoCargo readdir calls.
-        expect(readSpy.mock.calls.length).toBeLessThanOrEqual(10);
+        // Two bounded passes run when no Cargo manifest exists: Cargo-project discovery in the
+        // tree, then the source scan. Each is capped at maxScanDirsNoCargo readdir calls.
+        expect(readSpy.mock.calls.length).toBeLessThanOrEqual(2 * 10);
       } finally {
         readSpy.mockRestore();
         fs.rmSync(dir, { recursive: true, force: true });

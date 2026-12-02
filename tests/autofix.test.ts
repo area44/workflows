@@ -1456,26 +1456,49 @@ describe("autofix", () => {
 
       const setupUvStep = steps.find((s: any) => s.id === "setup_uv");
       expect(setupUvStep).toBeDefined();
+      expect(setupUvStep.if).toContain("steps.resolve_environment.outputs.setup-python == 'true'");
       expect(setupUvStep.if).toContain(
-        "steps.resolve_environment.outputs.python-detected == 'true'",
-      );
-      expect(setupUvStep.if).toContain(
-        "steps.resolve_environment.outputs.python-package-manager == 'uv'",
+        "steps.resolve_environment.outputs.setup-python-package-manager == 'uv'",
       );
 
       const setupPyStep = steps.find((s: any) => s.id === "setup_python");
       expect(setupPyStep).toBeDefined();
+      expect(setupPyStep.if).toContain("steps.resolve_environment.outputs.setup-python == 'true'");
       expect(setupPyStep.if).toContain(
-        "steps.resolve_environment.outputs.python-detected == 'true'",
-      );
-      expect(setupPyStep.if).toContain(
-        "steps.resolve_environment.outputs.python-package-manager != 'uv'",
+        "steps.resolve_environment.outputs.setup-python-package-manager == 'pip'",
       );
 
       const setupRuffStep = steps.find((s: any) => s.id === "setup_ruff");
       expect(setupRuffStep).toBeDefined();
       expect(setupRuffStep.if).toContain(
         "steps.resolve_environment.outputs.python-source-detected == 'true'",
+      );
+
+      const setupNodeStep = steps.find((s: any) => s.id === "setup_node");
+      expect(setupNodeStep).toBeDefined();
+      expect(setupNodeStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-runtime == 'true'",
+      );
+      expect(setupNodeStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-runtime-name == 'node'",
+      );
+
+      const setupBunStep = steps.find((s: any) => s.id === "setup_bun");
+      expect(setupBunStep).toBeDefined();
+      expect(setupBunStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-runtime == 'true'",
+      );
+      expect(setupBunStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-runtime-name == 'bun'",
+      );
+
+      const setupPnpmStep = steps.find((s: any) => s.id === "setup_pnpm");
+      expect(setupPnpmStep).toBeDefined();
+      expect(setupPnpmStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-package-manager == 'true'",
+      );
+      expect(setupPnpmStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-package-manager-name == 'pnpm'",
       );
 
       const runAutofixStep = steps.find((s: any) => s.id === "run_autofix");
@@ -1487,6 +1510,15 @@ describe("autofix", () => {
       expect(runAutofixStep.env).toHaveProperty("UV_SETUP_OUTCOME");
       expect(runAutofixStep.env).toHaveProperty("PY_SETUP_OUTCOME");
       expect(runAutofixStep.env).toHaveProperty("RUFF_SETUP_OUTCOME");
+      expect(runAutofixStep.env).toHaveProperty("RUST_SETUP_OUTCOME");
+
+      const setupRustStep = steps.find((s: any) => s.id === "setup_rust");
+      expect(setupRustStep).toBeDefined();
+      expect(setupRustStep.if).toContain("steps.resolve_environment.outputs.rust-setup == 'true'");
+
+      expect(runAutofixStep.if).toContain(
+        "steps.resolve_environment.outputs.rust-detected == 'true'",
+      );
 
       const autofixCiStep = steps.find((s: any) => s.uses?.startsWith("autofix-ci/action"));
       expect(autofixCiStep).toBeDefined();

@@ -1,4 +1,5 @@
 import * as core from "@actions/core";
+import path from "node:path";
 
 import {
   isSupportedRuntime,
@@ -11,29 +12,36 @@ import {
   validateInstallCommands,
   type ResolvedPythonEnvironment,
 } from "@/python-env";
+import { resolveRustEnvironment, type ResolvedRustEnvironment } from "@/rust-env";
 import {
   createSetupPlan,
-  type BunSetupPlan,
-  type NodeSetupPlan,
-  type PnpmSetupPlan,
+  type EcosystemSetupPlan,
+  type PackageManagerSetupPlan,
+  type RustSetupPlan,
+  type RustToolchainFileName,
   type SetupPlan,
+  type ToolSetupPlan,
 } from "@/setup-plan";
 import { isMainModule } from "@/utils/is-main-module";
 
 export type {
   ResolvedJavaScriptEnvironment,
   ResolvedPythonEnvironment,
-  NodeSetupPlan,
-  BunSetupPlan,
-  PnpmSetupPlan,
+  ResolvedRustEnvironment,
+  EcosystemSetupPlan,
+  PackageManagerSetupPlan,
+  RustSetupPlan,
+  RustToolchainFileName,
   SetupPlan,
+  ToolSetupPlan,
 };
 
-export { resolveJsEnvironment, resolvePythonEnvironment, createSetupPlan };
+export { resolveJsEnvironment, resolvePythonEnvironment, resolveRustEnvironment, createSetupPlan };
 
 export interface ResolvedEnvironment {
   javascript: ResolvedJavaScriptEnvironment;
   python: ResolvedPythonEnvironment;
+  rust: ResolvedRustEnvironment;
 }
 
 function validateJsEnvironment(js: unknown): void {
@@ -169,6 +177,50 @@ function validatePythonEnvironment(python: unknown): void {
   }
 }
 
+function validateRustToolchain(toolchain: unknown): void {
+  if (toolchain === undefined) {
+    return;
+  }
+  if (!toolchain || typeof toolchain !== "object" || Array.isArray(toolchain)) {
+    throw new Error('Invalid Rust environment: "toolchain" must be an object when present');
+  }
+  const tc = toolchain as Record<string, unknown>;
+  if (typeof tc.path !== "string" || !tc.path) {
+    throw new Error('Invalid Rust environment: "toolchain.path" must be a non-empty string');
+  }
+  if (tc.fileName !== "rust-toolchain.toml" && tc.fileName !== "rust-toolchain") {
+    throw new Error(
+      'Invalid Rust environment: "toolchain.fileName" must be "rust-toolchain.toml" or "rust-toolchain"',
+    );
+  }
+  if (tc.channel !== undefined && typeof tc.channel !== "string") {
+    throw new Error('Invalid Rust environment: "toolchain.channel" must be a string when present');
+  }
+}
+
+function validateRustEnvironment(rust: unknown): void {
+  if (!rust || typeof rust !== "object") {
+    throw new Error('Invalid environment: missing or invalid "rust" section');
+  }
+
+  const rustObj = rust as Record<string, unknown>;
+
+  if (typeof rustObj.detected !== "boolean") {
+    throw new Error('Invalid Rust environment: "detected" must be a boolean');
+  }
+  if (typeof rustObj.hasSource !== "boolean") {
+    throw new Error('Invalid Rust environment: "hasSource" must be a boolean');
+  }
+  if (typeof rustObj.hasProject !== "boolean") {
+    throw new Error('Invalid Rust environment: "hasProject" must be a boolean');
+  }
+  if (typeof rustObj.isWorkspace !== "boolean") {
+    throw new Error('Invalid Rust environment: "isWorkspace" must be a boolean');
+  }
+
+  validateRustToolchain(rustObj.toolchain);
+}
+
 /**
  * Validation
  * Basic sanity check on resolved aggregate environment before returning.
@@ -180,8 +232,21 @@ export function validateEnvironment(env: ResolvedEnvironment): ResolvedEnvironme
 
   validateJsEnvironment(env.javascript);
   validatePythonEnvironment(env.python);
+  validateRustEnvironment(env.rust);
 
   return env;
+}
+
+/**
+ * Computes the toolchain file's directory relative to the repository root (cwd),
+ * using forward slashes. Returns an empty string when the file sits at the root.
+ * The composite action consumes this as `rust-src-dir` so it reads the correct
+ * toolchain file regardless of where it lives in the workspace.
+ */
+function relativeToolchainDir(toolchainPath: string): string {
+  const rel = path.relative(process.cwd(), path.dirname(toolchainPath));
+  if (rel === "" || rel === ".") return "";
+  return rel.split(path.sep).join("/");
 }
 
 /**
@@ -194,10 +259,18 @@ export function writeOutput(env: ResolvedEnvironment): void {
   const plan = createSetupPlan(env);
 
   // Internal setup outputs
-  core.setOutput("setup-node", String(plan.node.shouldSetup));
-  core.setOutput("setup-node-cache", plan.node.cache);
-  core.setOutput("setup-bun", String(plan.bun.shouldSetup));
-  core.setOutput("setup-pnpm", String(plan.pnpm.shouldSetup));
+  const jsPlan = plan.javascript;
+  core.setOutput("setup-javascript-runtime", String(jsPlan.runtime.shouldSetup));
+  core.setOutput(
+    "setup-javascript-runtime-name",
+    jsPlan.runtime.shouldSetup ? js.runtime.name : "",
+  );
+  core.setOutput("setup-javascript-package-manager", String(jsPlan.packageManager.shouldSetup));
+  core.setOutput(
+    "setup-javascript-package-manager-name",
+    jsPlan.packageManager.shouldSetup ? (jsPlan.packageManager.name ?? "") : "",
+  );
+  core.setOutput("setup-javascript-cache", jsPlan.packageManager.cache ?? "");
 
   // Public ecosystem outputs
   core.setOutput("javascript-detected", String(js.detected));
@@ -208,6 +281,20 @@ export function writeOutput(env: ResolvedEnvironment): void {
   core.setOutput("python-detected", String(python.detected));
   core.setOutput("python-source-detected", String(python.hasSource));
   core.setOutput("python-package-manager", python.packageManager ? python.packageManager.name : "");
+
+  core.setOutput("setup-python", String(plan.python.shouldSetup));
+  core.setOutput("setup-python-package-manager", plan.python.packageManager.name ?? "");
+
+  const rust = env.rust;
+  core.setOutput("rust-detected", String(rust.detected));
+  core.setOutput("rust-source-detected", String(rust.hasSource));
+  core.setOutput("rust-setup", String(plan.rust.shouldSetup));
+  core.setOutput("rust-toolchain-channel", rust.toolchain?.channel ?? "");
+  core.setOutput("rust-toolchain-file-name", rust.toolchain?.fileName ?? "");
+  core.setOutput(
+    "rust-toolchain-dir",
+    rust.toolchain ? relativeToolchainDir(rust.toolchain.path) : "",
+  );
 }
 
 function formatJsRuntime(js: ResolvedJavaScriptEnvironment): string {
@@ -217,15 +304,17 @@ function formatJsRuntime(js: ResolvedJavaScriptEnvironment): string {
 export function logResolvedEnvironment(env: ResolvedEnvironment): void {
   const js = env.javascript;
   const py = env.python;
+  const rust = env.rust;
 
-  if (!js.detected && !py.detected) {
-    core.info("No JavaScript or Python environment detected.");
+  if (!js.detected && !py.detected && !rust.detected) {
+    core.info("No JavaScript, Python, or Rust environment detected.");
     return;
   }
 
   const runtimes: string[] = [];
   if (js.detected) runtimes.push(formatJsRuntime(js));
   if (py.detected) runtimes.push("Python");
+  if (rust.detected) runtimes.push("Rust");
   if (runtimes.length > 0) {
     core.info(`Runtime: ${runtimes.join(", ")}`);
   }
@@ -242,6 +331,10 @@ export function logResolvedEnvironment(env: ResolvedEnvironment): void {
   if (js.detected && js.toolchain === "vite-plus") {
     core.info("Toolchain: Vite+");
   }
+
+  if (rust.detected && rust.toolchain) {
+    core.info(`Rust Toolchain: ${rust.toolchain.channel ?? rust.toolchain.fileName}`);
+  }
 }
 
 /**
@@ -253,10 +346,12 @@ export function resolveEnvironment(
 ): ResolvedEnvironment {
   const javascript = resolveJsEnvironment(toolchainInput);
   const python = resolvePythonEnvironment();
+  const rust = resolveRustEnvironment();
 
   const env: ResolvedEnvironment = {
     javascript,
     python,
+    rust,
   };
 
   const validated = validateEnvironment(env);
