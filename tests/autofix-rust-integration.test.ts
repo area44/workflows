@@ -16,21 +16,10 @@ beforeEach(() => {
 
 afterEach(() => {
   process.chdir(originalCwd);
-  const tempDirs = (globalThis as unknown as { __kiloTempDirs?: string[] }).__kiloTempDirs ?? [];
-  for (const dir of tempDirs) {
-    if (fs.existsSync(dir)) {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  }
 });
 
 function makeTempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rust-cargo-integ-"));
-  (globalThis as unknown as { __kiloTempDirs?: string[] }).__kiloTempDirs = [
-    ...((globalThis as unknown as { __kiloTempDirs?: string[] }).__kiloTempDirs ?? []),
-    dir,
-  ];
-  return dir;
+  return fs.mkdtempSync(path.join(os.tmpdir(), "rust-cargo-integ-"));
 }
 
 function writeFile(dir: string, name: string, content: string): void {
@@ -141,7 +130,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120000);
 
   it("runs once per independent project in a monorepo (not per workspace member)", async () => {
     const root = makeTempDir();
@@ -204,7 +193,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
 
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: root }, "fix");
-      expect(tasks.map((t) => t.cwd).sort()).toEqual([path.join(root, "tools"), root]);
+      expect(tasks.map((t) => t.cwd).sort()).toEqual([path.join(root, "tools"), root].sort());
       expect(tasks.map((t) => t.id).sort()).toEqual([
         `cargo-check:${root}`,
         `cargo-check:${path.join(root, "tools")}`,
@@ -228,7 +217,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
       fs.mkdirSync(path.join(standaloneDir, "src"), { recursive: true });
       writeFile(memberDir, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
       writeFile(standaloneDir, "src/lib.rs", "pub fn sub(a: i32, b: i32) -> i32 { a - b }\n");
-      writeFile(root, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+      writeFile(root, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\nexclude = ["tools/*"]\n');
       writeFile(
         memberDir,
         "Cargo.toml",
@@ -287,9 +276,18 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
     try {
       fs.mkdirSync(path.join(dir, "src"), { recursive: true });
       writeFile(dir, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n',
+      );
+      expect(cargoCheckSync(dir).ok).toBe(true);
+      expect(readLockfile(dir)).not.toBeNull();
+      // Break the manifest; lockfile still exists so Autofix still plans a task.
       fs.writeFileSync(path.join(dir, "Cargo.toml"), "[[invalid toml\n", "utf8");
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: dir }, "fix");
+      expect(tasks).toHaveLength(1);
       const engine = new ExecutionEngine();
       const errors = await new RustLanguageProvider().run({ cwd: dir }, tasks, engine);
       expect(errors.length).toBeGreaterThan(0);

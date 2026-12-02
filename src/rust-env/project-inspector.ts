@@ -267,15 +267,33 @@ function resolveWorkspaceContext(
   return { members: [], isWorkspace: false };
 }
 
-/** Finds Cargo.lock, preferring the workspace root (shared lockfile) then cwd's ancestors. */
+/** Finds Cargo.lock, preferring the workspace root (shared lockfile) for workspace members.
+ * Independent projects (workspaceRootDir === projectDir) only use their own Cargo.lock at
+ * project root; ancestor lockfiles are never inferred for them. */
 function findCargoLock(
   workspaceRootDir: string | undefined,
+  projectDir: string,
   dirs: string[],
 ): { hasCargoLock: boolean; cargoLockDir?: string } {
+  const projectResolved = path.resolve(projectDir);
   const rootResolved = workspaceRootDir ? path.resolve(workspaceRootDir) : undefined;
-  const searchDirs = rootResolved
-    ? [rootResolved, ...dirs.filter((dir) => path.resolve(dir) !== rootResolved)]
-    : dirs;
+
+  // Independent project: only its own Cargo.lock counts; never an ancestor's.
+  if (!rootResolved || rootResolved === projectResolved) {
+    return fs.existsSync(path.join(projectResolved, "Cargo.lock"))
+      ? { hasCargoLock: true, cargoLockDir: projectResolved }
+      : { hasCargoLock: false };
+  }
+
+  // Workspace member: prefer the workspace root's shared lockfile, then the project's own,
+  // then any ancestor lockfiles.
+  const searchDirs = [
+    rootResolved,
+    projectResolved,
+    ...dirs.filter(
+      (dir) => path.resolve(dir) !== rootResolved && path.resolve(dir) !== projectResolved,
+    ),
+  ];
   for (const dir of searchDirs) {
     if (fs.existsSync(path.join(dir, "Cargo.lock"))) {
       return { hasCargoLock: true, cargoLockDir: dir };
@@ -342,7 +360,7 @@ export function inspectRustProject(
   const ws = resolveWorkspaceContext(dirs, resolvedCwd, manifest.cargoToml, manifest.cargoTomlDir);
   const workspaceRootDir = ws.dir ?? manifest.cargoTomlDir;
   const workspaceRootToml = ws.toml ?? (manifest.cargoTomlDir ? manifest.cargoToml : null);
-  const lock = findCargoLock(workspaceRootDir, dirs);
+  const lock = findCargoLock(workspaceRootDir, manifest.projectDir, dirs);
 
   // Search for the toolchain/config files from the Cargo project root upward, so a toolchain
   // declared in a subdirectory project (or at the repository root) is honored. When the project
