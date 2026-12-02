@@ -58,6 +58,7 @@ export class Planner {
         hasSource: resolvedHasPythonSource,
         hasProject: context.python?.hasProject,
       },
+      rust: context.rust,
     };
 
     const selectedTools: ToolRecord[] = [];
