@@ -153,8 +153,9 @@ function isExcluded(wsRootDir: string, memberPath: string, exclude: readonly str
 
 /**
  * Expands a single member glob into every concrete directory it matches relative to the
- * workspace root, walking the filesystem segment by segment. Supports `*`, `?`, `**`, and
- * `[...]` character classes, with wildcards allowed in any segment (including the first).
+ * workspace root, walking the filesystem segment by segment. Supports `*`, `?`, `**`,
+ * `[...]` character classes, brace expansion (`{a,b}`), and extglob (`@(a|b)`, `+(a)`, etc.)
+ * via picomatch, with wildcards allowed in any segment (including the first).
  */
 function expandMemberPaths(wsRootDir: string, member: string): string[] {
   const normalized = member.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
@@ -170,7 +171,7 @@ function expandMemberPaths(wsRootDir: string, member: string): string[] {
       continue;
     }
 
-    if (!/[*?[]/.test(segment)) {
+    if (!/[?*[\]{}@+!()|,]/.test(segment)) {
       // Literal segment: descend only where the child exists.
       current = current
         .map((dir) => path.join(dir, segment))
