@@ -54,7 +54,6 @@ describe("isDirectoryMatchedByGlobs", () => {
   });
 });
 
-
 describe("collectParentDirs", () => {
   let tempDir: string;
 
