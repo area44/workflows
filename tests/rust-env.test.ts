@@ -10,6 +10,7 @@ import {
   hasRustProject,
   hasRustSource,
   inspectRustProject,
+  isWithin,
   parseToml,
   resolveRustEnvironment,
   type ParsedTomlSuccess,
@@ -1069,6 +1070,43 @@ describe("Rust Environment Detection", () => {
         expect(resolvedMembers).toEqual(
           [path.resolve(dir, "crates", "app"), path.resolve(dir, "crates", "core")].sort(),
         );
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("isWithin() — segment-aware containment", () => {
+    it("treats a child directory whose name starts with '..' as inside the root", () => {
+      const root = path.resolve(path.sep === "\\" ? "C:\\repo" : "/repo");
+      const child = path.join(root, "crates", "..shared");
+      expect(isWithin(root, child)).toBe(true);
+      expect(isWithin(root, root)).toBe(true);
+    });
+
+    it("rejects a real parent directory and unrelated siblings", () => {
+      const root = path.resolve(path.sep === "\\" ? "C:\\repo" : "/repo");
+      expect(isWithin(root, path.join(root, ".."))).toBe(false);
+      expect(isWithin(root, path.join(root, "..", "other"))).toBe(false);
+    });
+
+    it("detects the workspace for a member directory named '..shared'", () => {
+      const dir = makeTempDir("rust-dotdot-member-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+      writeFile(
+        dir,
+        "crates/..shared/Cargo.toml",
+        '[package]\nname = "shared"\nversion = "0.1.0"\n',
+      );
+
+      const nested = path.join(dir, "crates", "..shared");
+      try {
+        const ctx = inspectRustProject(nested);
+        expect(ctx.isWorkspace).toBe(true);
+        expect(ctx.workspaceRootDir).toBe(path.resolve(dir));
+        const resolvedMembers = ctx.workspaceMembers.map((m) => path.resolve(m));
+        expect(resolvedMembers).toContain(path.resolve(nested));
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

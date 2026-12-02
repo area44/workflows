@@ -228,12 +228,7 @@ function collectDirTree(root: string): string[] {
  * root's `[workspace.dependencies]`; such a path is resolved relative to the workspace root
  * (not the member directory).
  */
-function extractPathDependencies(
-  data: Record<string, unknown>,
-  memberDir: string,
-  wsDeps: Record<string, unknown> | undefined,
-  wsRootDir: string,
-): string[] {
+function collectDependencyTables(data: Record<string, unknown>): unknown[] {
   const tables: unknown[] = [];
   for (const key of DEPENDENCY_TABLE_KEYS) {
     if (key in data) {
@@ -252,26 +247,48 @@ function extractPathDependencies(
       }
     }
   }
+  return tables;
+}
 
+/** Resolves a single dependency entry to an absolute path, or undefined when it is not a path. */
+function resolveDependencyPath(
+  name: string,
+  depValue: unknown,
+  memberDir: string,
+  wsDeps: Record<string, unknown> | undefined,
+  wsRootDir: string,
+): string | undefined {
+  if (!isObject(depValue)) {
+    return undefined;
+  }
+  if (typeof depValue.path === "string" && depValue.path.length > 0) {
+    return path.resolve(memberDir, depValue.path);
+  }
+  // Inherited dependency: resolve its path from `[workspace.dependencies]` at the ws root.
+  if (depValue.workspace === true && wsDeps) {
+    const wsDep = wsDeps[name];
+    if (isObject(wsDep) && typeof wsDep.path === "string" && wsDep.path.length > 0) {
+      return path.resolve(wsRootDir, wsDep.path);
+    }
+  }
+  return undefined;
+}
+
+function extractPathDependencies(
+  data: Record<string, unknown>,
+  memberDir: string,
+  wsDeps: Record<string, unknown> | undefined,
+  wsRootDir: string,
+): string[] {
   const results: string[] = [];
-  for (const table of tables) {
+  for (const table of collectDependencyTables(data)) {
     if (!isObject(table)) {
       continue;
     }
     for (const [name, depValue] of Object.entries(table)) {
-      if (!isObject(depValue)) {
-        continue;
-      }
-      if (typeof depValue.path === "string" && depValue.path.length > 0) {
-        results.push(path.resolve(memberDir, depValue.path));
-        continue;
-      }
-      // Inherited dependency: resolve its path from `[workspace.dependencies]` at the ws root.
-      if (depValue.workspace === true && wsDeps) {
-        const wsDep = wsDeps[name];
-        if (isObject(wsDep) && typeof wsDep.path === "string" && wsDep.path.length > 0) {
-          results.push(path.resolve(wsRootDir, wsDep.path));
-        }
+      const resolved = resolveDependencyPath(name, depValue, memberDir, wsDeps, wsRootDir);
+      if (resolved) {
+        results.push(resolved);
       }
     }
   }

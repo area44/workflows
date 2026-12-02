@@ -26,10 +26,12 @@ export function collectParentDirs(resolvedCwd: string): string[] {
 
 /**
  * Returns true when `candidate` is `root` or lies underneath it (path containment, not equality).
+ * Uses segment-aware comparison so a valid child directory whose name begins with `..`
+ * (e.g. `..shared`) is still recognized as inside `root`, while a real parent (`..`) is not.
  */
 export function isWithin(root: string, candidate: string): boolean {
   const rel = path.relative(path.resolve(root), path.resolve(candidate));
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
 /**

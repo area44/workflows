@@ -126,6 +126,121 @@ function findExplicitWorkspaceDir(
   return undefined;
 }
 
+interface NearestManifest {
+  projectDir: string;
+  cargoToml: ParsedToml | null;
+  cargoTomlDir?: string;
+}
+
+/** Locates the nearest Cargo.toml (self or ancestor) and its parsed contents. */
+function findNearestManifest(dirs: string[], resolvedCwd: string): NearestManifest {
+  for (const dir of dirs) {
+    if (hasOwnManifestFiles(dir)) {
+      return {
+        projectDir: dir,
+        cargoToml: parseTomlFile(path.join(dir, "Cargo.toml")),
+        cargoTomlDir: dir,
+      };
+    }
+  }
+  return { projectDir: resolvedCwd, cargoToml: null, cargoTomlDir: undefined };
+}
+
+interface WorkspaceContext {
+  dir?: string;
+  toml?: ParsedToml | null;
+  members: string[];
+  isWorkspace: boolean;
+}
+
+/**
+ * Resolves the workspace context for `cwd`, preferring (in order) an explicit
+ * `[package] workspace`, an enclosing ancestor workspace, or cwd itself being the workspace root.
+ */
+function resolveWorkspaceContext(
+  dirs: string[],
+  resolvedCwd: string,
+  cargoToml: ParsedToml | null,
+  cargoTomlDir: string | undefined,
+): WorkspaceContext {
+  const explicitWsDir = findExplicitWorkspaceDir(cargoTomlDir, cargoToml);
+  if (explicitWsDir) {
+    const toml = parseTomlFile(path.join(explicitWsDir, "Cargo.toml"));
+    const cfg = getWorkspaceConfigInDir(explicitWsDir);
+    let members = cfg ? resolveWorkspaceMembers(explicitWsDir, cfg) : [];
+    // The external member (cwd's crate) belongs to this workspace even though it is not
+    // matched by the workspace's member globs.
+    if (cargoTomlDir && !members.some((m) => path.resolve(m) === path.resolve(cargoTomlDir))) {
+      members = [...members, cargoTomlDir];
+    }
+    return { dir: explicitWsDir, toml, members, isWorkspace: true };
+  }
+
+  const ancestorWs = findWorkspaceRoot(dirs, resolvedCwd);
+  if (ancestorWs) {
+    return {
+      dir: ancestorWs.dir,
+      toml: ancestorWs.toml,
+      members: ancestorWs.members,
+      isWorkspace: true,
+    };
+  }
+
+  const isRootWorkspace =
+    cargoToml?.success === true &&
+    typeof cargoToml.data.workspace === "object" &&
+    cargoToml.data.workspace !== null;
+  if (isRootWorkspace && cargoTomlDir) {
+    const cfg = getWorkspaceConfigInDir(cargoTomlDir);
+    return {
+      dir: cargoTomlDir,
+      toml: cargoToml,
+      members: cfg ? resolveWorkspaceMembers(cargoTomlDir, cfg) : [],
+      isWorkspace: true,
+    };
+  }
+
+  return { members: [], isWorkspace: false };
+}
+
+/** Finds Cargo.lock, preferring the workspace root (shared lockfile) then cwd's ancestors. */
+function findCargoLock(
+  workspaceRootDir: string | undefined,
+  dirs: string[],
+): { hasCargoLock: boolean; cargoLockDir?: string } {
+  const rootResolved = workspaceRootDir ? path.resolve(workspaceRootDir) : undefined;
+  const searchDirs = rootResolved
+    ? [rootResolved, ...dirs.filter((dir) => path.resolve(dir) !== rootResolved)]
+    : dirs;
+  for (const dir of searchDirs) {
+    if (fs.existsSync(path.join(dir, "Cargo.lock"))) {
+      return { hasCargoLock: true, cargoLockDir: dir };
+    }
+  }
+  return { hasCargoLock: false };
+}
+
+/**
+ * Detects Rust source once. Scoped to the workspace/project root (generous bound) when a Cargo
+ * manifest exists; an external member's directory is scanned too. With no Cargo manifest, a low
+ * bound keeps JavaScript/Python repositories from paying for an expensive full-tree scan.
+ */
+function detectRustSource(
+  wsDir: string | undefined,
+  cargoTomlDir: string | undefined,
+  resolvedCwd: string,
+  noCargoLimit: number,
+): boolean {
+  const isCargo = Boolean(wsDir) || Boolean(cargoTomlDir);
+  const scanRoot = wsDir ?? cargoTomlDir ?? resolvedCwd;
+  const limit = isCargo ? DEFAULT_MAX_SCAN_DIRS : noCargoLimit;
+  let hasSource = hasRustSource(scanRoot, DEFAULT_EXCLUDED_DIRS, limit);
+  if (!hasSource && wsDir && cargoTomlDir && !isWithin(wsDir, cargoTomlDir)) {
+    hasSource = hasRustSource(cargoTomlDir, DEFAULT_EXCLUDED_DIRS, DEFAULT_MAX_SCAN_DIRS);
+  }
+  return hasSource;
+}
+
 /**
  * Inspects the Rust project rooted at (or enclosing) `cwd`:
  * - Locates the nearest Cargo.toml (self or ancestor) and its parsed contents.
@@ -142,118 +257,35 @@ export function inspectRustProject(
   const resolvedCwd = path.resolve(cwd);
   const dirs = collectParentDirs(resolvedCwd);
 
-  let projectDir = resolvedCwd;
-  let cargoToml: ParsedToml | null = null;
-  let cargoTomlDir: string | undefined;
-
-  for (let i = 0; i < dirs.length; i++) {
-    if (hasOwnManifestFiles(dirs[i])) {
-      projectDir = dirs[i];
-      cargoToml = parseTomlFile(path.join(dirs[i], "Cargo.toml"));
-      cargoTomlDir = dirs[i];
-      break;
-    }
-  }
-
-  // Detect an enclosing workspace (ancestor Cargo.toml with a [workspace] table that contains
-  // cwd, including when cwd is nested inside a member crate such as `crates/app/src`).
-  const ancestorWs = findWorkspaceRoot(dirs, resolvedCwd);
-
-  // A member outside the workspace directory may declare its workspace explicitly via
-  // `[package] workspace = "..."` in its own manifest.
-  const explicitWsDir = findExplicitWorkspaceDir(cargoTomlDir, cargoToml);
-
-  let wsDir: string | undefined;
-  let wsToml: ParsedToml | null | undefined;
-  let wsMembers: string[] = [];
-  let isWorkspace = false;
-
-  if (explicitWsDir) {
-    // Explicit `package.workspace` is authoritative for this member.
-    wsDir = explicitWsDir;
-    wsToml = parseTomlFile(path.join(explicitWsDir, "Cargo.toml"));
-    const cfg = getWorkspaceConfigInDir(explicitWsDir);
-    wsMembers = cfg ? resolveWorkspaceMembers(explicitWsDir, cfg) : [];
-    // The external member (cwd's crate) belongs to this workspace even though it is not
-    // matched by the workspace's member globs.
-    if (cargoTomlDir && !wsMembers.some((m) => path.resolve(m) === path.resolve(cargoTomlDir))) {
-      wsMembers = [...wsMembers, cargoTomlDir];
-    }
-    isWorkspace = true;
-  } else if (ancestorWs) {
-    wsDir = ancestorWs.dir;
-    wsToml = ancestorWs.toml;
-    wsMembers = ancestorWs.members;
-    isWorkspace = true;
-  } else if (
-    cargoToml?.success === true &&
-    typeof cargoToml.data.workspace === "object" &&
-    cargoToml.data.workspace !== null
-  ) {
-    // cwd is the workspace root itself (virtual or root package manifest).
-    wsDir = cargoTomlDir;
-    wsToml = cargoToml;
-    const cfg = cargoTomlDir ? getWorkspaceConfigInDir(cargoTomlDir) : null;
-    wsMembers = cfg && cargoTomlDir ? resolveWorkspaceMembers(cargoTomlDir, cfg) : [];
-    isWorkspace = true;
-  }
-
-  const workspaceRootDir = wsDir ?? cargoTomlDir;
-  const workspaceRootToml = wsToml ?? (cargoTomlDir ? cargoToml : null);
-
-  // Lockfile lookup: Cargo stores a single shared Cargo.lock at the workspace root, which may
-  // live outside cwd's ancestor chain (e.g. an external member via `package.workspace`). Prefer
-  // the workspace root, then fall back to cwd's ancestors.
-  let hasCargoLock = false;
-  let cargoLockDir: string | undefined;
-  const workspaceRootResolved = workspaceRootDir ? path.resolve(workspaceRootDir) : undefined;
-  const lockSearchDirs = workspaceRootResolved
-    ? [workspaceRootResolved, ...dirs.filter((dir) => path.resolve(dir) !== workspaceRootResolved)]
-    : dirs;
-  for (const dir of lockSearchDirs) {
-    if (fs.existsSync(path.join(dir, "Cargo.lock"))) {
-      hasCargoLock = true;
-      cargoLockDir = dir;
-      break;
-    }
-  }
+  const manifest = findNearestManifest(dirs, resolvedCwd);
+  const ws = resolveWorkspaceContext(dirs, resolvedCwd, manifest.cargoToml, manifest.cargoTomlDir);
+  const workspaceRootDir = ws.dir ?? manifest.cargoTomlDir;
+  const workspaceRootToml = ws.toml ?? (manifest.cargoTomlDir ? manifest.cargoToml : null);
+  const lock = findCargoLock(workspaceRootDir, dirs);
 
   const toolchain = findToolchainInDirs(dirs);
   const rustfmtConfig = findConfigInDirs(dirs, RUSTFMT_CONFIGS);
   const clippyConfig = findConfigInDirs(dirs, CLIPPY_CONFIGS);
 
-  // Scan for Rust source once. When a Cargo project/workspace is detected, scope the scan to
-  // its root (generous bound) so a large repo is not walked in full; for an external member
-  // (outside the workspace dir) also scan the member directory. When NO Cargo manifest exists,
-  // use a low bound so JavaScript/Python repositories do not pay for an expensive full-tree scan.
-  const isCargo = Boolean(wsDir) || Boolean(cargoTomlDir);
-  const scanRoot = wsDir ?? cargoTomlDir ?? resolvedCwd;
   const noCargoLimit = options.maxScanDirsNoCargo ?? DEFAULT_NO_CARGO_SCAN_DIRS;
-  let hasSource = hasRustSource(
-    scanRoot,
-    DEFAULT_EXCLUDED_DIRS,
-    isCargo ? DEFAULT_MAX_SCAN_DIRS : noCargoLimit,
-  );
-  if (!hasSource && wsDir && cargoTomlDir && !isWithin(wsDir, cargoTomlDir)) {
-    hasSource = hasRustSource(cargoTomlDir, DEFAULT_EXCLUDED_DIRS, DEFAULT_MAX_SCAN_DIRS);
-  }
+  const hasSource = detectRustSource(ws.dir, manifest.cargoTomlDir, resolvedCwd, noCargoLimit);
 
   return {
     cwd: resolvedCwd,
-    projectDir,
-    cargoToml,
-    cargoTomlDir,
+    projectDir: manifest.projectDir,
+    cargoToml: manifest.cargoToml,
+    cargoTomlDir: manifest.cargoTomlDir,
     workspaceRootToml,
     workspaceRootDir,
-    hasCargoLock,
-    cargoLockDir,
+    hasCargoLock: lock.hasCargoLock,
+    cargoLockDir: lock.cargoLockDir,
     toolchain,
     hasRustfmtConfig: Boolean(rustfmtConfig),
     rustfmtConfigDir: rustfmtConfig ? path.dirname(rustfmtConfig) : undefined,
     hasClippyConfig: Boolean(clippyConfig),
     clippyConfigDir: clippyConfig ? path.dirname(clippyConfig) : undefined,
-    isWorkspace,
-    workspaceMembers: wsMembers,
+    isWorkspace: ws.isWorkspace,
+    workspaceMembers: ws.members,
     hasSource,
   };
 }

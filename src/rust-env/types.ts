@@ -3,8 +3,8 @@ export type RustToolchainFileName = "rust-toolchain.toml" | "rust-toolchain";
 export const RUST_PACKAGE_MANAGER = "cargo" as const;
 
 /**
- * Directories skipped during Rust source detection, matching Issue #363's acceptance criteria
- * (skip `target/`, `.git/`, `generated/`, and `vendor/`) plus `node_modules` for mixed
+ * Directories skipped during Rust source detection
+ * skip `target/`, `.git/`, `generated/`, and `vendor/` plus `node_modules` for mixed
  * JS/Rust repositories. Build-named directories such as `build`, `dist`, or `out` are NOT
  * excluded by default because some projects keep real Rust source there. Callers that need a
  * different policy may pass an explicit list to `hasRustSource`.
