@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isDirectoryMatchedByGlobs } from "@/utils/glob";
+
 import type { ParsedToml } from "./types";
 
-import { collectParentDirs, isDirectoryMatchedByGlobs } from "./directory-utils";
+import { collectParentDirs } from "./directory-utils";
 import { readPyprojectToml } from "./toml-parser";
 import { isValidUvWorkspaceConfig, isObject } from "./types";
 

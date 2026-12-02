@@ -2,7 +2,7 @@
 "@area44/workflows": minor
 ---
 
-feat(autofix): detect Rust environments (Part 1)
+feat(autofix): detect Rust environments
 
 Add a `rust-env` module that inspects Cargo projects without executing Cargo:
 

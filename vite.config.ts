@@ -13,6 +13,8 @@ const ignorePatterns = [
   "**/.astro",
   "**/.netlify",
   "**/*.gen.*",
+  "skill-lock.json",
+  "lockfile-templates.json",
 ];
 
 export default defineConfig({
