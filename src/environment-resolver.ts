@@ -1,4 +1,5 @@
 import * as core from "@actions/core";
+import path from "node:path";
 
 import {
   isSupportedRuntime,
@@ -237,6 +238,18 @@ export function validateEnvironment(env: ResolvedEnvironment): ResolvedEnvironme
 }
 
 /**
+ * Computes the toolchain file's directory relative to the repository root (cwd),
+ * using forward slashes. Returns an empty string when the file sits at the root.
+ * The composite action consumes this as `rust-src-dir` so it reads the correct
+ * toolchain file regardless of where it lives in the workspace.
+ */
+function relativeToolchainDir(toolchainPath: string): string {
+  const rel = path.relative(process.cwd(), path.dirname(toolchainPath));
+  if (rel === "" || rel === ".") return "";
+  return rel.split(path.sep).join("/");
+}
+
+/**
  * Writes the resolved environment values and tool setup parameters to GitHub Actions outputs.
  * Setup plan is derived directly from the supplied environment to guarantee environment/plan consistency.
  */
@@ -278,6 +291,10 @@ export function writeOutput(env: ResolvedEnvironment): void {
   core.setOutput("rust-setup", String(plan.rust.shouldSetup));
   core.setOutput("rust-toolchain-channel", rust.toolchain?.channel ?? "");
   core.setOutput("rust-toolchain-file-name", rust.toolchain?.fileName ?? "");
+  core.setOutput(
+    "rust-toolchain-dir",
+    rust.toolchain ? relativeToolchainDir(rust.toolchain.path) : "",
+  );
 }
 
 function formatJsRuntime(js: ResolvedJavaScriptEnvironment): string {

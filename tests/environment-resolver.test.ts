@@ -789,6 +789,8 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("rust-source-detected", "true");
         expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "true");
         expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-channel", "1.75.0");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-file-name", "rust-toolchain.toml");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-dir", "");
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "false");
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
@@ -799,6 +801,33 @@ describe("environment-resolver", () => {
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "false");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "");
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    it("reports a relative toolchain dir when the toolchain file is in a subdirectory", () => {
+      const tempDir = fs.mkdtempSync(path.join(fixturesDir, "matrix-rust-subdir-"));
+      fs.mkdirSync(path.join(tempDir, "crates", "app", "src"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tempDir, "crates", "app", "Cargo.toml"),
+        '[package]\nname = "app"\nversion = "0.1.0"\n',
+      );
+      fs.writeFileSync(path.join(tempDir, "crates", "app", "src", "main.rs"), "fn main() {}\n");
+      fs.writeFileSync(
+        path.join(tempDir, "crates", "app", "rust-toolchain.toml"),
+        '[toolchain]\nchannel = "nightly"\n',
+      );
+
+      process.chdir(tempDir);
+      try {
+        const env = resolveEnvironment();
+        writeOutput(env);
+
+        expect(env.rust.toolchain?.channel).toBe("nightly");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-dir", "crates/app");
+        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-channel", "nightly");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
