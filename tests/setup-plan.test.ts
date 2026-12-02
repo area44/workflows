@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { ResolvedEnvironment } from "@/environment-resolver";
 
-import { createSetupPlan, planBunSetup, planNodeSetup, planPnpmSetup } from "@/setup-plan";
+import {
+  createSetupPlan,
+  planBunSetup,
+  planNodeSetup,
+  planPnpmSetup,
+  planRustSetup,
+} from "@/setup-plan";
 
 describe("setup-plan", () => {
   function createSampleEnvironment(overrides?: Partial<ResolvedEnvironment>): ResolvedEnvironment {
@@ -27,6 +33,13 @@ describe("setup-plan", () => {
         },
         hasSource: true,
         ...overrides?.python,
+      },
+      rust: {
+        detected: true,
+        hasSource: true,
+        hasProject: true,
+        isWorkspace: false,
+        ...overrides?.rust,
       },
     };
   }
@@ -153,6 +166,57 @@ describe("setup-plan", () => {
     });
   });
 
+  describe("planRustSetup", () => {
+    it("should enable Rust setup when a Cargo project is detected", () => {
+      const env = createSampleEnvironment();
+      expect(planRustSetup(env.rust)).toEqual({
+        shouldSetup: true,
+      });
+    });
+
+    it("should disable Rust setup when no Rust project is detected", () => {
+      const env = createSampleEnvironment({
+        rust: {
+          detected: true,
+          hasSource: true,
+          hasProject: false,
+          isWorkspace: false,
+        },
+      });
+      expect(planRustSetup(env.rust)).toEqual({
+        shouldSetup: false,
+      });
+    });
+
+    it("should disable Rust setup when nothing is detected", () => {
+      const env = createSampleEnvironment({
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
+      });
+      expect(planRustSetup(env.rust)).toEqual({
+        shouldSetup: false,
+      });
+    });
+
+    it("should enable Rust setup for a workspace", () => {
+      const env = createSampleEnvironment({
+        rust: {
+          detected: true,
+          hasSource: true,
+          hasProject: true,
+          isWorkspace: true,
+        },
+      });
+      expect(planRustSetup(env.rust)).toEqual({
+        shouldSetup: true,
+      });
+    });
+  });
+
   describe("createSetupPlan", () => {
     it("should generate complete SetupPlan for dual JS and Python project", () => {
       const env = createSampleEnvironment();
@@ -168,6 +232,9 @@ describe("setup-plan", () => {
         },
         pnpm: {
           shouldSetup: false,
+        },
+        rust: {
+          shouldSetup: true,
         },
       });
     });

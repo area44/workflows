@@ -1,5 +1,6 @@
 import type { ResolvedEnvironment } from "@/environment-resolver";
 import type { ResolvedJavaScriptEnvironment } from "@/javascript-env";
+import type { ResolvedRustEnvironment } from "@/rust-env";
 
 export interface NodeSetupPlan {
   shouldSetup: boolean;
@@ -14,10 +15,15 @@ export interface PnpmSetupPlan {
   shouldSetup: boolean;
 }
 
+export interface RustSetupPlan {
+  shouldSetup: boolean;
+}
+
 export interface SetupPlan {
   node: NodeSetupPlan;
   bun: BunSetupPlan;
   pnpm: PnpmSetupPlan;
+  rust: RustSetupPlan;
 }
 
 export function planNodeSetup(js: ResolvedJavaScriptEnvironment): NodeSetupPlan {
@@ -44,6 +50,18 @@ export function planPnpmSetup(js: ResolvedJavaScriptEnvironment): PnpmSetupPlan 
 }
 
 /**
+ * Plans Rust setup: only provision the Rust toolchain when a Rust/Cargo project is actually
+ * detected (source alone without a Cargo.toml manifest is not a provisionable project).
+ * Respects the project's declared toolchain (channel is carried on the resolved environment
+ * and applied by the downstream setup-rust step).
+ */
+export function planRustSetup(rust: ResolvedRustEnvironment): RustSetupPlan {
+  return {
+    shouldSetup: rust.detected && rust.hasProject,
+  };
+}
+
+/**
  * Pure, deterministic function that constructs a complete SetupPlan from a ResolvedEnvironment.
  *
  * Requirements:
@@ -57,5 +75,6 @@ export function createSetupPlan(env: ResolvedEnvironment): SetupPlan {
     node: planNodeSetup(env.javascript),
     bun: planBunSetup(env.javascript),
     pnpm: planPnpmSetup(env.javascript),
+    rust: planRustSetup(env.rust),
   };
 }
