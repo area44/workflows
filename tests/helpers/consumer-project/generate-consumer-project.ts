@@ -30,6 +30,10 @@ export interface ConsumerProjectOptions {
   fixture?: string;
   hasJsProject?: boolean | string;
   hasPythonSource?: boolean | string;
+  hasRustProject?: boolean | string;
+  rustToolchain?: string;
+  rustToolchainFile?: string;
+  rustSubdir?: boolean | string;
   pythonPm?: string;
   pythonVersion?: string;
   ruffVersion?: string;
@@ -142,6 +146,16 @@ function resolveHasPython(options: ConsumerProjectOptions, type: string, action:
     return false;
   }
   return true;
+}
+
+function resolveHasRust(options: ConsumerProjectOptions, type: string): boolean {
+  if (typeof options.hasRustProject === "boolean") {
+    return options.hasRustProject;
+  }
+  if (typeof options.hasRustProject === "string") {
+    return options.hasRustProject === "true";
+  }
+  return type.startsWith("rust");
 }
 
 function resolvePythonPackageManager(
@@ -501,6 +515,40 @@ function buildPythonFiles(
 }
 
 /**
+ * Builds a minimal Rust/Cargo project, optionally with a toolchain file and/or in a
+ * subdirectory, so the Rust setup path can be exercised end-to-end.
+ */
+function buildRustFiles(files: Record<string, string>, options: ConsumerProjectOptions): void {
+  const type = options.type || "basic";
+  const useSubdir =
+    options.rustSubdir === true ||
+    options.rustSubdir === "true" ||
+    type === "rust-subdir" ||
+    type === "mixed-rust-subdir";
+  const base = useSubdir ? "backend" : "";
+
+  const write = (relativePath: string, content: string): void => {
+    const target = base ? `${base}/${relativePath}` : relativePath;
+    files[target] = content;
+  };
+
+  write(
+    "Cargo.toml",
+    '[package]\nname = "consumer-rust-app"\nversion = "0.1.0"\nedition = "2021"\n',
+  );
+  write("src/main.rs", 'fn main() {\n    println!("Consumer Rust project");\n}\n');
+
+  const toolchainFile = options.rustToolchainFile;
+  const channel = options.rustToolchain || "stable";
+
+  if (toolchainFile === "plain") {
+    write("rust-toolchain", `${channel}\n`);
+  } else if (toolchainFile === "toml" || (!toolchainFile && type !== "rust-basic")) {
+    write("rust-toolchain.toml", `[toolchain]\nchannel = "${channel}"\n`);
+  }
+}
+
+/**
  * Generates an in-memory map of filename to content for a test consumer project.
  */
 export function generateConsumerProjectFiles(
@@ -508,6 +556,7 @@ export function generateConsumerProjectFiles(
 ): Record<string, string> {
   const jsOpt = resolveJsOptions(options);
   const pyOpt = resolvePythonOptions(options, jsOpt.type, jsOpt.action);
+  const hasRust = resolveHasRust(options, jsOpt.type);
 
   const name =
     options.name ||
@@ -528,6 +577,10 @@ export function generateConsumerProjectFiles(
     buildPythonFiles(files, options, pyOpt, pyProjectName);
   } else if (jsOpt.type === "python-none") {
     files["README.md"] = "# Python None Project\n";
+  }
+
+  if (hasRust) {
+    buildRustFiles(files, options);
   }
 
   return files;

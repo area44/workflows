@@ -98,6 +98,55 @@ function findConfigInDirs(dirs: string[], filenames: readonly string[]): string 
 }
 
 /**
+ * Locates the shallowest Cargo project root inside `root` (breadth-first, so the
+ * directory closest to `root` wins). Entries are visited in sorted order, which makes the
+ * result deterministic when several Cargo projects live at the same depth; the
+ * lexicographically first one is chosen. The walk is bounded by `maxDirs` so a large
+ * non-Rust tree cannot trigger an unbounded scan. Returns the directory containing the
+ * nearest `Cargo.toml`, or `undefined` when none is found.
+ *
+ * This complements {@link findNearestManifest}: that helper only inspects `cwd` and its
+ * ancestors, so a Cargo project in a subdirectory of the repository is invisible to it.
+ */
+function findCargoProjectInTree(root: string, maxDirs: number): string | undefined {
+  if (!fs.existsSync(root)) {
+    return undefined;
+  }
+
+  const queue: string[] = [root];
+  let head = 0;
+  let visited = 0;
+
+  while (head < queue.length && visited < maxDirs) {
+    const dir = queue[head++];
+    visited++;
+
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name === "Cargo.toml") {
+        return dir;
+      }
+    }
+
+    for (const entry of entries) {
+      if (entry.isDirectory() && !DEFAULT_EXCLUDED_DIRS.includes(entry.name)) {
+        queue.push(path.join(dir, entry.name));
+      }
+    }
+  }
+
+  return undefined;
+}
+
+/**
  * Resolves an explicit workspace root declared by a member manifest via
  * `[package] workspace = "..."` (relative to the manifest's directory). This lets a member
  * that lives outside the workspace directory still link to its workspace. Returns undefined
@@ -243,9 +292,10 @@ function detectRustSource(
 
 /**
  * Inspects the Rust project rooted at (or enclosing) `cwd`:
- * - Locates the nearest Cargo.toml (self or ancestor) and its parsed contents.
+ * - Locates the nearest Cargo.toml (self or ancestor); when none exists, searches the
+ *   repository tree for the shallowest Cargo project in a subdirectory.
  * - Detects an enclosing Cargo workspace and resolves its member directories.
- * - Reads rust-toolchain.toml / rust-toolchain from cwd or ancestors.
+ * - Reads rust-toolchain.toml / rust-toolchain from the project root or its ancestors.
  * - Detects rustfmt.toml / .rustfmt.toml and clippy.toml configuration.
  *
  * This performs no Cargo execution; it is pure filesystem inspection.
@@ -256,18 +306,38 @@ export function inspectRustProject(
 ): RustProjectContext {
   const resolvedCwd = path.resolve(cwd);
   const dirs = collectParentDirs(resolvedCwd);
+  const noCargoLimit = options.maxScanDirsNoCargo ?? DEFAULT_NO_CARGO_SCAN_DIRS;
 
-  const manifest = findNearestManifest(dirs, resolvedCwd);
+  let manifest = findNearestManifest(dirs, resolvedCwd);
+  let cargoFoundInTree = false;
+  if (!manifest.cargoTomlDir) {
+    // No Cargo.toml in cwd or its ancestors: fall back to searching the repository tree so a
+    // Cargo project in a subdirectory (e.g. `backend/`) is still detected.
+    const treeProjectDir = findCargoProjectInTree(resolvedCwd, noCargoLimit);
+    if (treeProjectDir) {
+      manifest = {
+        projectDir: treeProjectDir,
+        cargoToml: parseTomlFile(path.join(treeProjectDir, "Cargo.toml")),
+        cargoTomlDir: treeProjectDir,
+      };
+      cargoFoundInTree = true;
+    }
+  }
+
   const ws = resolveWorkspaceContext(dirs, resolvedCwd, manifest.cargoToml, manifest.cargoTomlDir);
   const workspaceRootDir = ws.dir ?? manifest.cargoTomlDir;
   const workspaceRootToml = ws.toml ?? (manifest.cargoTomlDir ? manifest.cargoToml : null);
   const lock = findCargoLock(workspaceRootDir, dirs);
 
-  const toolchain = findToolchainInDirs(dirs);
-  const rustfmtConfig = findConfigInDirs(dirs, RUSTFMT_CONFIGS);
-  const clippyConfig = findConfigInDirs(dirs, CLIPPY_CONFIGS);
+  // Search for the toolchain/config files from the Cargo project root upward, so a toolchain
+  // declared in a subdirectory project (or at the repository root) is honored. When the project
+  // was found via cwd/ancestors this is equivalent to the original `dirs` search.
+  const configDirs =
+    cargoFoundInTree && manifest.cargoTomlDir ? collectParentDirs(manifest.cargoTomlDir) : dirs;
+  const toolchain = findToolchainInDirs(configDirs);
+  const rustfmtConfig = findConfigInDirs(configDirs, RUSTFMT_CONFIGS);
+  const clippyConfig = findConfigInDirs(configDirs, CLIPPY_CONFIGS);
 
-  const noCargoLimit = options.maxScanDirsNoCargo ?? DEFAULT_NO_CARGO_SCAN_DIRS;
   const hasSource = detectRustSource(ws.dir, manifest.cargoTomlDir, resolvedCwd, noCargoLimit);
 
   return {
