@@ -14,12 +14,12 @@ import {
 import { resolveRustEnvironment, type ResolvedRustEnvironment } from "@/rust-env";
 import {
   createSetupPlan,
-  type BunSetupPlan,
-  type NodeSetupPlan,
-  type PnpmSetupPlan,
-  type PythonSetupPlan,
+  type EcosystemSetupPlan,
+  type PackageManagerSetupPlan,
   type RustSetupPlan,
+  type RustToolchainFileName,
   type SetupPlan,
+  type ToolSetupPlan,
 } from "@/setup-plan";
 import { isMainModule } from "@/utils/is-main-module";
 
@@ -27,12 +27,12 @@ export type {
   ResolvedJavaScriptEnvironment,
   ResolvedPythonEnvironment,
   ResolvedRustEnvironment,
-  NodeSetupPlan,
-  BunSetupPlan,
-  PnpmSetupPlan,
-  PythonSetupPlan,
+  EcosystemSetupPlan,
+  PackageManagerSetupPlan,
   RustSetupPlan,
+  RustToolchainFileName,
   SetupPlan,
+  ToolSetupPlan,
 };
 
 export { resolveJsEnvironment, resolvePythonEnvironment, resolveRustEnvironment, createSetupPlan };
@@ -246,10 +246,18 @@ export function writeOutput(env: ResolvedEnvironment): void {
   const plan = createSetupPlan(env);
 
   // Internal setup outputs
-  core.setOutput("setup-node", String(plan.node.shouldSetup));
-  core.setOutput("setup-node-cache", plan.node.cache);
-  core.setOutput("setup-bun", String(plan.bun.shouldSetup));
-  core.setOutput("setup-pnpm", String(plan.pnpm.shouldSetup));
+  const jsPlan = plan.javascript;
+  core.setOutput("setup-javascript-runtime", String(jsPlan.shouldSetup));
+  core.setOutput(
+    "setup-javascript-runtime-name",
+    jsPlan.shouldSetup ? (jsPlan.runtime.shouldSetup ? js.runtime.name : "") : "",
+  );
+  core.setOutput("setup-javascript-package-manager", String(jsPlan.packageManager.shouldSetup));
+  core.setOutput(
+    "setup-javascript-package-manager-name",
+    jsPlan.packageManager.shouldSetup ? (jsPlan.packageManager.name ?? "") : "",
+  );
+  core.setOutput("setup-javascript-cache", jsPlan.packageManager.cache ?? "");
 
   // Public ecosystem outputs
   core.setOutput("javascript-detected", String(js.detected));
@@ -262,13 +270,15 @@ export function writeOutput(env: ResolvedEnvironment): void {
   core.setOutput("python-package-manager", python.packageManager ? python.packageManager.name : "");
 
   core.setOutput("setup-python", String(plan.python.shouldSetup));
-  core.setOutput("setup-python-package-manager", plan.python.packageManager ?? "");
+  core.setOutput("setup-python-package-manager", plan.python.packageManager.name ?? "");
+  core.setOutput("setup-python-cache", plan.python.packageManager.cache ?? "");
 
   const rust = env.rust;
   core.setOutput("rust-detected", String(rust.detected));
   core.setOutput("rust-source-detected", String(rust.hasSource));
   core.setOutput("rust-setup", String(plan.rust.shouldSetup));
-  core.setOutput("rust-toolchain", rust.toolchain?.channel ?? "");
+  core.setOutput("rust-toolchain-channel", rust.toolchain?.channel ?? "");
+  core.setOutput("rust-toolchain-file-name", rust.toolchain?.fileName ?? "");
 }
 
 function formatJsRuntime(js: ResolvedJavaScriptEnvironment): string {

@@ -3,56 +3,73 @@ import type { ResolvedJavaScriptEnvironment } from "@/javascript-env";
 import type { ResolvedPythonEnvironment } from "@/python-env";
 import type { ResolvedRustEnvironment } from "@/rust-env";
 
-export interface NodeSetupPlan {
+export interface ToolSetupPlan {
   shouldSetup: boolean;
-  cache: string;
+  version?: string;
 }
 
-export interface BunSetupPlan {
+export interface PackageManagerSetupPlan {
   shouldSetup: boolean;
+  name: string | null;
+  cache: string | null;
 }
 
-export interface PnpmSetupPlan {
+export interface EcosystemSetupPlan {
   shouldSetup: boolean;
-}
-
-export interface PythonSetupPlan {
-  shouldSetup: boolean;
-  packageManager: "uv" | "pip" | null;
+  runtime: ToolSetupPlan;
+  packageManager: PackageManagerSetupPlan;
 }
 
 export interface RustSetupPlan {
   shouldSetup: boolean;
+  toolchain?: { channel?: string; fileName?: RustToolchainFileName };
 }
 
+export type RustToolchainFileName = "rust-toolchain.toml" | "rust-toolchain";
+
 export interface SetupPlan {
-  node: NodeSetupPlan;
-  bun: BunSetupPlan;
-  pnpm: PnpmSetupPlan;
-  python: PythonSetupPlan;
+  javascript: EcosystemSetupPlan;
+  python: EcosystemSetupPlan;
   rust: RustSetupPlan;
 }
 
-export function planNodeSetup(js: ResolvedJavaScriptEnvironment): NodeSetupPlan {
-  const shouldSetup =
-    js.detected && js.packageManager.name !== "pnpm" && js.runtime.name === "node";
-  return {
-    shouldSetup,
-    cache: js.detected && js.packageManager.name === "npm" ? "npm" : "",
-  };
-}
+/**
+ * Plans JavaScript setup: resolves both the runtime (Node or Bun) and the package
+ * manager (npm, pnpm, bun) in a single place so the downstream action.yml only
+ * consumes the plan without re-deriving ecosystem logic.
+ */
+export function planJavaScriptSetup(js: ResolvedJavaScriptEnvironment): EcosystemSetupPlan {
+  const runtimeName = js.runtime.name;
+  const pmName = js.packageManager.name;
 
-export function planBunSetup(js: ResolvedJavaScriptEnvironment): BunSetupPlan {
-  const shouldSetup = js.detected && js.packageManager.name !== "pnpm" && js.runtime.name === "bun";
-  return {
-    shouldSetup,
-  };
-}
+  const runtime: ToolSetupPlan =
+    runtimeName === "node"
+      ? { shouldSetup: js.detected && pmName !== "pnpm" }
+      : { shouldSetup: js.detected && pmName === "bun" };
 
-export function planPnpmSetup(js: ResolvedJavaScriptEnvironment): PnpmSetupPlan {
-  const shouldSetup = js.detected && js.packageManager.name === "pnpm";
+  const packageManager: PackageManagerSetupPlan =
+    pmName === "npm"
+      ? {
+          shouldSetup: js.detected,
+          name: "npm",
+          cache: js.detected ? "npm" : null,
+        }
+      : pmName === "pnpm"
+        ? {
+            shouldSetup: js.detected,
+            name: "pnpm",
+            cache: js.detected ? "pnpm" : null,
+          }
+        : {
+            shouldSetup: js.detected,
+            name: "bun",
+            cache: js.detected ? null : null,
+          };
+
   return {
-    shouldSetup,
+    shouldSetup: js.detected,
+    runtime,
+    packageManager,
   };
 }
 
@@ -60,11 +77,19 @@ export function planPnpmSetup(js: ResolvedJavaScriptEnvironment): PnpmSetupPlan 
  * Plans Python setup: provision Python whenever a Python project or source is detected.
  * The package manager (uv or pip) determines which downstream setup action to run.
  */
-export function planPythonSetup(python: ResolvedPythonEnvironment): PythonSetupPlan {
+export function planPythonSetup(python: ResolvedPythonEnvironment): EcosystemSetupPlan {
   const shouldSetup = python.detected;
-  const packageManager = python.packageManager ? python.packageManager.name : null;
+  const packageManager: PackageManagerSetupPlan = python.packageManager
+    ? {
+        shouldSetup,
+        name: python.packageManager.name,
+        cache: python.packageManager.name === "uv" ? "uv" : null,
+      }
+    : { shouldSetup: false, name: null, cache: null };
+
   return {
     shouldSetup,
+    runtime: { shouldSetup },
     packageManager,
   };
 }
@@ -78,6 +103,9 @@ export function planPythonSetup(python: ResolvedPythonEnvironment): PythonSetupP
 export function planRustSetup(rust: ResolvedRustEnvironment): RustSetupPlan {
   return {
     shouldSetup: rust.detected && rust.hasProject,
+    toolchain: rust.toolchain
+      ? { channel: rust.toolchain.channel, fileName: rust.toolchain.fileName }
+      : undefined,
   };
 }
 
@@ -92,9 +120,7 @@ export function planRustSetup(rust: ResolvedRustEnvironment): RustSetupPlan {
  */
 export function createSetupPlan(env: ResolvedEnvironment): SetupPlan {
   return {
-    node: planNodeSetup(env.javascript),
-    bun: planBunSetup(env.javascript),
-    pnpm: planPnpmSetup(env.javascript),
+    javascript: planJavaScriptSetup(env.javascript),
     python: planPythonSetup(env.python),
     rust: planRustSetup(env.rust),
   };

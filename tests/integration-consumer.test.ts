@@ -96,8 +96,8 @@ describe("Consumer Project Module Integration Suite", () => {
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-runtime", "bun");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-toolchain", "vite-plus");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "true");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-node", "false");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime-name", "bun");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(fixtureDir, { recursive: true, force: true });

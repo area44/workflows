@@ -16,6 +16,9 @@ outputs:
   python-package-manager:
     description: "The Python package manager detected (uv or pip)"
     value: ${{ steps.resolve_environment.outputs.python-package-manager }}
+  rust-detected:
+    description: "Whether a Rust/Cargo project was detected"
+    value: ${{ steps.resolve_environment.outputs.rust-detected }}
 
 runs:
   using: "composite"
@@ -41,7 +44,7 @@ runs:
 
     - name: Setup PNPM
       id: setup_pnpm
-      if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.setup-pnpm == 'true' }}
+      if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.setup-javascript-package-manager == 'true' && steps.resolve_environment.outputs.setup-javascript-package-manager-name == 'pnpm' }}
       uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3
       with:
         runtime: ${{ steps.resolve_environment.outputs.javascript-runtime }}
@@ -50,15 +53,15 @@ runs:
 
     - name: Setup Bun
       id: setup_bun
-      if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.setup-bun == 'true' }}
+      if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.setup-javascript-runtime == 'true' && steps.resolve_environment.outputs.setup-javascript-runtime-name == 'bun' }}
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
 
     - name: Setup Node.js
       id: setup_node
-      if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.setup-node == 'true' }}
+      if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.setup-javascript-runtime == 'true' && steps.resolve_environment.outputs.setup-javascript-runtime-name == 'node' }}
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
-        cache: ${{ steps.resolve_environment.outputs.setup-node-cache }}
+        cache: ${{ steps.resolve_environment.outputs.setup-javascript-cache }}
         cache-dependency-path: |
           **/package-lock.json
 
@@ -67,7 +70,7 @@ runs:
       if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.rust-setup == 'true' }}
       uses: actions-rust-lang/setup-rust-toolchain@v1
       with:
-        toolchain: ${{ steps.resolve_environment.outputs.rust-toolchain }}
+        toolchain: ${{ steps.resolve_environment.outputs.rust-toolchain-channel }}
         components: rustfmt, clippy
 
     - name: Setup Ruff

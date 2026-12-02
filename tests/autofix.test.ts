@@ -1474,6 +1474,33 @@ describe("autofix", () => {
         "steps.resolve_environment.outputs.python-source-detected == 'true'",
       );
 
+      const setupNodeStep = steps.find((s: any) => s.id === "setup_node");
+      expect(setupNodeStep).toBeDefined();
+      expect(setupNodeStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-runtime == 'true'",
+      );
+      expect(setupNodeStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-runtime-name == 'node'",
+      );
+
+      const setupBunStep = steps.find((s: any) => s.id === "setup_bun");
+      expect(setupBunStep).toBeDefined();
+      expect(setupBunStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-runtime == 'true'",
+      );
+      expect(setupBunStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-runtime-name == 'bun'",
+      );
+
+      const setupPnpmStep = steps.find((s: any) => s.id === "setup_pnpm");
+      expect(setupPnpmStep).toBeDefined();
+      expect(setupPnpmStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-package-manager == 'true'",
+      );
+      expect(setupPnpmStep.if).toContain(
+        "steps.resolve_environment.outputs.setup-javascript-package-manager-name == 'pnpm'",
+      );
+
       const runAutofixStep = steps.find((s: any) => s.id === "run_autofix");
       expect(runAutofixStep).toBeDefined();
       expect(runAutofixStep.run).toContain('node "$ACTION_PATH/../dist/autofix.mjs"');

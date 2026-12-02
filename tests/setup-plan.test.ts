@@ -3,14 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { ResolvedEnvironment } from "@/environment-resolver";
 
-import {
-  createSetupPlan,
-  planBunSetup,
-  planNodeSetup,
-  planPnpmSetup,
-  planPythonSetup,
-  planRustSetup,
-} from "@/setup-plan";
+import { createSetupPlan, planJavaScriptSetup, planPythonSetup, planRustSetup } from "@/setup-plan";
 
 describe("setup-plan", () => {
   function createSampleEnvironment(overrides?: Partial<ResolvedEnvironment>): ResolvedEnvironment {
@@ -45,30 +38,17 @@ describe("setup-plan", () => {
     };
   }
 
-  describe("planNodeSetup", () => {
-    it("should enable setup and npm cache for Node.js with npm", () => {
+  describe("planJavaScriptSetup", () => {
+    it("should enable Node runtime and npm package manager for Node+npm project", () => {
       const env = createSampleEnvironment();
-      expect(planNodeSetup(env.javascript)).toEqual({
+      expect(planJavaScriptSetup(env.javascript)).toEqual({
         shouldSetup: true,
-        cache: "npm",
+        runtime: { shouldSetup: true },
+        packageManager: { shouldSetup: true, name: "npm", cache: "npm" },
       });
     });
 
-    it("should enable setup without cache for Node.js with bun package manager", () => {
-      const env = createSampleEnvironment({
-        javascript: {
-          detected: true,
-          runtime: { name: "node" },
-          packageManager: { name: "bun" },
-        },
-      });
-      expect(planNodeSetup(env.javascript)).toEqual({
-        shouldSetup: true,
-        cache: "",
-      });
-    });
-
-    it("should disable node setup when package manager is pnpm", () => {
+    it("should enable Node runtime and pnpm package manager for Node+pnpm project", () => {
       const env = createSampleEnvironment({
         javascript: {
           detected: true,
@@ -76,93 +56,40 @@ describe("setup-plan", () => {
           packageManager: { name: "pnpm" },
         },
       });
-      expect(planNodeSetup(env.javascript)).toEqual({
-        shouldSetup: false,
-        cache: "",
-      });
-    });
-
-    it("should disable node setup when runtime is bun", () => {
-      const env = createSampleEnvironment({
-        javascript: {
-          detected: true,
-          runtime: { name: "bun" },
-          packageManager: { name: "bun" },
-        },
-      });
-      expect(planNodeSetup(env.javascript)).toEqual({
-        shouldSetup: false,
-        cache: "",
-      });
-    });
-  });
-
-  describe("planBunSetup", () => {
-    it("should enable bun setup when runtime is bun and package manager is bun", () => {
-      const env = createSampleEnvironment({
-        javascript: {
-          detected: true,
-          runtime: { name: "bun" },
-          packageManager: { name: "bun" },
-        },
-      });
-      expect(planBunSetup(env.javascript)).toEqual({
+      expect(planJavaScriptSetup(env.javascript)).toEqual({
         shouldSetup: true,
+        runtime: { shouldSetup: false },
+        packageManager: { shouldSetup: true, name: "pnpm", cache: "pnpm" },
       });
     });
 
-    it("should disable bun setup when package manager is pnpm", () => {
+    it("should enable Bun runtime and bun package manager for Bun project", () => {
       const env = createSampleEnvironment({
         javascript: {
           detected: true,
           runtime: { name: "bun" },
-          packageManager: { name: "pnpm" },
+          packageManager: { name: "bun" },
         },
       });
-      expect(planBunSetup(env.javascript)).toEqual({
-        shouldSetup: false,
+      expect(planJavaScriptSetup(env.javascript)).toEqual({
+        shouldSetup: true,
+        runtime: { shouldSetup: true },
+        packageManager: { shouldSetup: true, name: "bun", cache: null },
       });
     });
 
-    it("should disable bun setup when runtime is node", () => {
-      const env = createSampleEnvironment();
-      expect(planBunSetup(env.javascript)).toEqual({
-        shouldSetup: false,
-      });
-    });
-  });
-
-  describe("planPnpmSetup", () => {
-    it("should extract pnpm setup options for Node.js runtime", () => {
+    it("should disable all JavaScript setup when nothing is detected", () => {
       const env = createSampleEnvironment({
         javascript: {
-          detected: true,
+          detected: false,
           runtime: { name: "node" },
-          packageManager: { name: "pnpm" },
+          packageManager: { name: "npm" },
         },
       });
-      expect(planPnpmSetup(env.javascript)).toEqual({
-        shouldSetup: true,
-      });
-    });
-
-    it("should extract pnpm setup options for Bun runtime", () => {
-      const env = createSampleEnvironment({
-        javascript: {
-          detected: true,
-          runtime: { name: "bun" },
-          packageManager: { name: "pnpm" },
-        },
-      });
-      expect(planPnpmSetup(env.javascript)).toEqual({
-        shouldSetup: true,
-      });
-    });
-
-    it("should disable pnpm setup when package manager is npm", () => {
-      const env = createSampleEnvironment();
-      expect(planPnpmSetup(env.javascript)).toEqual({
+      expect(planJavaScriptSetup(env.javascript)).toEqual({
         shouldSetup: false,
+        runtime: { shouldSetup: false },
+        packageManager: { shouldSetup: false, name: "npm", cache: null },
       });
     });
   });
@@ -172,7 +99,8 @@ describe("setup-plan", () => {
       const env = createSampleEnvironment();
       expect(planPythonSetup(env.python)).toEqual({
         shouldSetup: true,
-        packageManager: "uv",
+        runtime: { shouldSetup: true },
+        packageManager: { shouldSetup: true, name: "uv", cache: "uv" },
       });
     });
 
@@ -191,7 +119,8 @@ describe("setup-plan", () => {
       });
       expect(planPythonSetup(env.python)).toEqual({
         shouldSetup: true,
-        packageManager: "pip",
+        runtime: { shouldSetup: true },
+        packageManager: { shouldSetup: true, name: "pip", cache: null },
       });
     });
 
@@ -205,7 +134,8 @@ describe("setup-plan", () => {
       });
       expect(planPythonSetup(env.python)).toEqual({
         shouldSetup: false,
-        packageManager: null,
+        runtime: { shouldSetup: false },
+        packageManager: { shouldSetup: false, name: null, cache: null },
       });
     });
   });
@@ -215,6 +145,27 @@ describe("setup-plan", () => {
       const env = createSampleEnvironment();
       expect(planRustSetup(env.rust)).toEqual({
         shouldSetup: true,
+        toolchain: undefined,
+      });
+    });
+
+    it("should include toolchain when declared", () => {
+      const env = createSampleEnvironment({
+        rust: {
+          detected: true,
+          hasSource: true,
+          hasProject: true,
+          isWorkspace: false,
+          toolchain: {
+            path: "/repo/rust-toolchain.toml",
+            fileName: "rust-toolchain.toml",
+            channel: "stable",
+          },
+        },
+      });
+      expect(planRustSetup(env.rust)).toEqual({
+        shouldSetup: true,
+        toolchain: { channel: "stable", fileName: "rust-toolchain.toml" },
       });
     });
 
@@ -229,6 +180,7 @@ describe("setup-plan", () => {
       });
       expect(planRustSetup(env.rust)).toEqual({
         shouldSetup: false,
+        toolchain: undefined,
       });
     });
 
@@ -243,6 +195,7 @@ describe("setup-plan", () => {
       });
       expect(planRustSetup(env.rust)).toEqual({
         shouldSetup: false,
+        toolchain: undefined,
       });
     });
 
@@ -257,6 +210,7 @@ describe("setup-plan", () => {
       });
       expect(planRustSetup(env.rust)).toEqual({
         shouldSetup: true,
+        toolchain: undefined,
       });
     });
   });
@@ -267,22 +221,19 @@ describe("setup-plan", () => {
       const plan = createSetupPlan(env);
 
       expect(plan).toEqual({
-        node: {
+        javascript: {
           shouldSetup: true,
-          cache: "npm",
-        },
-        bun: {
-          shouldSetup: false,
-        },
-        pnpm: {
-          shouldSetup: false,
+          runtime: { shouldSetup: true },
+          packageManager: { shouldSetup: true, name: "npm", cache: "npm" },
         },
         python: {
           shouldSetup: true,
-          packageManager: "uv",
+          runtime: { shouldSetup: true },
+          packageManager: { shouldSetup: true, name: "uv", cache: "uv" },
         },
         rust: {
           shouldSetup: true,
+          toolchain: undefined,
         },
       });
     });
@@ -298,14 +249,12 @@ describe("setup-plan", () => {
       });
       const plan = createSetupPlan(env);
 
-      expect(plan.bun).toEqual({
+      expect(plan.javascript.runtime).toEqual({ shouldSetup: true });
+      expect(plan.javascript.packageManager).toEqual({
         shouldSetup: true,
+        name: "bun",
+        cache: null,
       });
-      expect(plan.node).toEqual({
-        shouldSetup: false,
-        cache: "",
-      });
-      expect(plan.pnpm.shouldSetup).toBe(false);
     });
 
     it("should generate complete SetupPlan when neither ecosystem is detected", () => {
@@ -320,12 +269,20 @@ describe("setup-plan", () => {
           packageManager: null,
           hasSource: false,
         },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
       });
       const plan = createSetupPlan(env);
 
-      expect(plan.node.shouldSetup).toBe(false);
-      expect(plan.bun.shouldSetup).toBe(false);
-      expect(plan.pnpm.shouldSetup).toBe(false);
+      expect(plan.javascript.shouldSetup).toBe(false);
+      expect(plan.javascript.runtime.shouldSetup).toBe(false);
+      expect(plan.javascript.packageManager.shouldSetup).toBe(false);
+      expect(plan.python.shouldSetup).toBe(false);
+      expect(plan.rust.shouldSetup).toBe(false);
     });
   });
 
