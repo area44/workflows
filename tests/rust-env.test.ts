@@ -576,6 +576,26 @@ describe("Rust Environment Detection", () => {
       }
     });
 
+    it("honors negative exclude globs alongside member globs", () => {
+      const dir = makeTempDir("rust-negative-exclude-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/*", "!crates/keep"]\n',
+      );
+      writeFile(dir, "crates/alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/keep/Cargo.toml", '[package]\nname = "keep"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m)).sort();
+        expect(names).toEqual(["keep"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     it("auto-includes path dependencies inside the workspace directory as members", () => {
       const dir = makeTempDir("rust-path-dep-");
       writeFile(dir, ".git", "");

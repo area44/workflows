@@ -38,18 +38,12 @@ export function makeMatcher(glob: string): GlobMatcher {
 export function isDirectoryMatchedByGlobs(relPath: string, globs: string[]): boolean {
   const normalizedPath = normalizePath(relPath);
 
-  if (normalizedPath === ".") {
-    return globs.some((g) => {
-      const ng = normalizePath(g);
-      return ng === "" || ng === ".";
-    });
-  }
-
   let matched = false;
   for (const glob of globs) {
     const normalizedGlob = normalizePath(glob);
     if (normalizedGlob === "." || normalizedGlob === "") {
-      if (normalizedPath === "") {
+      // Root globs ("." or "") match the root path ("." or "").
+      if (normalizedPath === "" || normalizedPath === ".") {
         matched = true;
       }
       continue;

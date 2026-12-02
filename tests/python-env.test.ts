@@ -539,7 +539,43 @@ dev = ["pytest"]
         expect(excludedPmInfo?.name).toBe("pip");
         expect(excludedPmInfo?.lockfile).toBeUndefined();
       } finally {
-        fs.rmSync(tempDir, { recursive: true, force: true });
+        fs.rmSync(tempDir, { recursive: true });
+      }
+    });
+
+    it("should respect negative workspace exclude patterns and re-include excluded packages", () => {
+      const tempDir = path.join(fixturesDir, "uv-workspace-negative-exclude-temp");
+      const memberDir = path.join(tempDir, "packages/included");
+      const reIncludedDir = path.join(tempDir, "packages/re-included");
+      fs.mkdirSync(memberDir, { recursive: true });
+      fs.mkdirSync(reIncludedDir, { recursive: true });
+      fs.writeFileSync(path.join(tempDir, ".git"), "");
+      fs.writeFileSync(
+        path.join(tempDir, "pyproject.toml"),
+        "[tool.uv.workspace]\nmembers = ['packages/*']\nexclude = ['packages/*', '!packages/re-included']\n",
+      );
+      fs.writeFileSync(path.join(tempDir, "uv.lock"), "version = 1\n");
+      fs.writeFileSync(path.join(memberDir, "mem.py"), "print('mem')\n");
+      fs.writeFileSync(
+        path.join(memberDir, "pyproject.toml"),
+        "[project]\nname = 'included-pkg'\nversion = '0.1.0'\n",
+      );
+      fs.writeFileSync(path.join(reIncludedDir, "ri.py"), "print('ri')\n");
+      fs.writeFileSync(
+        path.join(reIncludedDir, "pyproject.toml"),
+        "[project]\nname = 're-included-pkg'\nversion = '0.1.0'\n",
+      );
+
+      try {
+        const memberPmInfo = detectPythonPackageManager(memberDir);
+        expect(memberPmInfo?.name).toBe("pip");
+        expect(memberPmInfo?.lockfile).toBeUndefined();
+
+        const reIncludedPmInfo = detectPythonPackageManager(reIncludedDir);
+        expect(reIncludedPmInfo?.name).toBe("uv");
+        expect(reIncludedPmInfo?.lockfile).toBe("uv.lock");
+      } finally {
+        fs.rmSync(tempDir, { recursive: true });
       }
     });
 
