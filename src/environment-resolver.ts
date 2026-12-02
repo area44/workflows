@@ -271,7 +271,6 @@ export function writeOutput(env: ResolvedEnvironment): void {
 
   core.setOutput("setup-python", String(plan.python.shouldSetup));
   core.setOutput("setup-python-package-manager", plan.python.packageManager.name ?? "");
-  core.setOutput("setup-python-cache", plan.python.packageManager.cache ?? "");
 
   const rust = env.rust;
   core.setOutput("rust-detected", String(rust.detected));

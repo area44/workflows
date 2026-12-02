@@ -465,7 +465,6 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python", "true");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "pip");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-python-cache", "");
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "true");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "pip");
@@ -502,7 +501,6 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-python-cache", "");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -531,7 +529,6 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python", "true");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "pip");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-python-cache", "");
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "true");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "pip");
@@ -574,7 +571,6 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "uv");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python", "true");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "uv");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-python-cache", "uv");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -603,7 +599,6 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-python-cache", "");
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "false");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "");
@@ -801,7 +796,6 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
         expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-python-cache", "");
 
         expect(core.setOutput).toHaveBeenCalledWith("python-detected", "false");
         expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "");
@@ -1064,7 +1058,6 @@ describe("environment-resolver", () => {
       expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
       expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
       expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
-      expect(core.setOutput).toHaveBeenCalledWith("setup-python-cache", "");
     });
 
     it("should output setup-python when Python uv project is detected", () => {

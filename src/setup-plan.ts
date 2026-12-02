@@ -5,7 +5,6 @@ import type { ResolvedRustEnvironment } from "@/rust-env";
 
 export interface ToolSetupPlan {
   shouldSetup: boolean;
-  version?: string;
 }
 
 export interface PackageManagerSetupPlan {
