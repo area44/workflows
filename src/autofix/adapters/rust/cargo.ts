@@ -7,7 +7,9 @@ import type {
   ToolAdapter,
 } from "@/autofix/types";
 
-import { findAllCargoProjectsInTree, hasRustProject, inspectRustProject } from "@/rust-env";
+import { hasRustProject, inspectRustProject } from "@/rust-env";
+
+import { collectRustProjectRoots } from "./roots";
 
 function cargoFormatFailure(displayCmd: string): string {
   return `Cargo command "${displayCmd}" failed. Check Rust toolchain and Cargo configuration.`;
@@ -17,7 +19,7 @@ function cargoTask(cwd: string): ExecutionTask {
   return {
     id: `cargo-check:${cwd}`,
     toolId: "cargo",
-    capability: "autofix",
+    capability: "typecheck",
     executable: "cargo",
     args: ["check"],
     cwd,
@@ -28,10 +30,15 @@ function cargoTask(cwd: string): ExecutionTask {
   };
 }
 
+/**
+ * Synchronizes each project's Cargo.lock by running `cargo check` from its root. A task is only
+ * planned when a Cargo.lock already exists (Autofix never auto-creates one). Workspace members are
+ * folded into their workspace root so the shared lockfile is reconciled exactly once.
+ */
 export class CargoAdapter implements ToolAdapter {
   public readonly id = "cargo";
   public readonly name = "Cargo";
-  public readonly capabilities: readonly Capability[] = ["autofix"];
+  public readonly capabilities: readonly Capability[] = ["typecheck"];
 
   public detect(context: ProjectContext): AdapterDetectionResult {
     const hasProject = context.rust?.hasProject ?? hasRustProject(context.cwd);
@@ -41,46 +48,17 @@ export class CargoAdapter implements ToolAdapter {
     return { detected: true, reason: "Cargo project detected" };
   }
 
-  public async plan(context: ProjectContext, mode: ExecutionMode): Promise<ExecutionTask[]> {
+  public plan(context: ProjectContext, mode: ExecutionMode): ExecutionTask[] {
     if (mode !== "fix") {
       return [];
     }
 
-    const ctx = context.rust?.inspection ?? inspectRustProject(context.cwd);
-    const hasProject = context.rust?.hasProject ?? hasRustProject(context.cwd, { ctx });
-    if (!hasProject) {
-      return [];
-    }
-
-    const candidateRoots = new Set<string>();
-    if (ctx.cargoTomlDir) {
-      candidateRoots.add(ctx.cargoTomlDir);
-    }
-    const scanRoot = ctx.isWorkspace
-      ? (ctx.workspaceRootDir ?? ctx.cargoTomlDir ?? context.cwd)
-      : context.cwd;
-    for (const dir of findAllCargoProjectsInTree(scanRoot, 200_000)) {
-      candidateRoots.add(dir);
-    }
-
     const tasks: ExecutionTask[] = [];
-    const seenRoots = new Set<string>();
-    for (const dir of [...candidateRoots].sort()) {
-      const projectCtx = inspectRustProject(dir);
-      const root = projectCtx.workspaceRootDir ?? dir;
-
-      if (projectCtx.workspaceRootDir && projectCtx.workspaceRootDir !== dir) {
-        continue;
-      }
-
+    for (const root of collectRustProjectRoots(context)) {
+      const projectCtx = inspectRustProject(root);
       if (!projectCtx.hasCargoLock) {
         continue;
       }
-
-      if (seenRoots.has(root)) {
-        continue;
-      }
-      seenRoots.add(root);
       tasks.push(cargoTask(root));
     }
     return tasks;

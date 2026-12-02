@@ -6,6 +6,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
+import { ClippyAdapter } from "@/autofix/adapters/rust/clippy";
+import { RustfmtAdapter } from "@/autofix/adapters/rust/rustfmt";
 import { ExecutionEngine } from "@/autofix/engine";
 import { planExecution } from "@/autofix/planner/index";
 import { RustLanguageProvider } from "@/autofix/providers/rust";
@@ -241,6 +243,139 @@ describe("CargoAdapter", () => {
   });
 });
 
+describe("RustfmtAdapter", () => {
+  describe("detect", () => {
+    it("returns false when there is no Cargo project", () => {
+      const dir = makeTempDir();
+      const result = new RustfmtAdapter().detect({ cwd: dir });
+      expect(result.detected).toBe(false);
+    });
+
+    it("returns true when a Cargo.toml is present", () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      const result = new RustfmtAdapter().detect({ cwd: dir });
+      expect(result.detected).toBe(true);
+    });
+  });
+
+  describe("plan", () => {
+    it("returns no tasks when there is no Rust source", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      const tasks = new RustfmtAdapter().plan(makeContext(dir), "fix");
+      expect(tasks).toEqual([]);
+    });
+
+    it("plans cargo fmt --all from the project root", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+      const tasks = new RustfmtAdapter().plan(makeContext(dir), "fix");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].executable).toBe("cargo");
+      expect(tasks[0].args).toEqual(["fmt", "--all"]);
+      expect(tasks[0].capability).toBe("format");
+      expect(tasks[0].cwd).toBe(dir);
+    });
+
+    it("uses --check in check mode", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+      const tasks = new RustfmtAdapter().plan(makeContext(dir), "check");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].args).toEqual(["fmt", "--all", "--check"]);
+    });
+
+    it("runs once from the workspace root for a workspace member", async () => {
+      const wsDir = makeTempDir();
+      const memberDir = path.join(wsDir, "member-a");
+      fs.mkdirSync(path.join(memberDir, "src"), { recursive: true });
+      writeFile(wsDir, "Cargo.toml", '[workspace]\nmembers = ["member-a"]\n');
+      writeFile(memberDir, "Cargo.toml", '[package]\nname = "member-a"\nversion = "0.1.0"\n');
+      writeFile(memberDir, "src/lib.rs", "pub fn f() {}\n");
+
+      const tasks = new RustfmtAdapter().plan(makeContext(memberDir), "fix");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].cwd).toBe(wsDir);
+      expect(tasks[0].args).toEqual(["fmt", "--all"]);
+    });
+  });
+});
+
+describe("ClippyAdapter", () => {
+  describe("detect", () => {
+    it("returns false when there is no Cargo project", () => {
+      const dir = makeTempDir();
+      const result = new ClippyAdapter().detect({ cwd: dir });
+      expect(result.detected).toBe(false);
+    });
+
+    it("returns true when a Cargo.toml is present", () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      const result = new ClippyAdapter().detect({ cwd: dir });
+      expect(result.detected).toBe(true);
+    });
+  });
+
+  describe("plan", () => {
+    it("returns no tasks when there is no Rust source", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      const tasks = new ClippyAdapter().plan(makeContext(dir), "fix");
+      expect(tasks).toEqual([]);
+    });
+
+    it("plans clippy --fix with workspace and all-targets from the project root", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+      const tasks = new ClippyAdapter().plan(makeContext(dir), "fix");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].executable).toBe("cargo");
+      expect(tasks[0].args).toEqual([
+        "clippy",
+        "--fix",
+        "--workspace",
+        "--all-targets",
+        "--allow-dirty",
+        "--allow-staged",
+      ]);
+      expect(tasks[0].capability).toBe("lint");
+      expect(tasks[0].args).not.toContain("--all-features");
+    });
+
+    it("does not pass --fix or --allow-dirty in check mode", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+      const tasks = new ClippyAdapter().plan(makeContext(dir), "check");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].args).toEqual(["clippy", "--workspace", "--all-targets"]);
+      expect(tasks[0].args).not.toContain("--fix");
+    });
+
+    it("runs once from the workspace root for a workspace member", async () => {
+      const wsDir = makeTempDir();
+      const memberDir = path.join(wsDir, "member-a");
+      fs.mkdirSync(path.join(memberDir, "src"), { recursive: true });
+      writeFile(wsDir, "Cargo.toml", '[workspace]\nmembers = ["member-a"]\n');
+      writeFile(memberDir, "Cargo.toml", '[package]\nname = "member-a"\nversion = "0.1.0"\n');
+      writeFile(memberDir, "src/lib.rs", "pub fn f() {}\n");
+
+      const tasks = new ClippyAdapter().plan(makeContext(memberDir), "fix");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].cwd).toBe(wsDir);
+    });
+  });
+});
+
 describe("RustLanguageProvider", () => {
   it("detects a Rust project", () => {
     const dir = makeTempDir();
@@ -255,11 +390,10 @@ describe("RustLanguageProvider", () => {
     expect(provider.detect({ cwd: dir })).toBe(false);
   });
 
-  it("returns the cargo adapter", () => {
+  it("returns the cargo, rustfmt, and clippy adapters in pipeline order", () => {
     const provider = new RustLanguageProvider();
     const adapters = provider.getAdapters({ cwd: originalCwd });
-    expect(adapters).toHaveLength(1);
-    expect(adapters[0].id).toBe("cargo");
+    expect(adapters.map((a) => a.id)).toEqual(["cargo", "rustfmt", "clippy"]);
   });
 
   it("fails fast when Rust setup failed", async () => {
