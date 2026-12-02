@@ -61,6 +61,17 @@ export class ClippyAdapter implements ToolAdapter {
       return [];
     }
 
-    return collectRustProjectRoots(context).map((root) => clippyTask(root, mode));
+    // `cargo clippy` performs dependency resolution and can create a Cargo.lock as a side effect.
+    // Honor the same lockfile policy as CargoAdapter (part 3): never run against a project that has
+    // no Cargo.lock, so Autofix never introduces a lockfile the user did not already commit.
+    const tasks: ExecutionTask[] = [];
+    for (const root of collectRustProjectRoots(context)) {
+      const projectCtx = inspectRustProject(root);
+      if (!projectCtx.hasCargoLock) {
+        continue;
+      }
+      tasks.push(clippyTask(root, mode));
+    }
+    return tasks;
   }
 }

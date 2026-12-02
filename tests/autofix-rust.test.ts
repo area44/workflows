@@ -333,6 +333,7 @@ describe("ClippyAdapter", () => {
     it("plans clippy --fix with workspace and all-targets from the project root", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      writeFile(dir, "Cargo.lock", "");
       fs.mkdirSync(path.join(dir, "src"), { recursive: true });
       writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
       const tasks = new ClippyAdapter().plan(makeContext(dir), "fix");
@@ -353,6 +354,7 @@ describe("ClippyAdapter", () => {
     it("does not pass --fix or --allow-dirty in check mode", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      writeFile(dir, "Cargo.lock", "");
       fs.mkdirSync(path.join(dir, "src"), { recursive: true });
       writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
       const tasks = new ClippyAdapter().plan(makeContext(dir), "check");
@@ -361,11 +363,21 @@ describe("ClippyAdapter", () => {
       expect(tasks[0].args).not.toContain("--fix");
     });
 
+    it("skips projects without a Cargo.lock (never creates one)", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+      const tasks = new ClippyAdapter().plan(makeContext(dir), "fix");
+      expect(tasks).toEqual([]);
+    });
+
     it("runs once from the workspace root for a workspace member", async () => {
       const wsDir = makeTempDir();
       const memberDir = path.join(wsDir, "member-a");
       fs.mkdirSync(path.join(memberDir, "src"), { recursive: true });
       writeFile(wsDir, "Cargo.toml", '[workspace]\nmembers = ["member-a"]\n');
+      writeFile(wsDir, "Cargo.lock", "");
       writeFile(memberDir, "Cargo.toml", '[package]\nname = "member-a"\nversion = "0.1.0"\n');
       writeFile(memberDir, "src/lib.rs", "pub fn f() {}\n");
 
