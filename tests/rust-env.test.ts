@@ -7,7 +7,6 @@ vi.mock("@actions/core");
 
 import {
   DEFAULT_EXCLUDED_DIRS,
-  findRustProjectContext,
   hasRustProject,
   hasRustSource,
   inspectRustProject,
@@ -361,23 +360,23 @@ describe("Rust Environment Detection", () => {
       }
     });
 
-    it("skips vendor/ directories", () => {
-      const dir = makeTempDir("rust-skip-vendor-");
+    it("does not exclude vendor/ by default (may contain real source)", () => {
+      const dir = makeTempDir("rust-vendor-default-");
       writeFile(dir, "vendor/dep/src/lib.rs", "pub fn vendored() {}\n");
 
       try {
-        expect(hasRustSource(dir)).toBe(false);
+        expect(hasRustSource(dir)).toBe(true);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     });
 
-    it("skips generated/ directories", () => {
-      const dir = makeTempDir("rust-skip-generated-");
+    it("does not exclude generated/ by default (may contain real source)", () => {
+      const dir = makeTempDir("rust-generated-default-");
       writeFile(dir, "generated/output.rs", "// generated\n");
 
       try {
-        expect(hasRustSource(dir)).toBe(false);
+        expect(hasRustSource(dir)).toBe(true);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
@@ -406,24 +405,273 @@ describe("Rust Environment Detection", () => {
       }
     });
 
-    it("exposes a default excluded-directories list including target and vendor", () => {
+    it("honors a caller-supplied excluded-directories list", () => {
+      const dir = makeTempDir("rust-custom-excluded-");
+      writeFile(dir, "vendor/dep/src/lib.rs", "pub fn vendored() {}\n");
+      writeFile(dir, "src/lib.rs", "pub fn real() {}\n");
+
+      try {
+        // Vendor excluded via custom list; real source still detected.
+        expect(hasRustSource(dir, [".git", "target", "node_modules", "vendor"])).toBe(true);
+
+        const vendorOnly = makeTempDir("rust-custom-excluded-vendor-");
+        writeFile(vendorOnly, "vendor/dep/src/lib.rs", "pub fn vendored() {}\n");
+        try {
+          expect(hasRustSource(vendorOnly, ["vendor"])).toBe(false);
+        } finally {
+          fs.rmSync(vendorOnly, { recursive: true, force: true });
+        }
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("exposes a narrow default excluded-directories list", () => {
       expect(DEFAULT_EXCLUDED_DIRS).toContain("target");
-      expect(DEFAULT_EXCLUDED_DIRS).toContain("vendor");
       expect(DEFAULT_EXCLUDED_DIRS).toContain(".git");
-      expect(DEFAULT_EXCLUDED_DIRS).toContain("generated");
+      expect(DEFAULT_EXCLUDED_DIRS).toContain("node_modules");
+      expect(DEFAULT_EXCLUDED_DIRS).not.toContain("vendor");
+      expect(DEFAULT_EXCLUDED_DIRS).not.toContain("build");
+      expect(DEFAULT_EXCLUDED_DIRS).not.toContain("dist");
+      expect(DEFAULT_EXCLUDED_DIRS).not.toContain("out");
+      expect(DEFAULT_EXCLUDED_DIRS).not.toContain("generated");
     });
   });
 
-  describe("findRustProjectContext()", () => {
-    it("is an alias for inspectRustProject()", () => {
-      const dir = makeTempDir("rust-find-ctx-");
+  describe("inspectRustProject() — glob member patterns", () => {
+    it('supports members = ["*"] (wildcard at first segment)', () => {
+      const dir = makeTempDir("rust-glob-star-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["*"]\n');
+      writeFile(dir, "alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\n');
+      writeFile(dir, "beta/Cargo.toml", '[package]\nname = "beta"\nversion = "0.1.0"\n');
+      // A non-member directory without Cargo.toml must be ignored.
+      writeFile(dir, "docs/readme.md", "# docs\n");
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m)).sort();
+        expect(names).toEqual(["alpha", "beta"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('supports members = ["foo*"] (prefix wildcard at first segment)', () => {
+      const dir = makeTempDir("rust-glob-foo-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["foo*"]\n');
+      writeFile(dir, "foo_a/Cargo.toml", '[package]\nname = "foo_a"\nversion = "0.1.0"\n');
+      writeFile(dir, "foo_b/Cargo.toml", '[package]\nname = "foo_b"\nversion = "0.1.0"\n');
+      writeFile(dir, "bar/Cargo.toml", '[package]\nname = "bar"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m)).sort();
+        expect(names).toEqual(["foo_a", "foo_b"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('supports members = ["crates/*"] (wildcard in a later segment)', () => {
+      const dir = makeTempDir("rust-glob-crates-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+      writeFile(dir, "crates/alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/beta/Cargo.toml", '[package]\nname = "beta"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        expect(ctx.workspaceMembers.length).toBe(2);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("supports a literal nested member path", () => {
+      const dir = makeTempDir("rust-glob-literal-nested-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/alpha/nested"]\n');
+      writeFile(
+        dir,
+        "crates/alpha/nested/Cargo.toml",
+        '[package]\nname = "nested"\nversion = "0.1.0"\n',
+      );
+
+      try {
+        const ctx = inspectRustProject(dir);
+        expect(ctx.workspaceMembers.length).toBe(1);
+        expect(path.basename(ctx.workspaceMembers[0])).toBe("nested");
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("supports a multi-segment wildcard (crates/*/sub)", () => {
+      const dir = makeTempDir("rust-glob-multiseg-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/*/sub"]\n');
+      writeFile(
+        dir,
+        "crates/alpha/sub/Cargo.toml",
+        '[package]\nname = "alpha-sub"\nversion = "0.1.0"\n',
+      );
+      writeFile(
+        dir,
+        "crates/beta/sub/Cargo.toml",
+        '[package]\nname = "beta-sub"\nversion = "0.1.0"\n',
+      );
+      // A crate directly under crates/ (not under a sub dir) must not match.
+      writeFile(dir, "crates/gamma/Cargo.toml", '[package]\nname = "gamma"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m)).sort();
+        expect(names).toEqual(["sub", "sub"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("supports a recursive ** member glob", () => {
+      const dir = makeTempDir("rust-glob-doublestar-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/**"]\n');
+      writeFile(dir, "crates/alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\n');
+      writeFile(
+        dir,
+        "crates/alpha/tools/Cargo.toml",
+        '[package]\nname = "tools"\nversion = "0.1.0"\n',
+      );
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m)).sort();
+        expect(names).toEqual(["alpha", "tools"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("honors exclude globs alongside member globs", () => {
+      const dir = makeTempDir("rust-glob-exclude-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/legacy"]\n',
+      );
+      writeFile(dir, "crates/alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/legacy/Cargo.toml", '[package]\nname = "legacy"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m));
+        expect(names).toEqual(["alpha"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("auto-includes path dependencies inside the workspace directory as members", () => {
+      const dir = makeTempDir("rust-path-dep-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/alpha"]\n');
+      writeFile(
+        dir,
+        "crates/alpha/Cargo.toml",
+        '[package]\nname = "alpha"\nversion = "0.1.0"\n\n[dependencies]\nbeta = { path = "../beta" }\n',
+      );
+      // beta is not listed in members but is a path dependency inside the workspace dir.
+      writeFile(dir, "crates/beta/Cargo.toml", '[package]\nname = "beta"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m)).sort();
+        expect(names).toEqual(["alpha", "beta"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("does not auto-include path dependencies outside the workspace directory", () => {
+      const dir = makeTempDir("rust-path-dep-outside-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/alpha"]\n');
+      writeFile(
+        dir,
+        "crates/alpha/Cargo.toml",
+        '[package]\nname = "alpha"\nversion = "0.1.0"\n\n[dependencies]\nexternal = { path = "../../../external" }\n',
+      );
+      const externalDir = makeTempDir("rust-external-dep-");
+      writeFile(externalDir, "Cargo.toml", '[package]\nname = "external"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m));
+        expect(names).toEqual(["alpha"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.rmSync(externalDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("inspectRustProject() — hasSource scoping", () => {
+    it("computes hasSource during inspection (scoped to the project)", () => {
+      const dir = makeTempDir("rust-has-source-ctx-");
+      writeFile(dir, "Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n');
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+
+      try {
+        const ctx = inspectRustProject(dir);
+        expect(ctx.hasSource).toBe(true);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("reports hasSource=false for a Cargo project without .rs files", () => {
+      const dir = makeTempDir("rust-has-source-empty-");
       writeFile(dir, "Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n');
 
       try {
-        const ctx = findRustProjectContext(dir);
-        expect(ctx.cargoToml?.success).toBe(true);
-        expect(ctx.projectDir).toBe(path.resolve(dir));
+        const ctx = inspectRustProject(dir);
+        expect(ctx.hasSource).toBe(false);
       } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("detects source-only trees (no Cargo.toml) independently", () => {
+      const dir = makeTempDir("rust-source-only-ctx-");
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+
+      try {
+        const ctx = inspectRustProject(dir);
+        expect(ctx.hasSource).toBe(true);
+        expect(ctx.cargoTomlDir).toBeUndefined();
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("resolveRustEnvironment reuses the inspection hasSource (no second scan)", () => {
+      const dir = makeTempDir("rust-resolve-source-");
+      writeFile(dir, "Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n');
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+      const readSpy = vi.spyOn(fs, "readdirSync");
+
+      try {
+        readSpy.mockClear();
+        const resolved = resolveRustEnvironment(dir);
+        expect(resolved.hasSource).toBe(true);
+        // A Cargo project with a single src dir: the scoped scan reads the project root and src.
+        // The key guarantee is that source detection does not re-walk from a broader root.
+        expect(readSpy.mock.calls.length).toBeLessThanOrEqual(2);
+      } finally {
+        readSpy.mockRestore();
         fs.rmSync(dir, { recursive: true, force: true });
       }
     });

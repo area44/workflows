@@ -26,7 +26,7 @@ import {
   hasPythonSource,
   type PythonPackageManagerInfo,
 } from "@/python-env";
-import { findRustProjectContext, hasRustProject, hasRustSource } from "@/rust-env";
+import { hasRustProject, inspectRustProject } from "@/rust-env";
 import { isMainModule } from "@/utils/is-main-module";
 
 export { sanitizePackageManager };
@@ -43,8 +43,7 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
   const ctx = findPythonProjectContext(cwd);
   const hasProject = hasPythonProject(cwd, { ctx, hasSource });
 
-  const rustCtx = findRustProjectContext(cwd);
-  const hasRustSourceCode = hasRustSource(cwd);
+  const rustCtx = inspectRustProject(cwd);
   const hasRustProjectFlag = hasRustProject(cwd, { ctx: rustCtx });
 
   let jsPm: SupportedPackageManager | undefined;
@@ -69,7 +68,7 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
   }
   context.python = { hasSource, hasProject, inspection: ctx };
   context.rust = {
-    hasSource: hasRustSourceCode,
+    hasSource: rustCtx.hasSource,
     hasProject: hasRustProjectFlag,
     isWorkspace: rustCtx.isWorkspace,
     inspection: rustCtx,

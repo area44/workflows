@@ -6,7 +6,7 @@ import type { ParsedToml, RustProjectContext, RustToolchainInfo } from "./types"
 import { collectParentDirs } from "./directory-utils";
 import { parseTomlFile } from "./toml-parser";
 import { DEFAULT_EXCLUDED_DIRS } from "./types";
-import { findWorkspaceRoot, resolveWorkspaceMembers } from "./workspace";
+import { findWorkspaceRoot } from "./workspace";
 
 const TOOLCHAIN_TOML = "rust-toolchain.toml";
 const TOOLCHAIN_PLAIN = "rust-toolchain";
@@ -108,7 +108,7 @@ export function inspectRustProject(cwd: string = process.cwd()): RustProjectCont
     (cargoToml?.success === true &&
       typeof cargoToml.data.workspace === "object" &&
       cargoToml.data.workspace !== null);
-  const workspaceMembers = ws ? resolveWorkspaceMembers(ws.dir, ws.config) : [];
+  const workspaceMembers = ws ? ws.members : [];
 
   // Lockfile is looked up from cwd upward.
   let hasCargoLock = false;
@@ -124,6 +124,12 @@ export function inspectRustProject(cwd: string = process.cwd()): RustProjectCont
   const toolchain = findToolchainInDirs(dirs);
   const rustfmtConfig = findConfigInDirs(dirs, RUSTFMT_CONFIGS);
   const clippyConfig = findConfigInDirs(dirs, [CLIPPY_CONFIG]);
+
+  // Scan for Rust source once, scoped to the detected project/workspace root when present so a
+  // large repository is not walked in full. Falls back to the inspection cwd for source-only
+  // trees (no Cargo.toml), preserving independent source detection.
+  const scanRoot = ws?.dir ?? cargoTomlDir ?? resolvedCwd;
+  const hasSource = hasRustSource(scanRoot);
 
   return {
     cwd: resolvedCwd,
@@ -141,6 +147,7 @@ export function inspectRustProject(cwd: string = process.cwd()): RustProjectCont
     clippyConfigDir: clippyConfig ? path.dirname(clippyConfig) : undefined,
     isWorkspace,
     workspaceMembers,
+    hasSource,
   };
 }
 
@@ -184,10 +191,6 @@ export function hasRustSource(
   }
 
   return false;
-}
-
-export function findRustProjectContext(cwd: string = process.cwd()): RustProjectContext {
-  return inspectRustProject(cwd);
 }
 
 /**

@@ -21,11 +21,6 @@ export {
   type CargoWorkspaceConfig,
 } from "./workspace";
 
-export {
-  inspectRustProject,
-  hasRustSource,
-  findRustProjectContext,
-  hasRustProject,
-} from "./project-inspector";
+export { inspectRustProject, hasRustSource, hasRustProject } from "./project-inspector";
 
 export { resolveRustEnvironment } from "./environment";

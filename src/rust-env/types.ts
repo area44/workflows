@@ -3,22 +3,13 @@ export type RustToolchainFileName = "rust-toolchain.toml" | "rust-toolchain";
 export const RUST_PACKAGE_MANAGER = "cargo" as const;
 
 /**
- * Directories skipped during Rust source detection to avoid false positives from
- * build output, vendored code, and generated files.
+ * Directories skipped during Rust source detection. Kept intentionally narrow: only
+ * directories that can never contain first-party Rust source (VCS metadata, Cargo build
+ * output, and vendored JS dependencies). Build-named directories such as `build`, `dist`,
+ * `out`, `vendor`, or `generated` are NOT excluded by default because some projects keep
+ * real Rust source there. Callers may pass a custom list to `hasRustSource`.
  */
-export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [
-  ".git",
-  "target",
-  "vendor",
-  "node_modules",
-  "dist",
-  "build",
-  "out",
-  ".next",
-  ".astro",
-  ".yarn",
-  "generated",
-] as const;
+export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [".git", "target", "node_modules"] as const;
 
 export interface ParsedTomlSuccess {
   success: true;
@@ -66,6 +57,12 @@ export interface RustProjectContext {
   isWorkspace: boolean;
   /** Resolved workspace member directories that contain a Cargo.toml. */
   workspaceMembers: string[];
+  /**
+   * Whether Rust source (`.rs`) was found, scanned once during inspection and scoped to the
+   * detected project/workspace root when one exists (otherwise the inspection cwd). Reused by
+   * callers so the repository is not walked twice per run.
+   */
+  hasSource: boolean;
 }
 
 export interface ResolvedRustEnvironment {
