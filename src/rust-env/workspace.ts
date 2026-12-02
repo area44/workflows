@@ -98,6 +98,16 @@ export function resolveWorkspaceMembers(wsRootDir: string, config: CargoWorkspac
     add(wsRootDir);
   }
 
+  // `[workspace.dependencies]` at the root backs inherited `{ workspace = true }` dependencies.
+  const rootWorkspace =
+    rootToml?.success === true && isObject(rootToml.data.workspace)
+      ? (rootToml.data.workspace as Record<string, unknown>)
+      : undefined;
+  const wsDeps =
+    rootWorkspace && isObject(rootWorkspace.dependencies)
+      ? (rootWorkspace.dependencies as Record<string, unknown>)
+      : undefined;
+
   // Explicit member globs.
   for (const member of config.members) {
     for (const memberPath of expandMemberPaths(wsRootDir, member)) {
@@ -114,7 +124,7 @@ export function resolveWorkspaceMembers(wsRootDir: string, config: CargoWorkspac
     if (toml?.success !== true) {
       continue;
     }
-    for (const depPath of extractPathDependencies(toml.data, memberDir)) {
+    for (const depPath of extractPathDependencies(toml.data, memberDir, wsDeps, wsRootDir)) {
       if (!isWithin(rootResolved, depPath)) {
         continue;
       }
@@ -213,8 +223,17 @@ function collectDirTree(root: string): string[] {
  * Extracts absolute candidate paths for `path` dependencies declared by a member manifest.
  * Covers `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, and the same tables
  * nested under `[target.<triple>.*]`.
+ *
+ * A dependency declared as `{ workspace = true }` inherits its definition from the workspace
+ * root's `[workspace.dependencies]`; such a path is resolved relative to the workspace root
+ * (not the member directory).
  */
-function extractPathDependencies(data: Record<string, unknown>, memberDir: string): string[] {
+function extractPathDependencies(
+  data: Record<string, unknown>,
+  memberDir: string,
+  wsDeps: Record<string, unknown> | undefined,
+  wsRootDir: string,
+): string[] {
   const tables: unknown[] = [];
   for (const key of DEPENDENCY_TABLE_KEYS) {
     if (key in data) {
@@ -239,9 +258,20 @@ function extractPathDependencies(data: Record<string, unknown>, memberDir: strin
     if (!isObject(table)) {
       continue;
     }
-    for (const depValue of Object.values(table)) {
-      if (isObject(depValue) && typeof depValue.path === "string" && depValue.path.length > 0) {
+    for (const [name, depValue] of Object.entries(table)) {
+      if (!isObject(depValue)) {
+        continue;
+      }
+      if (typeof depValue.path === "string" && depValue.path.length > 0) {
         results.push(path.resolve(memberDir, depValue.path));
+        continue;
+      }
+      // Inherited dependency: resolve its path from `[workspace.dependencies]` at the ws root.
+      if (depValue.workspace === true && wsDeps) {
+        const wsDep = wsDeps[name];
+        if (isObject(wsDep) && typeof wsDep.path === "string" && wsDep.path.length > 0) {
+          results.push(path.resolve(wsRootDir, wsDep.path));
+        }
       }
     }
   }

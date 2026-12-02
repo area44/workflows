@@ -33,6 +33,8 @@ export {
   hasRustSource,
   hasRustProject,
   DEFAULT_MAX_SCAN_DIRS,
+  DEFAULT_NO_CARGO_SCAN_DIRS,
+  type InspectRustOptions,
 } from "./project-inspector";
 
 export { resolveRustEnvironment } from "./environment";

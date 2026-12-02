@@ -3,13 +3,19 @@ export type RustToolchainFileName = "rust-toolchain.toml" | "rust-toolchain";
 export const RUST_PACKAGE_MANAGER = "cargo" as const;
 
 /**
- * Directories skipped during Rust source detection. Kept intentionally narrow: only
- * directories that can never contain first-party Rust source (VCS metadata, Cargo build
- * output, and vendored JS dependencies). Build-named directories such as `build`, `dist`,
- * `out`, `vendor`, or `generated` are NOT excluded by default because some projects keep
- * real Rust source there. Callers may pass a custom list to `hasRustSource`.
+ * Directories skipped during Rust source detection, matching Issue #363's acceptance criteria
+ * (skip `target/`, `.git/`, `generated/`, and `vendor/`) plus `node_modules` for mixed
+ * JS/Rust repositories. Build-named directories such as `build`, `dist`, or `out` are NOT
+ * excluded by default because some projects keep real Rust source there. Callers that need a
+ * different policy may pass an explicit list to `hasRustSource`.
  */
-export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [".git", "target", "node_modules"] as const;
+export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [
+  ".git",
+  "target",
+  "vendor",
+  "generated",
+  "node_modules",
+] as const;
 
 export interface ParsedTomlSuccess {
   success: true;

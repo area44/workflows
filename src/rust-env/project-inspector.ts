@@ -20,6 +20,23 @@ const CLIPPY_CONFIGS = ["clippy.toml", ".clippy.toml"] as const;
  */
 export const DEFAULT_MAX_SCAN_DIRS = 200_000;
 
+/**
+ * Low upper bound on directories scanned for source-only detection when NO Cargo manifest is
+ * found. Keeps the cost of running Autofix on JavaScript/Python repositories low (a few thousand
+ * synchronous `readdirSync` calls at most) while still detecting Rust source in typical trees.
+ * Configurable via {@link InspectRustOptions.maxScanDirsNoCargo}.
+ */
+export const DEFAULT_NO_CARGO_SCAN_DIRS = 5_000;
+
+export interface InspectRustOptions {
+  /**
+   * Max directory reads for source-only detection when no Cargo manifest is present. Defaults to
+   * {@link DEFAULT_NO_CARGO_SCAN_DIRS}. Has no effect when a Cargo project/workspace is detected
+   * (those use the scoped, generous {@link DEFAULT_MAX_SCAN_DIRS} bound).
+   */
+  maxScanDirsNoCargo?: number;
+}
+
 function hasOwnManifestFiles(dir: string): boolean {
   return fs.existsSync(path.join(dir, "Cargo.toml"));
 }
@@ -118,7 +135,10 @@ function findExplicitWorkspaceDir(
  *
  * This performs no Cargo execution; it is pure filesystem inspection.
  */
-export function inspectRustProject(cwd: string = process.cwd()): RustProjectContext {
+export function inspectRustProject(
+  cwd: string = process.cwd(),
+  options: InspectRustOptions = {},
+): RustProjectContext {
   const resolvedCwd = path.resolve(cwd);
   const dirs = collectParentDirs(resolvedCwd);
 
@@ -202,14 +222,20 @@ export function inspectRustProject(cwd: string = process.cwd()): RustProjectCont
   const rustfmtConfig = findConfigInDirs(dirs, RUSTFMT_CONFIGS);
   const clippyConfig = findConfigInDirs(dirs, CLIPPY_CONFIGS);
 
-  // Scan for Rust source once, scoped to the detected project/workspace root so a large
-  // repository is not walked in full. For an external member (outside the workspace dir) also
-  // scan the member directory. The walk is bounded (see hasRustSource) so non-Rust
-  // repositories (no Cargo.toml) do not incur an unbounded full-tree scan.
+  // Scan for Rust source once. When a Cargo project/workspace is detected, scope the scan to
+  // its root (generous bound) so a large repo is not walked in full; for an external member
+  // (outside the workspace dir) also scan the member directory. When NO Cargo manifest exists,
+  // use a low bound so JavaScript/Python repositories do not pay for an expensive full-tree scan.
+  const isCargo = Boolean(wsDir) || Boolean(cargoTomlDir);
   const scanRoot = wsDir ?? cargoTomlDir ?? resolvedCwd;
-  let hasSource = hasRustSource(scanRoot);
+  const noCargoLimit = options.maxScanDirsNoCargo ?? DEFAULT_NO_CARGO_SCAN_DIRS;
+  let hasSource = hasRustSource(
+    scanRoot,
+    DEFAULT_EXCLUDED_DIRS,
+    isCargo ? DEFAULT_MAX_SCAN_DIRS : noCargoLimit,
+  );
   if (!hasSource && wsDir && cargoTomlDir && !isWithin(wsDir, cargoTomlDir)) {
-    hasSource = hasRustSource(cargoTomlDir);
+    hasSource = hasRustSource(cargoTomlDir, DEFAULT_EXCLUDED_DIRS, DEFAULT_MAX_SCAN_DIRS);
   }
 
   return {

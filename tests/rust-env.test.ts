@@ -360,23 +360,23 @@ describe("Rust Environment Detection", () => {
       }
     });
 
-    it("does not exclude vendor/ by default (may contain real source)", () => {
+    it("excludes vendor/ by default", () => {
       const dir = makeTempDir("rust-vendor-default-");
       writeFile(dir, "vendor/dep/src/lib.rs", "pub fn vendored() {}\n");
 
       try {
-        expect(hasRustSource(dir)).toBe(true);
+        expect(hasRustSource(dir)).toBe(false);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     });
 
-    it("does not exclude generated/ by default (may contain real source)", () => {
+    it("excludes generated/ by default", () => {
       const dir = makeTempDir("rust-generated-default-");
       writeFile(dir, "generated/output.rs", "// generated\n");
 
       try {
-        expect(hasRustSource(dir)).toBe(true);
+        expect(hasRustSource(dir)).toBe(false);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
@@ -426,15 +426,16 @@ describe("Rust Environment Detection", () => {
       }
     });
 
-    it("exposes a narrow default excluded-directories list", () => {
+    it("default excluded-directories list", () => {
       expect(DEFAULT_EXCLUDED_DIRS).toContain("target");
       expect(DEFAULT_EXCLUDED_DIRS).toContain(".git");
+      expect(DEFAULT_EXCLUDED_DIRS).toContain("vendor");
+      expect(DEFAULT_EXCLUDED_DIRS).toContain("generated");
       expect(DEFAULT_EXCLUDED_DIRS).toContain("node_modules");
-      expect(DEFAULT_EXCLUDED_DIRS).not.toContain("vendor");
+      // Build-named dirs are not excluded by default.
       expect(DEFAULT_EXCLUDED_DIRS).not.toContain("build");
       expect(DEFAULT_EXCLUDED_DIRS).not.toContain("dist");
       expect(DEFAULT_EXCLUDED_DIRS).not.toContain("out");
-      expect(DEFAULT_EXCLUDED_DIRS).not.toContain("generated");
     });
   });
 
@@ -960,6 +961,116 @@ describe("Rust Environment Detection", () => {
       } finally {
         fs.rmSync(wsDir, { recursive: true, force: true });
         fs.rmSync(memberDir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("no-Cargo source scan is bounded (low cost on non-Rust repos)", () => {
+    it("does not scan more than maxScanDirsNoCargo when no Cargo manifest exists", () => {
+      const dir = makeTempDir("rust-nocargo-bounded-");
+      // 50 sibling directories, none containing .rs and no Cargo.toml anywhere.
+      for (let i = 0; i < 50; i++) {
+        writeFile(dir, `d${i}/file.txt`, "no rust here\n");
+      }
+      const readSpy = vi.spyOn(fs, "readdirSync");
+
+      try {
+        readSpy.mockClear();
+        const ctx = inspectRustProject(dir, { maxScanDirsNoCargo: 10 });
+        expect(ctx.hasSource).toBe(false);
+        expect(ctx.cargoTomlDir).toBeUndefined();
+        // Source scan is capped at maxScanDirsNoCargo readdir calls.
+        expect(readSpy.mock.calls.length).toBeLessThanOrEqual(10);
+      } finally {
+        readSpy.mockRestore();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("still detects source-only Rust within the no-Cargo bound", () => {
+      const dir = makeTempDir("rust-nocargo-found-");
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+
+      try {
+        const ctx = inspectRustProject(dir, { maxScanDirsNoCargo: 100 });
+        expect(ctx.hasSource).toBe(true);
+        expect(ctx.cargoTomlDir).toBeUndefined();
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("uses the generous bound (not the no-Cargo bound) for a Cargo project", () => {
+      const dir = makeTempDir("rust-cargo-bound-");
+      writeFile(dir, "Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n');
+      // Source nested deeper than the no-Cargo bound would allow.
+      writeFile(dir, "a/b/c/d/e/f/lib.rs", "pub fn f() {}\n");
+      const readSpy = vi.spyOn(fs, "readdirSync");
+
+      try {
+        readSpy.mockClear();
+        // A tiny no-Cargo bound must NOT limit a Cargo project's scoped scan.
+        const ctx = inspectRustProject(dir, { maxScanDirsNoCargo: 1 });
+        expect(ctx.hasSource).toBe(true);
+        expect(readSpy.mock.calls.length).toBeGreaterThan(1);
+      } finally {
+        readSpy.mockRestore();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("workspace.dependencies inherited path dependency", () => {
+    it("resolves a member's `{ workspace = true }` path dependency from the workspace root", () => {
+      const dir = makeTempDir("rust-ws-deps-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[workspace]\nmembers = ["crates/app"]\n\n[workspace.dependencies]\ncore = { path = "crates/core" }\n',
+      );
+      writeFile(
+        dir,
+        "crates/app/Cargo.toml",
+        '[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\ncore = { workspace = true }\n',
+      );
+      // core is not listed in members; it is pulled in via the inherited path dependency.
+      writeFile(dir, "crates/core/Cargo.toml", '[package]\nname = "core"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const resolvedMembers = ctx.workspaceMembers.map((m) => path.resolve(m)).sort();
+        expect(resolvedMembers).toEqual(
+          [path.resolve(dir, "crates", "app"), path.resolve(dir, "crates", "core")].sort(),
+        );
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("resolves an inherited path dependency declared in a target-specific table", () => {
+      const dir = makeTempDir("rust-ws-deps-target-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[workspace]\nmembers = ["crates/app"]\n\n[workspace.dependencies]\ncore = { path = "crates/core" }\n',
+      );
+      writeFile(
+        dir,
+        "crates/app/Cargo.toml",
+        '[package]\nname = "app"\nversion = "0.1.0"\n\n[target.\'cfg(unix)\'.dependencies]\ncore = { workspace = true }\n',
+      );
+      writeFile(dir, "crates/core/Cargo.toml", '[package]\nname = "core"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const resolvedMembers = ctx.workspaceMembers.map((m) => path.resolve(m)).sort();
+        expect(resolvedMembers).toEqual(
+          [path.resolve(dir, "crates", "app"), path.resolve(dir, "crates", "core")].sort(),
+        );
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
       }
     });
   });
