@@ -247,10 +247,10 @@ export function writeOutput(env: ResolvedEnvironment): void {
 
   // Internal setup outputs
   const jsPlan = plan.javascript;
-  core.setOutput("setup-javascript-runtime", String(jsPlan.shouldSetup));
+  core.setOutput("setup-javascript-runtime", String(jsPlan.runtime.shouldSetup));
   core.setOutput(
     "setup-javascript-runtime-name",
-    jsPlan.shouldSetup ? (jsPlan.runtime.shouldSetup ? js.runtime.name : "") : "",
+    jsPlan.runtime.shouldSetup ? js.runtime.name : "",
   );
   core.setOutput("setup-javascript-package-manager", String(jsPlan.packageManager.shouldSetup));
   core.setOutput(

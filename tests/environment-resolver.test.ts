@@ -564,7 +564,7 @@ describe("environment-resolver", () => {
         expect(core.info).toHaveBeenCalledWith("Package Manager: pnpm, uv");
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "true");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "pnpm");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "pnpm");
@@ -653,7 +653,7 @@ describe("environment-resolver", () => {
         expect(env.javascript.packageManager).toMatchObject({ name: "pnpm" });
         expect(core.info).toHaveBeenCalledWith("Runtime: Node.js");
         expect(core.info).toHaveBeenCalledWith("Package Manager: pnpm");
-        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+        expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "pnpm");
         expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "pnpm");
@@ -1018,7 +1018,7 @@ describe("environment-resolver", () => {
 
       expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "pnpm");
       expect(core.setOutput).toHaveBeenCalledWith("javascript-runtime", "node");
-      expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
       expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "pnpm");
       expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
       expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");

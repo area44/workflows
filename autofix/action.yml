@@ -68,10 +68,10 @@ runs:
     - name: Setup Rust
       id: setup_rust
       if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.rust-setup == 'true' }}
-      uses: actions-rust-lang/setup-rust-toolchain@v1
+      uses: oxc-project/setup-rust@cd82e1efec7fef815e2c23d296756f31c7cdc03d # v1.0.0
       with:
-        toolchain: ${{ steps.resolve_environment.outputs.rust-toolchain-channel }}
-        components: rustfmt, clippy
+        components: clippy rustfmt
+        save-cache: ${{ github.ref_name == 'main' }}
 
     - name: Setup Ruff
       id: setup_ruff
