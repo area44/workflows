@@ -2,6 +2,7 @@ import type { LanguageProvider, ToolAdapter } from "@/autofix/types";
 
 import { JavaScriptLanguageProvider } from "@/autofix/providers/javascript";
 import { PythonLanguageProvider } from "@/autofix/providers/python";
+import { RustLanguageProvider } from "@/autofix/providers/rust";
 
 export class AutofixRegistry {
   private providers: Map<string, LanguageProvider> = new Map();
@@ -43,6 +44,8 @@ export function createDefaultRegistry(): AutofixRegistry {
   registry.registerProvider(new PythonLanguageProvider());
   // JavaScript/TypeScript provider with hybrid detection
   registry.registerProvider(new JavaScriptLanguageProvider());
+  // Rust provider with Cargo lockfile synchronization
+  registry.registerProvider(new RustLanguageProvider());
   return registry;
 }
 

@@ -109,10 +109,22 @@ function findConfigInDirs(dirs: string[], filenames: readonly string[]): string 
  * ancestors, so a Cargo project in a subdirectory of the repository is invisible to it.
  */
 function findCargoProjectInTree(root: string, maxDirs: number): string | undefined {
+  const matches = findAllCargoProjectsInTree(root, maxDirs);
+  return matches.length > 0 ? matches[0] : undefined;
+}
+
+/**
+ * Locates every directory inside `root` that contains its own `Cargo.toml` (breadth-first,
+ * bounded by `maxDirs`). Independent Cargo projects are each returned once; directories nested
+ * underneath an already-found project are not descended into (avoiding duplicate workspace
+ * members and nested crates). Returns an empty array when no Cargo project is found.
+ */
+export function findAllCargoProjectsInTree(root: string, maxDirs: number): string[] {
   if (!fs.existsSync(root)) {
-    return undefined;
+    return [];
   }
 
+  const matches: string[] = [];
   const queue: string[] = [root];
   let head = 0;
   let visited = 0;
@@ -130,10 +142,13 @@ function findCargoProjectInTree(root: string, maxDirs: number): string | undefin
 
     entries.sort((a, b) => a.name.localeCompare(b.name));
 
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name === "Cargo.toml") {
-        return dir;
-      }
+    const hasManifest = entries.some((entry) => entry.isFile() && entry.name === "Cargo.toml");
+    if (hasManifest) {
+      // `dir` is a Cargo project root: record it. We still descend into its subdirectories so
+      // independent Cargo projects nested underneath (e.g. a standalone crate in `tools/` while
+      // the repository root also has a Cargo.toml) are discovered. Workspace members are later
+      // deduplicated to their workspace root in CargoAdapter.plan().
+      matches.push(dir);
     }
 
     for (const entry of entries) {
@@ -143,7 +158,7 @@ function findCargoProjectInTree(root: string, maxDirs: number): string | undefin
     }
   }
 
-  return undefined;
+  return matches;
 }
 
 /**
@@ -252,21 +267,31 @@ function resolveWorkspaceContext(
   return { members: [], isWorkspace: false };
 }
 
-/** Finds Cargo.lock, preferring the workspace root (shared lockfile) then cwd's ancestors. */
+/** Finds Cargo.lock, preferring the workspace root (shared lockfile) for workspace members.
+ * Independent projects (workspaceRootDir === projectDir) only use their own Cargo.lock at
+ * project root; ancestor lockfiles are never inferred for them. */
 function findCargoLock(
   workspaceRootDir: string | undefined,
-  dirs: string[],
+  projectDir: string,
+  _dirs: string[],
 ): { hasCargoLock: boolean; cargoLockDir?: string } {
+  const projectResolved = path.resolve(projectDir);
   const rootResolved = workspaceRootDir ? path.resolve(workspaceRootDir) : undefined;
-  const searchDirs = rootResolved
-    ? [rootResolved, ...dirs.filter((dir) => path.resolve(dir) !== rootResolved)]
-    : dirs;
-  for (const dir of searchDirs) {
-    if (fs.existsSync(path.join(dir, "Cargo.lock"))) {
-      return { hasCargoLock: true, cargoLockDir: dir };
-    }
+
+  // Independent project: only its own Cargo.lock counts; never an ancestor's.
+  if (!rootResolved || rootResolved === projectResolved) {
+    return fs.existsSync(path.join(projectResolved, "Cargo.lock"))
+      ? { hasCargoLock: true, cargoLockDir: projectResolved }
+      : { hasCargoLock: false };
   }
-  return { hasCargoLock: false };
+
+  // Workspace member: ONLY the workspace root's shared lockfile counts.
+  // Never fall through to the member's own lockfile or any ancestor outside the workspace,
+  // because those belong to different projects and must not be inferred here.
+  if (!fs.existsSync(path.join(rootResolved, "Cargo.lock"))) {
+    return { hasCargoLock: false };
+  }
+  return { hasCargoLock: true, cargoLockDir: rootResolved };
 }
 
 /**
@@ -327,7 +352,7 @@ export function inspectRustProject(
   const ws = resolveWorkspaceContext(dirs, resolvedCwd, manifest.cargoToml, manifest.cargoTomlDir);
   const workspaceRootDir = ws.dir ?? manifest.cargoTomlDir;
   const workspaceRootToml = ws.toml ?? (manifest.cargoTomlDir ? manifest.cargoToml : null);
-  const lock = findCargoLock(workspaceRootDir, dirs);
+  const lock = findCargoLock(workspaceRootDir, manifest.projectDir, dirs);
 
   // Search for the toolchain/config files from the Cargo project root upward, so a toolchain
   // declared in a subdirectory project (or at the repository root) is honored. When the project

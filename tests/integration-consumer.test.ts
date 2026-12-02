@@ -17,14 +17,17 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
 import { resolveEnvironment, writeOutput } from "@/environment-resolver";
 import { inspectJsProjectEnvironment, selectAutofixScripts } from "@/javascript-env";
 import { resolveBuildCommandToParse, resolveBuildOutputPath } from "@/pages/build-command";
 import { resolveSiteVariables, setSiteVariables } from "@/pages/site-variables";
+import { inspectRustProject } from "@/rust-env";
 
 vi.mock("@actions/core");
+vi.mock("@actions/exec");
 
-describe("Consumer Project Module Integration Suite", () => {
+describe("Consumer Project Module Integration Suite", async () => {
   const originalCwd = process.cwd();
   const originalEnv = { ...process.env };
 
@@ -49,8 +52,8 @@ describe("Consumer Project Module Integration Suite", () => {
     }
   });
 
-  describe("Environment Resolution", () => {
-    it("resolves full JS and Python environment for consumer project", () => {
+  describe("Environment Resolution", async () => {
+    it("resolves full JS and Python environment for consumer project", async () => {
       const env = resolveEnvironment();
 
       // JS Environment verification
@@ -64,7 +67,7 @@ describe("Consumer Project Module Integration Suite", () => {
       expect(env.python.packageManager?.name).toBe("pip");
     });
 
-    it("writes canonical action outputs for consumer project", () => {
+    it("writes canonical action outputs for consumer project", async () => {
       const env = resolveEnvironment();
       writeOutput(env);
 
@@ -76,7 +79,7 @@ describe("Consumer Project Module Integration Suite", () => {
       expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "pip");
     });
 
-    it("resolves Bun runtime with Vite+ toolchain and sets expected setup flags", () => {
+    it("resolves Bun runtime with Vite+ toolchain and sets expected setup flags", async () => {
       const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_bun_vp_test_"));
       createConsumerProject(fixtureDir, {
         action: "pages",
@@ -105,8 +108,8 @@ describe("Consumer Project Module Integration Suite", () => {
     });
   });
 
-  describe("Rust Environment", () => {
-    it("detects a root Cargo project without a toolchain file and plans stable setup", () => {
+  describe("Rust Environment", async () => {
+    it("detects a root Cargo project without a toolchain file and plans stable setup", async () => {
       const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_basic_"));
       createConsumerProject(fixtureDir, {
         action: "autofix",
@@ -136,7 +139,7 @@ describe("Consumer Project Module Integration Suite", () => {
       }
     });
 
-    it("reads channel and components from a root rust-toolchain.toml", () => {
+    it("reads channel and components from a root rust-toolchain.toml", async () => {
       const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_toml_"));
       createConsumerProject(fixtureDir, {
         action: "autofix",
@@ -167,7 +170,7 @@ describe("Consumer Project Module Integration Suite", () => {
       }
     });
 
-    it("reads the channel from a legacy rust-toolchain file", () => {
+    it("reads the channel from a legacy rust-toolchain file", async () => {
       const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_plain_"));
       createConsumerProject(fixtureDir, {
         action: "autofix",
@@ -192,7 +195,7 @@ describe("Consumer Project Module Integration Suite", () => {
       }
     });
 
-    it("detects a Cargo project in a subdirectory and reports its toolchain dir", () => {
+    it("detects a Cargo project in a subdirectory and reports its toolchain dir", async () => {
       const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_subdir_"));
       createConsumerProject(fixtureDir, {
         action: "autofix",
@@ -224,7 +227,7 @@ describe("Consumer Project Module Integration Suite", () => {
       }
     });
 
-    it("does not plan Rust setup when no Cargo project exists", () => {
+    it("does not plan Rust setup when no Cargo project exists", async () => {
       const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_rust_none_"));
       createConsumerProject(fixtureDir, {
         action: "autofix",
@@ -251,8 +254,8 @@ describe("Consumer Project Module Integration Suite", () => {
     });
   });
 
-  describe("Site Variables Resolution", () => {
-    it("resolves and sets SITE, BASE, and BASE_URL for consumer project repository", () => {
+  describe("Site Variables Resolution", async () => {
+    it("resolves and sets SITE, BASE, and BASE_URL for consumer project repository", async () => {
       process.env.GITHUB_REPOSITORY = "example-org/consumer-project";
       process.env.GITHUB_REPOSITORY_OWNER = "example-org";
       process.env.GITHUB_ACTION_PATH = "/runner/actions/pages";
@@ -270,7 +273,7 @@ describe("Consumer Project Module Integration Suite", () => {
     });
   });
 
-  describe("Build Command & Output Path Resolution", () => {
+  describe("Build Command & Output Path Resolution", async () => {
     it("resolves default build command and output path for consumer project", async () => {
       const env = resolveEnvironment();
       const buildCmd = await resolveBuildCommandToParse(
@@ -300,20 +303,163 @@ describe("Consumer Project Module Integration Suite", () => {
     });
   });
 
-  describe("Autofix Script Selection", () => {
-    it("selects lint and format scripts defined in consumer package.json", () => {
+  describe("Autofix Script Selection", async () => {
+    it("selects lint and format scripts defined in consumer package.json", async () => {
       const project = inspectJsProjectEnvironment();
       const scripts = selectAutofixScripts(project.packageJson?.scripts);
       expect(scripts).toEqual(["format", "lint"]);
     });
   });
 
-  describe("Error Diagnostics & Edge Cases", () => {
-    it("records packageJsonError when package.json is malformed JSON", () => {
+  describe("Error Diagnostics & Edge Cases", async () => {
+    it("records packageJsonError when package.json is malformed JSON", async () => {
       fs.writeFileSync("package.json", "{ malformed json content }");
 
       const project = inspectJsProjectEnvironment();
       expect(project.packageJsonError).toContain("Failed to parse package.json");
+    });
+  });
+
+  describe("Cargo Dependency Synchronization", async () => {
+    const originalCwd = process.cwd();
+
+    afterEach(() => {
+      process.chdir(originalCwd);
+      vi.restoreAllMocks();
+    });
+
+    function createRustFixture(opts: { withLockfile?: boolean } = {}): string {
+      const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_cargo_"));
+      createConsumerProject(fixtureDir, {
+        action: "autofix",
+        runtime: "node",
+        pm: "npm",
+        type: "rust-basic",
+        hasJsProject: false,
+        hasPythonSource: false,
+        hasRustProject: true,
+      });
+      if (opts.withLockfile) {
+        fs.writeFileSync(path.join(fixtureDir, "Cargo.lock"), "", "utf8");
+      }
+      process.chdir(fixtureDir);
+      return fixtureDir;
+    }
+
+    it("skips cargo check when a Cargo project has no Cargo.lock", async () => {
+      const fixtureDir = createRustFixture();
+      try {
+        const adapter = new CargoAdapter();
+        const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
+        expect(tasks).toHaveLength(0);
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+      }
+    });
+
+    it("runs the native resolver (cargo check) when Cargo.lock already exists", async () => {
+      const fixtureDir = createRustFixture({ withLockfile: true });
+      try {
+        const adapter = new CargoAdapter();
+        const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
+        expect(tasks).toHaveLength(1);
+        expect(tasks[0].executable).toBe("cargo");
+        expect(tasks[0].args).toEqual(["check"]);
+        expect(tasks[0].args).not.toContain("update");
+        expect(tasks[0].args).not.toContain("generate-lockfile");
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+      }
+    });
+
+    it("runs cargo check from the workspace root for a workspace member", async () => {
+      const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_cargo_ws_"));
+      const memberDir = path.join(wsDir, "member-a");
+      fs.mkdirSync(memberDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(wsDir, "Cargo.toml"),
+        '[workspace]\nmembers = ["member-a"]\n',
+        "utf8",
+      );
+      fs.writeFileSync(
+        path.join(memberDir, "Cargo.toml"),
+        '[package]\nname = "member-a"\nversion = "0.1.0"\nedition = "2021"\n',
+        "utf8",
+      );
+      fs.writeFileSync(path.join(wsDir, "Cargo.lock"), "", "utf8");
+      try {
+        const ctx = inspectRustProject(memberDir);
+        expect(ctx.workspaceRootDir).toBe(wsDir);
+        expect(ctx.isWorkspace).toBe(true);
+
+        const adapter = new CargoAdapter();
+        const tasks = await adapter.plan(
+          {
+            cwd: memberDir,
+            rust: {
+              hasSource: true,
+              hasProject: true,
+              isWorkspace: true,
+              inspection: ctx,
+            },
+          },
+          "fix",
+        );
+        expect(tasks).toHaveLength(1);
+        expect(tasks[0].executable).toBe("cargo");
+        expect(tasks[0].args).toEqual(["check"]);
+        expect(tasks[0].cwd).toBe(wsDir);
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(wsDir, { recursive: true, force: true });
+      }
+    });
+
+    it("runs cargo check from a nested project directory", async () => {
+      const nestedDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_cargo_nested_"));
+      const subDir = path.join(nestedDir, "backend");
+      fs.mkdirSync(subDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(subDir, "Cargo.toml"),
+        '[package]\nname = "backend"\nversion = "0.1.0"\nedition = "2021"\n',
+        "utf8",
+      );
+      fs.writeFileSync(path.join(subDir, "Cargo.lock"), "", "utf8");
+      try {
+        const adapter = new CargoAdapter();
+        const tasks = await adapter.plan({ cwd: subDir }, "fix");
+        expect(tasks).toHaveLength(1);
+        expect(tasks[0].executable).toBe("cargo");
+        expect(tasks[0].args).toEqual(["check"]);
+        expect(tasks[0].cwd).toBe(subDir);
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(nestedDir, { recursive: true, force: true });
+      }
+    });
+
+    it("returns no tasks for a non-Rust project", async () => {
+      const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_cargo_norust_"));
+      createConsumerProject(fixtureDir, {
+        action: "autofix",
+        runtime: "node",
+        pm: "npm",
+        type: "basic",
+        hasJsProject: true,
+        hasPythonSource: false,
+        hasRustProject: false,
+      });
+      process.chdir(fixtureDir);
+      try {
+        const adapter = new CargoAdapter();
+        const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
+        expect(tasks).toEqual([]);
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(fixtureDir, { recursive: true, force: true });
+      }
     });
   });
 });

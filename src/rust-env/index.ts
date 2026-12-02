@@ -25,6 +25,7 @@ export {
 
 export {
   inspectRustProject,
+  findAllCargoProjectsInTree,
   hasRustSource,
   hasRustProject,
   DEFAULT_MAX_SCAN_DIRS,

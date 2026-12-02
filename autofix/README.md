@@ -4,15 +4,25 @@ Format and fix JavaScript/TypeScript and Python code. Reference: `area44/workflo
 
 ## Behavior
 
-1. **Resolve** — detects JavaScript and Python domains independently (a repo may have one, both, or neither). Emits `No JavaScript or Python environment detected.` and succeeds when neither is present.
+1. **Resolve** — detects JavaScript, Python, and Rust domains independently (a repo may have one, several, or none). Emits `No JavaScript, Python, or Rust environment detected.` and succeeds when none is present.
 2. **Provision** — sets up uv/Python/ruff for Python and node/bun/pnpm for JavaScript via official setup actions, based on what was detected.
 3. **Execute** — plans and executes fix tasks per detected language, aggregates diagnostics, and fails the step if any task fails. Commands that run are logged as `Executing: <command>` with quoted arguments.
 
 ### JavaScript / TypeScript
 
-- Installs dependencies with the resolved package manager unless a matching fix script is absent (then installation is skipped).
+- Installs dependencies with the resolved package manager (`npm install`,
+  `pnpm install --no-frozen-lockfile`, or `bun install`) whenever a valid
+  `package.json` is present, independent of whether autofix tasks exist.
 - Selects write-capable scripts from `package.json`: `fix` (or `check:fix`), `lint:fix`/`lint:write`, `format:fix`/`format:write`/`format`/`fmt`. Plain `lint`/`check`/`test` are never run as autofix tasks.
 - Falls back to tool-native autofix (Vite+, Biome, Prettier, ESLint, Oxlint, Oxfmt) when no suitable scripts exist.
+
+### Rust / Cargo
+
+- Runs Cargo's native dependency resolver (`cargo check`) to reconcile
+  `Cargo.lock` with the manifest for detected Rust/Cargo projects. Runs once
+  per workspace (from the workspace root) or once per standalone project.
+  Does not run `cargo update` or `cargo generate-lockfile`; Cargo's resolver
+  preserves existing locked versions that still satisfy the constraints.
 
 ### Python
 
@@ -21,7 +31,7 @@ Format and fix JavaScript/TypeScript and Python code. Reference: `area44/workflo
 
 ### Architecture
 
-The runner (`src/autofix/`) is layered: a registry of language providers (`javascript`, `python`), a planner (`planExecution`) that detects tools and dedupes tasks, providers that own setup/install/execution, and an execution engine that resolves executables declaratively (`passthrough`/`path`/`project-binary`) and logs each run. Add a new language by registering a `LanguageProvider` with adapters in `src/autofix/registry.ts` — the orchestrator and engine need no changes.
+The runner (`src/autofix/`) is layered: a registry of language providers (`javascript`, `python`, `rust`), a planner (`planExecution`) that detects tools and dedupes tasks, providers that own setup/install/execution, and an execution engine that resolves executables declaratively (`passthrough`/`path`/`project-binary`) and logs each run. Add a new language by registering a `LanguageProvider` with adapters in `src/autofix/registry.ts` — the orchestrator and engine need no changes.
 
 ## Inputs
 
