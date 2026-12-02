@@ -320,4 +320,40 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("does not synchronize a nested workspace without its own Cargo.lock", async () => {
+    const root = makeTempDir();
+    try {
+      // Outer project with its own Cargo.lock.
+      fs.mkdirSync(path.join(root, "src"), { recursive: true });
+      writeFile(root, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+      writeFile(
+        root,
+        "Cargo.toml",
+        '[package]\nname = "outer"\nversion = "0.1.0"\nedition = "2021"\n',
+      );
+      expect(cargoCheckSync(root).ok).toBe(true);
+      expect(readLockfile(root)).not.toBeNull();
+
+      // Nested workspace without Cargo.lock. Must not synchronize even though
+      // an ancestor (root) has a Cargo.lock.
+      const wsDir = path.join(root, "tools", "workspace");
+      const memberDir = path.join(wsDir, "crates", "app");
+      fs.mkdirSync(memberDir, { recursive: true });
+      fs.mkdirSync(path.join(memberDir, "src"), { recursive: true });
+      writeFile(memberDir, "src/lib.rs", "pub fn sub(a: i32, b: i32) -> i32 { a - b }\n");
+      writeFile(wsDir, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+      writeFile(
+        memberDir,
+        "Cargo.toml",
+        '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n',
+      );
+
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan({ cwd: memberDir }, "fix");
+      expect(tasks).toHaveLength(0);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

@@ -273,7 +273,7 @@ function resolveWorkspaceContext(
 function findCargoLock(
   workspaceRootDir: string | undefined,
   projectDir: string,
-  dirs: string[],
+  _dirs: string[],
 ): { hasCargoLock: boolean; cargoLockDir?: string } {
   const projectResolved = path.resolve(projectDir);
   const rootResolved = workspaceRootDir ? path.resolve(workspaceRootDir) : undefined;
@@ -285,21 +285,13 @@ function findCargoLock(
       : { hasCargoLock: false };
   }
 
-  // Workspace member: prefer the workspace root's shared lockfile, then the project's own,
-  // then any ancestor lockfiles.
-  const searchDirs = [
-    rootResolved,
-    projectResolved,
-    ...dirs.filter(
-      (dir) => path.resolve(dir) !== rootResolved && path.resolve(dir) !== projectResolved,
-    ),
-  ];
-  for (const dir of searchDirs) {
-    if (fs.existsSync(path.join(dir, "Cargo.lock"))) {
-      return { hasCargoLock: true, cargoLockDir: dir };
-    }
+  // Workspace member: ONLY the workspace root's shared lockfile counts.
+  // Never fall through to the member's own lockfile or any ancestor outside the workspace,
+  // because those belong to different projects and must not be inferred here.
+  if (!fs.existsSync(path.join(rootResolved, "Cargo.lock"))) {
+    return { hasCargoLock: false };
   }
-  return { hasCargoLock: false };
+  return { hasCargoLock: true, cargoLockDir: rootResolved };
 }
 
 /**
