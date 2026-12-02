@@ -36,13 +36,19 @@ describe("isDirectoryMatchedByGlobs - picomatch extglob", () => {
 
 describe("isDirectoryMatchedByGlobs - negative patterns (`!` prefix)", () => {
   it("excludes a path matched by a negative pattern", () => {
-    expect(isDirectoryMatchedByGlobs("packages/test", ["packages/*", "!packages/test"])).toBe(false);
+    expect(isDirectoryMatchedByGlobs("packages/test", ["packages/*", "!packages/test"])).toBe(
+      false,
+    );
     expect(isDirectoryMatchedByGlobs("packages/foo", ["packages/*", "!packages/test"])).toBe(true);
   });
 
   it("re-applies inclusion after a negative pattern (last match wins)", () => {
-    expect(isDirectoryMatchedByGlobs("packages/test", ["packages/*", "!packages/test", "packages/test"])).toBe(true);
-    expect(isDirectoryMatchedByGlobs("packages/foo", ["packages/*", "!packages/test", "packages/test"])).toBe(true);
+    expect(
+      isDirectoryMatchedByGlobs("packages/test", ["packages/*", "!packages/test", "packages/test"]),
+    ).toBe(true);
+    expect(
+      isDirectoryMatchedByGlobs("packages/foo", ["packages/*", "!packages/test", "packages/test"]),
+    ).toBe(true);
   });
 
   it("negative pattern alone does not match anything", () => {
@@ -51,8 +57,12 @@ describe("isDirectoryMatchedByGlobs - negative patterns (`!` prefix)", () => {
   });
 
   it("negative pattern applies after positive brace match", () => {
-    expect(isDirectoryMatchedByGlobs("packages/core", ["packages/{core,utils}", "!packages/core"])).toBe(false);
-    expect(isDirectoryMatchedByGlobs("packages/utils", ["packages/{core,utils}", "!packages/core"])).toBe(true);
+    expect(
+      isDirectoryMatchedByGlobs("packages/core", ["packages/{core,utils}", "!packages/core"]),
+    ).toBe(false);
+    expect(
+      isDirectoryMatchedByGlobs("packages/utils", ["packages/{core,utils}", "!packages/core"]),
+    ).toBe(true);
   });
 });
 

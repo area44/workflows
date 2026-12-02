@@ -1,5 +1,6 @@
-import { normalizePath } from "@/utils/path";
 import picomatch from "picomatch";
+
+import { normalizePath } from "@/utils/path";
 
 type GlobMatcher = ReturnType<typeof picomatch>;
 
