@@ -789,7 +789,10 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("rust-source-detected", "true");
         expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "true");
         expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-channel", "1.75.0");
-        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-file-name", "rust-toolchain.toml");
+        expect(core.setOutput).toHaveBeenCalledWith(
+          "rust-toolchain-file-name",
+          "rust-toolchain.toml",
+        );
         expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-dir", "");
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "false");
