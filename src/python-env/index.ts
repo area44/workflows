@@ -17,7 +17,8 @@ export {
 
 export { parseToml, parseTomlFile, readPyprojectToml, readUvToml } from "./toml-parser";
 
-export { collectParentDirs, globToRegex, isDirectoryMatchedByGlobs } from "./directory-utils";
+export { collectParentDirs } from "./directory-utils";
+export { isDirectoryMatchedByGlobs } from "@/utils/glob";
 
 export {
   findWorkspaceRoot,

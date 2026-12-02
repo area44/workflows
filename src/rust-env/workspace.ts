@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isDirectoryMatchedByGlobs, makeMatcher } from "@/utils/glob";
+
 import type { ParsedToml } from "./types";
 
-import { isDirectoryMatchedByGlobs, isWithin, segmentToRegex } from "./directory-utils";
+import { isWithin } from "./directory-utils";
 import { parseTomlFile } from "./toml-parser";
 import { isObject } from "./types";
 
@@ -176,7 +178,7 @@ function expandMemberPaths(wsRootDir: string, member: string): string[] {
       continue;
     }
 
-    const regex = segmentToRegex(segment);
+    const matcher = makeMatcher(segment);
     const next: string[] = [];
     for (const dir of current) {
       let entries: fs.Dirent[];
@@ -186,7 +188,7 @@ function expandMemberPaths(wsRootDir: string, member: string): string[] {
         continue;
       }
       for (const entry of entries) {
-        if (entry.isDirectory() && regex.test(entry.name)) {
+        if (entry.isDirectory() && matcher(entry.name)) {
           next.push(path.join(dir, entry.name));
         }
       }

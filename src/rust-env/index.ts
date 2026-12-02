@@ -11,13 +11,8 @@ export { RUST_PACKAGE_MANAGER, DEFAULT_EXCLUDED_DIRS, isObject } from "./types";
 
 export { parseToml, parseTomlFile } from "./toml-parser";
 
-export {
-  collectParentDirs,
-  isWithin,
-  segmentToRegex,
-  globToPathRegex,
-  isDirectoryMatchedByGlobs,
-} from "./directory-utils";
+export { collectParentDirs, isWithin } from "./directory-utils";
+export { isDirectoryMatchedByGlobs } from "@/utils/glob";
 
 export {
   getWorkspaceConfigInDir,
