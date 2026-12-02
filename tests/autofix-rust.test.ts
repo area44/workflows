@@ -1,0 +1,253 @@
+import * as exec from "@actions/exec";
+import * as io from "@actions/io";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
+import { ExecutionEngine } from "@/autofix/engine";
+import { RustLanguageProvider } from "@/autofix/providers/rust";
+import { inspectRustProject } from "@/rust-env";
+
+vi.mock("@actions/exec");
+vi.mock("@actions/io");
+
+const originalCwd = process.cwd();
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.spyOn(io, "which").mockResolvedValue("/usr/bin/cargo");
+  vi.mocked(exec.exec).mockResolvedValue(0);
+  process.chdir(originalCwd);
+});
+
+afterEach(() => {
+  process.chdir(originalCwd);
+  const tempDirs = (globalThis as unknown as { __kiloTempDirs?: string[] }).__kiloTempDirs ?? [];
+  for (const dir of tempDirs) {
+    if (fs.existsSync(dir)) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rust-cargo-"));
+  (globalThis as unknown as { __kiloTempDirs?: string[] }).__kiloTempDirs = [
+    ...((globalThis as unknown as { __kiloTempDirs?: string[] }).__kiloTempDirs ?? []),
+    dir,
+  ];
+  return dir;
+}
+
+function writeFile(dir: string, name: string, content: string): void {
+  fs.writeFileSync(path.join(dir, name), content, "utf8");
+}
+
+function makeContext(cwd: string, inspection = true) {
+  const ctx = inspection ? inspectRustProject(cwd) : undefined;
+  return {
+    cwd,
+    rust: {
+      hasSource: Boolean(ctx?.hasSource),
+      hasProject: Boolean(ctx?.cargoTomlDir || ctx?.isWorkspace),
+      isWorkspace: Boolean(ctx?.isWorkspace),
+      inspection: ctx,
+    },
+  };
+}
+
+describe("CargoAdapter", () => {
+  describe("detect", () => {
+    it("returns false when there is no Cargo project", () => {
+      const dir = makeTempDir();
+      const adapter = new CargoAdapter();
+      const result = adapter.detect({ cwd: dir });
+      expect(result.detected).toBe(false);
+    });
+
+    it("returns true when a Cargo.toml is present", () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      const adapter = new CargoAdapter();
+      const result = adapter.detect({ cwd: dir });
+      expect(result.detected).toBe(true);
+    });
+  });
+
+  describe("plan", () => {
+    it("returns no tasks when there is no Cargo project", async () => {
+      const dir = makeTempDir();
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      expect(tasks).toEqual([]);
+    });
+
+    it("returns no tasks in check mode", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan({ cwd: dir }, "check");
+      expect(tasks).toEqual([]);
+    });
+
+    it("plans a single cargo check task for a root Cargo project", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].executable).toBe("cargo");
+      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].cwd).toBe(dir);
+    });
+
+    it("runs cargo check rather than cargo update when Cargo.lock already exists", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      writeFile(dir, "Cargo.lock", "");
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].args).toEqual(["check"]);
+    });
+
+    it("does not run cargo generate-lockfile or cargo update", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].args).not.toContain("update");
+      expect(tasks[0].args).not.toContain("generate-lockfile");
+    });
+
+    it("runs cargo check from the workspace root for a workspace member", async () => {
+      const wsDir = makeTempDir();
+      const memberDir = path.join(wsDir, "member-a");
+      fs.mkdirSync(memberDir, { recursive: true });
+      writeFile(wsDir, "Cargo.toml", '[workspace]\nmembers = ["member-a"]\n');
+      writeFile(memberDir, "Cargo.toml", '[package]\nname = "member-a"\nversion = "0.1.0"\n');
+
+      const ctx = inspectRustProject(memberDir);
+      expect(ctx.workspaceRootDir).toBe(wsDir);
+      expect(ctx.isWorkspace).toBe(true);
+
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan(
+        { cwd: memberDir, rust: { ...makeContext(memberDir).rust, inspection: ctx } },
+        "fix",
+      );
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].executable).toBe("cargo");
+      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].cwd).toBe(wsDir);
+    });
+
+    it("runs cargo check from a nested project directory", async () => {
+      const nestedDir = makeTempDir();
+      const subDir = path.join(nestedDir, "backend");
+      fs.mkdirSync(subDir, { recursive: true });
+      writeFile(subDir, "Cargo.toml", '[package]\nname = "backend"\nversion = "0.1.0"\n');
+
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan(makeContext(subDir), "fix");
+      expect(tasks).toHaveLength(1);
+      expect(tasks[0].cwd).toBe(subDir);
+    });
+  });
+});
+
+describe("RustLanguageProvider", () => {
+  it("detects a Rust project", () => {
+    const dir = makeTempDir();
+    writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+    const provider = new RustLanguageProvider();
+    expect(provider.detect({ cwd: dir })).toBe(true);
+  });
+
+  it("does not detect a non-Rust project", () => {
+    const dir = makeTempDir();
+    const provider = new RustLanguageProvider();
+    expect(provider.detect({ cwd: dir })).toBe(false);
+  });
+
+  it("returns the cargo adapter", () => {
+    const provider = new RustLanguageProvider();
+    const adapters = provider.getAdapters({ cwd: originalCwd });
+    expect(adapters).toHaveLength(1);
+    expect(adapters[0].id).toBe("cargo");
+  });
+
+  it("fails fast when Rust setup failed", async () => {
+    process.env.RUST_SETUP_OUTCOME = "failure";
+    const provider = new RustLanguageProvider();
+    const engine = new ExecutionEngine();
+    const errors = await provider.run(
+      { cwd: originalCwd },
+      [
+        {
+          id: "t",
+          toolId: "cargo",
+          capability: "autofix",
+          executable: "cargo",
+          args: ["check"],
+          cwd: originalCwd,
+          mode: "fix",
+        },
+      ],
+      engine,
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toBe("Rust toolchain setup failed.");
+  });
+
+  it("executes cargo check and reports failure on non-zero exit", async () => {
+    process.env.RUST_SETUP_OUTCOME = "success";
+    vi.mocked(exec.exec).mockResolvedValue(1);
+    const provider = new RustLanguageProvider();
+    const engine = new ExecutionEngine();
+    const errors = await provider.run(
+      { cwd: originalCwd },
+      [
+        {
+          id: "t",
+          toolId: "cargo",
+          capability: "autofix",
+          executable: "cargo",
+          args: ["check"],
+          cwd: originalCwd,
+          mode: "fix",
+        },
+      ],
+      engine,
+    );
+    expect(errors).toHaveLength(1);
+    expect(exec.exec).toHaveBeenCalledWith("/usr/bin/cargo", ["check"], expect.anything());
+  });
+
+  it("reports success when cargo check exits zero", async () => {
+    process.env.RUST_SETUP_OUTCOME = "success";
+    const provider = new RustLanguageProvider();
+    const engine = new ExecutionEngine();
+    const errors = await provider.run(
+      { cwd: originalCwd },
+      [
+        {
+          id: "t",
+          toolId: "cargo",
+          capability: "autofix",
+          executable: "cargo",
+          args: ["check"],
+          cwd: originalCwd,
+          mode: "fix",
+        },
+      ],
+      engine,
+    );
+    expect(errors).toEqual([]);
+    expect(exec.exec).toHaveBeenCalledWith("/usr/bin/cargo", ["check"], expect.anything());
+  });
+});

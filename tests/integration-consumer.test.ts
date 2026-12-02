@@ -11,7 +11,6 @@
  */
 
 import * as core from "@actions/core";
-import { getExecOutput } from "@actions/exec";
 import { createConsumerProject } from "@tests/helpers/consumer-project/index";
 import fs from "node:fs";
 import os from "node:os";
@@ -23,6 +22,7 @@ import { resolveEnvironment, writeOutput } from "@/environment-resolver";
 import { inspectJsProjectEnvironment, selectAutofixScripts } from "@/javascript-env";
 import { resolveBuildCommandToParse, resolveBuildOutputPath } from "@/pages/build-command";
 import { resolveSiteVariables, setSiteVariables } from "@/pages/site-variables";
+import { inspectRustProject } from "@/rust-env";
 
 vi.mock("@actions/core");
 vi.mock("@actions/exec");
@@ -328,9 +328,7 @@ describe("Consumer Project Module Integration Suite", async () => {
       vi.restoreAllMocks();
     });
 
-    function createRustFixture(
-      opts: { withLockfile?: boolean; withRandDependency?: boolean } = {},
-    ): string {
+    function createRustFixture(opts: { withLockfile?: boolean } = {}): string {
       const fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_cargo_"));
       createConsumerProject(fixtureDir, {
         action: "autofix",
@@ -344,34 +342,18 @@ describe("Consumer Project Module Integration Suite", async () => {
       if (opts.withLockfile) {
         fs.writeFileSync(path.join(fixtureDir, "Cargo.lock"), "", "utf8");
       }
-      if (opts.withRandDependency) {
-        fs.writeFileSync(
-          path.join(fixtureDir, "Cargo.toml"),
-          '[package]\nname = "consumer-rust-app"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\nrand = "0.8"\n',
-          "utf8",
-        );
-      }
       process.chdir(fixtureDir);
       return fixtureDir;
     }
 
-    function mockGitNoChanges(): void {
-      vi.mocked(getExecOutput).mockImplementation(async () => ({
-        exitCode: 1,
-        stdout: "",
-        stderr: "",
-      }));
-    }
-
-    it("generates a lockfile when a Cargo project has no Cargo.lock", async () => {
+    it("runs cargo check when a Cargo project has no Cargo.lock", async () => {
       const fixtureDir = createRustFixture();
       try {
-        mockGitNoChanges();
         const adapter = new CargoAdapter();
         const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
         expect(tasks).toHaveLength(1);
         expect(tasks[0].executable).toBe("cargo");
-        expect(tasks[0].args).toEqual(["generate-lockfile"]);
+        expect(tasks[0].args).toEqual(["check"]);
         expect(tasks[0].cwd).toBe(fixtureDir);
       } finally {
         process.chdir(originalCwd);
@@ -379,16 +361,83 @@ describe("Consumer Project Module Integration Suite", async () => {
       }
     });
 
-    it("does not sync when Cargo.lock exists and no manifest changed", async () => {
+    it("runs the native resolver (cargo check) when Cargo.lock already exists", async () => {
       const fixtureDir = createRustFixture({ withLockfile: true });
       try {
-        mockGitNoChanges();
         const adapter = new CargoAdapter();
         const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
-        expect(tasks).toEqual([]);
+        expect(tasks).toHaveLength(1);
+        expect(tasks[0].executable).toBe("cargo");
+        expect(tasks[0].args).toEqual(["check"]);
+        expect(tasks[0].args).not.toContain("update");
+        expect(tasks[0].args).not.toContain("generate-lockfile");
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(fixtureDir, { recursive: true, force: true });
+      }
+    });
+
+    it("runs cargo check from the workspace root for a workspace member", async () => {
+      const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_cargo_ws_"));
+      const memberDir = path.join(wsDir, "member-a");
+      fs.mkdirSync(memberDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(wsDir, "Cargo.toml"),
+        '[workspace]\nmembers = ["member-a"]\n',
+        "utf8",
+      );
+      fs.writeFileSync(
+        path.join(memberDir, "Cargo.toml"),
+        '[package]\nname = "member-a"\nversion = "0.1.0"\nedition = "2021"\n',
+        "utf8",
+      );
+      try {
+        const ctx = inspectRustProject(memberDir);
+        expect(ctx.workspaceRootDir).toBe(wsDir);
+        expect(ctx.isWorkspace).toBe(true);
+
+        const adapter = new CargoAdapter();
+        const tasks = await adapter.plan(
+          {
+            cwd: memberDir,
+            rust: {
+              hasSource: true,
+              hasProject: true,
+              isWorkspace: true,
+              inspection: ctx,
+            },
+          },
+          "fix",
+        );
+        expect(tasks).toHaveLength(1);
+        expect(tasks[0].executable).toBe("cargo");
+        expect(tasks[0].args).toEqual(["check"]);
+        expect(tasks[0].cwd).toBe(wsDir);
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(wsDir, { recursive: true, force: true });
+      }
+    });
+
+    it("runs cargo check from a nested project directory", async () => {
+      const nestedDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_cargo_nested_"));
+      const subDir = path.join(nestedDir, "backend");
+      fs.mkdirSync(subDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(subDir, "Cargo.toml"),
+        '[package]\nname = "backend"\nversion = "0.1.0"\nedition = "2021"\n',
+        "utf8",
+      );
+      try {
+        const adapter = new CargoAdapter();
+        const tasks = await adapter.plan({ cwd: subDir }, "fix");
+        expect(tasks).toHaveLength(1);
+        expect(tasks[0].executable).toBe("cargo");
+        expect(tasks[0].args).toEqual(["check"]);
+        expect(tasks[0].cwd).toBe(subDir);
+      } finally {
+        process.chdir(originalCwd);
+        fs.rmSync(nestedDir, { recursive: true, force: true });
       }
     });
 

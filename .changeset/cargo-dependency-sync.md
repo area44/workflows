@@ -2,12 +2,14 @@
 "@area44/workflows": minor
 ---
 
-feat(autofix): add Rust Cargo dependency synchronization
+feat(autofix): run native package-manager synchronization for JS, Python, and Rust
 
-- Add a `Cargo` tool adapter and `Rust` language provider so Autofix syncs Cargo
-  lockfiles for detected Rust/Cargo projects.
-- Generate `Cargo.lock` when missing (`cargo generate-lockfile`) or run
-  `cargo update` (scoped to changed packages when a manifest diff is readable
-  from git) when a lockfile already exists.
-- Wire the provider into the default autofix registry (execution order after
-  JavaScript and Python).
+- JavaScript: run the normal dependency install command (`npm install`,
+  `pnpm install --no-frozen-lockfile`, `bun install`) whenever a valid
+  `package.json` is present, independent of whether autofix tasks exist.
+- Python: preserve the existing `uv sync` / `pip install -r requirements.txt`
+  workflows; no Poetry support added.
+- Rust: run Cargo's native dependency resolver (`cargo check`) to reconcile
+  `Cargo.lock` with the manifest, from the workspace/project root. Runs once
+  per workspace, not per member. No longer runs `cargo update` or
+  `cargo generate-lockfile`.

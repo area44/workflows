@@ -189,7 +189,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       );
     });
 
-    it("does NOT execute 'check', 'test', 'typecheck', 'lint', or 'lint:check' as autofix commands in fix mode", async () => {
+    it("installs JS dependencies even when no autofix scripts exist, and does NOT execute check/test/typecheck/lint/lint:check as autofix commands in fix mode", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({
@@ -205,7 +205,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       await run(tempDir);
 
-      expect(exec.exec).not.toHaveBeenCalled();
+      expect(exec.exec).toHaveBeenCalledWith(
+        "npm",
+        ["install"],
+        expect.objectContaining({ cwd: tempDir }),
+      );
+      // None of check/test/typecheck/lint/lint:check are autofix scripts, so no `npm run` for them.
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["run", "check"], expect.anything());
       expect(core.info).toHaveBeenCalledWith(
         "No matching scripts (fix, format, lint, check, etc.) found in package.json.",
       );

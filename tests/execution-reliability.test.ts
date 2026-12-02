@@ -1092,3 +1092,79 @@ process.exit(0);
     });
   });
 });
+
+describe("JavaScript dependency installation lifecycle", () => {
+  const originalEnv = { ...process.env };
+  let tempDir: string;
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    vi.mocked(exec.exec).mockResolvedValue(0);
+    vi.spyOn(io, "which").mockResolvedValue("/usr/bin/npm");
+    process.env = { ...originalEnv };
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "js-install-lifecycle-"));
+    fs.writeFileSync(path.join(tempDir, "package.json"), JSON.stringify({ name: "app" }), "utf8");
+  });
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+    if (fs.existsSync(tempDir)) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("installs dependencies even when the provider has no autofix tasks", async () => {
+    const context = {
+      cwd: tempDir,
+      javascript: {
+        env: inspectJsProjectEnvironment(tempDir),
+        packageManager: "npm" as const,
+      },
+    };
+    const provider = new JavaScriptLanguageProvider();
+    const engine = new ExecutionEngine();
+
+    const errors = await provider.run(context, [], engine);
+
+    expect(errors).toEqual([]);
+    expect(exec.exec).toHaveBeenCalledWith(
+      "npm",
+      ["install"],
+      expect.objectContaining({ cwd: tempDir }),
+    );
+  });
+
+  it("reports installation failure when no tasks exist", async () => {
+    vi.mocked(exec.exec).mockResolvedValue(1);
+    const context = {
+      cwd: tempDir,
+      javascript: {
+        env: inspectJsProjectEnvironment(tempDir),
+        packageManager: "npm" as const,
+      },
+    };
+    const provider = new JavaScriptLanguageProvider();
+    const engine = new ExecutionEngine();
+
+    const errors = await provider.run(context, [], engine);
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0].message).toContain("JS dependency installation failed");
+  });
+
+  it("does not install when package.json is missing", async () => {
+    fs.rmSync(path.join(tempDir, "package.json"));
+    const context = {
+      cwd: tempDir,
+      javascript: { env: inspectJsProjectEnvironment(tempDir), packageManager: "npm" as const },
+    };
+    const provider = new JavaScriptLanguageProvider();
+    const engine = new ExecutionEngine();
+
+    const errors = await provider.run(context, [], engine);
+
+    expect(errors).toEqual([]);
+    expect(exec.exec).not.toHaveBeenCalled();
+  });
+});

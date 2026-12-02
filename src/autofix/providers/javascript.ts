@@ -110,6 +110,10 @@ export async function installAndExecuteJsTasks(
 /**
  * JavaScript provider lifecycle: gates on JS setup outcomes, installs dependencies,
  * and executes the provider's tasks. Returns aggregated errors (empty on success).
+ *
+ * Dependency installation runs whenever a valid package.json is present, independent of
+ * whether lint/format adapters produced autofix tasks. Tasks are executed only when they
+ * exist; an empty task set still reports a successful install as a no-tasks result.
  */
 async function runJsProvider(
   context: ProjectContext,
@@ -129,16 +133,23 @@ async function runJsProvider(
     return [new Error(jsEnv.packageJsonError)];
   }
 
+  // Install dependencies using the resolved package manager, independent of task presence.
+  const jsCtx = { ...context, javascript: { ...context.javascript, env: jsEnv } };
+  const pm = resolveJsPm(jsCtx);
+  try {
+    await installJsDependencies(context.cwd, pm, engine.getSignal());
+  } catch (error) {
+    return [toError(error)];
+  }
+
+  // Execute autofix tasks only when they exist.
   if (tasks.length === 0) {
     core.info("No matching scripts (fix, format, lint, check, etc.) found in package.json.");
     return [];
   }
 
-  return installAndExecuteJsTasks(
-    { ...context, javascript: { ...context.javascript, env: jsEnv } },
-    tasks,
-    engine,
-  );
+  const results = await engine.executeTasks(tasks);
+  return collectErrors(results);
 }
 
 export class JavaScriptLanguageProvider implements LanguageProvider {

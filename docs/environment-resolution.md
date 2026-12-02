@@ -134,6 +134,33 @@ Note: Dependency installation occurs inside the Python provider during the "Run 
 - Does not generate or update lockfiles.
 - Standalone projects (no dependency configuration) skip installation entirely.
 
+### Rust / Cargo Autofix Lifecycle
+
+The Rust Autofix provider (`src/autofix/providers/rust.ts`) synchronizes dependencies using Cargo's native resolver.
+
+#### Cargo Project Detection
+
+- Determines whether the repository is a Rust/Cargo project based on the presence of a `Cargo.toml` (or workspace membership).
+- Detects nested Cargo projects and Cargo workspaces; for a workspace, synchronization runs once from the workspace root rather than once per member.
+- `Cargo.lock` is recognized but is not required for detection.
+
+#### Dependency Synchronization
+
+- Runs `cargo check` from the workspace/project root (`workspaceRootDir ?? cargoTomlDir ?? cwd`) to let Cargo's native resolver reconcile `Cargo.lock` with the manifest.
+- `cargo check` creates a missing `Cargo.lock` when project policy requires one and updates an existing lockfile when manifest constraints change.
+- Existing locked versions that still satisfy the constraints are preserved; no proactive dependency upgrade is performed.
+- Does not run `cargo update`, `cargo update -p <package>`, or `cargo generate-lockfile`.
+- Does not pass `--locked`, `--frozen`, or `--offline` by default, so Cargo can update the lockfile and access registry information as needed.
+- Does not manually modify `Cargo.lock` and does not delete it as an automatic recovery mechanism.
+
+#### Key Behaviors
+
+- Dependency synchronization is independent of Rust source formatting or linting (no rustfmt/clippy tasks are required).
+- Runs after the JavaScript and Python providers (execution order: JavaScript → Python → Rust).
+- Fails fast when `RUST_SETUP_OUTCOME=failure` (Rust toolchain setup failed).
+- Dependency resolution failures (invalid `Cargo.toml`, version conflicts, missing dependencies, registry/network failure, unsupported toolchain) are surfaced as Autofix failures.
+- JavaScript- or Python-only repositories never trigger Rust setup or Cargo synchronization.
+
 ## Autofix Detection Context
 
 The Autofix action (`src/autofix/index.ts`) resolves the project environment once per
