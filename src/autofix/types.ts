@@ -2,6 +2,7 @@ import type { ExecutionEngine } from "@/autofix/engine";
 import type { JsProjectEnvironment, SupportedPackageManager } from "@/javascript-env";
 import type { PythonPackageManagerInfo } from "@/python-env";
 import type { PythonProjectContext as PythonProjectInspection } from "@/python-env";
+import type { RustProjectContext as RustProjectInspection } from "@/rust-env";
 
 export type Capability = "lint" | "format" | "typecheck" | "assist" | "autofix";
 
@@ -85,10 +86,18 @@ export interface PythonProjectContextSummary {
   packageManager?: PythonPackageManagerInfo | null;
 }
 
+export interface RustProjectContextSummary {
+  hasSource: boolean;
+  hasProject?: boolean;
+  isWorkspace?: boolean;
+  inspection?: RustProjectInspection;
+}
+
 export interface ProjectContext {
   cwd: string;
   javascript?: JavaScriptProjectContext;
   python?: PythonProjectContextSummary;
+  rust?: RustProjectContextSummary;
 }
 
 export interface AdapterDetectionResult {
