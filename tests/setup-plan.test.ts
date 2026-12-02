@@ -8,6 +8,7 @@ import {
   planBunSetup,
   planNodeSetup,
   planPnpmSetup,
+  planPythonSetup,
   planRustSetup,
 } from "@/setup-plan";
 
@@ -166,6 +167,49 @@ describe("setup-plan", () => {
     });
   });
 
+  describe("planPythonSetup", () => {
+    it("should enable Python setup with uv when uv project is detected", () => {
+      const env = createSampleEnvironment();
+      expect(planPythonSetup(env.python)).toEqual({
+        shouldSetup: true,
+        packageManager: "uv",
+      });
+    });
+
+    it("should enable Python setup with pip when pip project is detected", () => {
+      const env = createSampleEnvironment({
+        python: {
+          detected: true,
+          packageManager: {
+            name: "pip",
+            execPrefix: "",
+            installCommands: [],
+            isStandalone: true,
+          },
+          hasSource: true,
+        },
+      });
+      expect(planPythonSetup(env.python)).toEqual({
+        shouldSetup: true,
+        packageManager: "pip",
+      });
+    });
+
+    it("should disable Python setup when no Python project is detected", () => {
+      const env = createSampleEnvironment({
+        python: {
+          detected: false,
+          packageManager: null,
+          hasSource: false,
+        },
+      });
+      expect(planPythonSetup(env.python)).toEqual({
+        shouldSetup: false,
+        packageManager: null,
+      });
+    });
+  });
+
   describe("planRustSetup", () => {
     it("should enable Rust setup when a Cargo project is detected", () => {
       const env = createSampleEnvironment();
@@ -232,6 +276,10 @@ describe("setup-plan", () => {
         },
         pnpm: {
           shouldSetup: false,
+        },
+        python: {
+          shouldSetup: true,
+          packageManager: "uv",
         },
         rust: {
           shouldSetup: true,

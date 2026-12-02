@@ -1,5 +1,6 @@
 import type { ResolvedEnvironment } from "@/environment-resolver";
 import type { ResolvedJavaScriptEnvironment } from "@/javascript-env";
+import type { ResolvedPythonEnvironment } from "@/python-env";
 import type { ResolvedRustEnvironment } from "@/rust-env";
 
 export interface NodeSetupPlan {
@@ -15,6 +16,11 @@ export interface PnpmSetupPlan {
   shouldSetup: boolean;
 }
 
+export interface PythonSetupPlan {
+  shouldSetup: boolean;
+  packageManager: "uv" | "pip" | null;
+}
+
 export interface RustSetupPlan {
   shouldSetup: boolean;
 }
@@ -23,6 +29,7 @@ export interface SetupPlan {
   node: NodeSetupPlan;
   bun: BunSetupPlan;
   pnpm: PnpmSetupPlan;
+  python: PythonSetupPlan;
   rust: RustSetupPlan;
 }
 
@@ -46,6 +53,19 @@ export function planPnpmSetup(js: ResolvedJavaScriptEnvironment): PnpmSetupPlan 
   const shouldSetup = js.detected && js.packageManager.name === "pnpm";
   return {
     shouldSetup,
+  };
+}
+
+/**
+ * Plans Python setup: provision Python whenever a Python project or source is detected.
+ * The package manager (uv or pip) determines which downstream setup action to run.
+ */
+export function planPythonSetup(python: ResolvedPythonEnvironment): PythonSetupPlan {
+  const shouldSetup = python.detected;
+  const packageManager = python.packageManager ? python.packageManager.name : null;
+  return {
+    shouldSetup,
+    packageManager,
   };
 }
 
@@ -75,6 +95,7 @@ export function createSetupPlan(env: ResolvedEnvironment): SetupPlan {
     node: planNodeSetup(env.javascript),
     bun: planBunSetup(env.javascript),
     pnpm: planPnpmSetup(env.javascript),
+    python: planPythonSetup(env.python),
     rust: planRustSetup(env.rust),
   };
 }

@@ -1000,6 +1000,8 @@ describe("environment-resolver", () => {
       expect(core.setOutput).toHaveBeenCalledWith("setup-node-cache", "");
       expect(core.setOutput).toHaveBeenCalledWith("setup-bun", "false");
       expect(core.setOutput).toHaveBeenCalledWith("setup-pnpm", "true");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
       expect(core.setOutput).toHaveBeenCalledWith("rust-detected", "false");
       expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "false");
       expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain", "");
@@ -1035,6 +1037,44 @@ describe("environment-resolver", () => {
       expect(core.setOutput).toHaveBeenCalledWith("python-source-detected", "false");
       expect(core.setOutput).toHaveBeenCalledWith("rust-detected", "false");
       expect(core.setOutput).toHaveBeenCalledWith("rust-source-detected", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python", "false");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "");
+    });
+
+    it("should output setup-python when Python uv project is detected", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: false,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: {
+          detected: true,
+          packageManager: {
+            name: "uv",
+            execPrefix: "uv run",
+            lockfile: "uv.lock",
+            configFile: "pyproject.toml",
+            installCommands: [{ executable: "uv", args: ["sync"] }],
+            isStandalone: false,
+          },
+          hasSource: true,
+        },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
+      };
+
+      writeOutput(env);
+
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python", "true");
+      expect(core.setOutput).toHaveBeenCalledWith("setup-python-package-manager", "uv");
+      expect(core.setOutput).toHaveBeenCalledWith("python-detected", "true");
+      expect(core.setOutput).toHaveBeenCalledWith("python-package-manager", "uv");
     });
   });
 

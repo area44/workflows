@@ -17,6 +17,7 @@ import {
   type BunSetupPlan,
   type NodeSetupPlan,
   type PnpmSetupPlan,
+  type PythonSetupPlan,
   type RustSetupPlan,
   type SetupPlan,
 } from "@/setup-plan";
@@ -29,6 +30,7 @@ export type {
   NodeSetupPlan,
   BunSetupPlan,
   PnpmSetupPlan,
+  PythonSetupPlan,
   RustSetupPlan,
   SetupPlan,
 };
@@ -258,6 +260,9 @@ export function writeOutput(env: ResolvedEnvironment): void {
   core.setOutput("python-detected", String(python.detected));
   core.setOutput("python-source-detected", String(python.hasSource));
   core.setOutput("python-package-manager", python.packageManager ? python.packageManager.name : "");
+
+  core.setOutput("setup-python", String(plan.python.shouldSetup));
+  core.setOutput("setup-python-package-manager", plan.python.packageManager ?? "");
 
   const rust = env.rust;
   core.setOutput("rust-detected", String(rust.detected));
