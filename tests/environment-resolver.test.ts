@@ -581,7 +581,9 @@ describe("environment-resolver", () => {
         expect(env.javascript.detected).toBe(false);
         expect(env.python.detected).toBe(false);
 
-        expect(core.info).toHaveBeenCalledWith("No JavaScript, Python, or Rust environment detected.");
+        expect(core.info).toHaveBeenCalledWith(
+          "No JavaScript, Python, or Rust environment detected.",
+        );
 
         expect(core.setOutput).toHaveBeenCalledWith("javascript-detected", "false");
         expect(core.setOutput).toHaveBeenCalledWith("setup-node", "false");
