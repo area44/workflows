@@ -1,0 +1,51 @@
+import type { ExecutionEngine } from "@/autofix/engine";
+import type { ExecutionTask, LanguageProvider, ProjectContext, ToolAdapter } from "@/autofix/types";
+
+import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
+import { collectErrors } from "@/autofix/exec";
+import { hasRustProject } from "@/rust-env";
+
+const RUST_SETUP_OUTCOME_VAR = "RUST_SETUP_OUTCOME";
+
+async function runRustProvider(
+  context: ProjectContext,
+  tasks: ExecutionTask[],
+  engine: ExecutionEngine,
+): Promise<Error[]> {
+  const errors: Error[] = [];
+
+  if (process.env[RUST_SETUP_OUTCOME_VAR] === "failure") {
+    errors.push(new Error("Rust toolchain setup failed."));
+    return errors;
+  }
+
+  if (tasks.length > 0) {
+    errors.push(...collectErrors(await engine.executeTasks(tasks)));
+  }
+
+  return errors;
+}
+
+export class RustLanguageProvider implements LanguageProvider {
+  public readonly id = "rust";
+  public readonly name = "Rust";
+  public readonly executionOrder = 2;
+
+  private cargoAdapter = new CargoAdapter();
+
+  public detect(context: ProjectContext): boolean {
+    return context.rust?.hasProject ?? hasRustProject(context.cwd);
+  }
+
+  public getAdapters(_context: ProjectContext): ToolAdapter[] {
+    return [this.cargoAdapter];
+  }
+
+  public run(
+    context: ProjectContext,
+    tasks: ExecutionTask[],
+    engine: ExecutionEngine,
+  ): Promise<Error[]> {
+    return runRustProvider(context, tasks, engine);
+  }
+}
