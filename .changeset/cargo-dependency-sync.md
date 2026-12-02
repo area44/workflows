@@ -10,6 +10,6 @@ feat(autofix): run native package-manager synchronization for JS, Python, and Ru
 - Python: preserve the existing `uv sync` / `pip install -r requirements.txt`
   workflows; no Poetry support added.
 - Rust: run Cargo's native dependency resolver (`cargo check`) to reconcile
-  `Cargo.lock` with the manifest, from the workspace/project root. Runs once
-  per workspace, not per member. No longer runs `cargo update` or
-  `cargo generate-lockfile`.
+  `Cargo.lock` with the manifest, from the workspace/project root. Runs once per
+  workspace (not per member), and once per independent Cargo project in a
+  monorepo. No longer runs `cargo update` or `cargo generate-lockfile`.

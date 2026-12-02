@@ -299,9 +299,11 @@ export async function executeJsWorkflow(cwd: string = process.cwd()): Promise<vo
 
   if (jsTasks.length === 0) {
     core.info("No matching scripts (fix, format, lint, check, etc.) found in package.json.");
-    return;
   }
 
+  // Install dependencies even when there are no autofix tasks: installAndExecuteJsTasks runs the
+  // package manager's install command before executing any tasks, so dependency synchronization
+  // happens regardless of task presence.
   const engine = new ExecutionEngine();
   const errors = await installAndExecuteJsTasks(context, jsTasks, engine);
   if (errors.length > 0) {

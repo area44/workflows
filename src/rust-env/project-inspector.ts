@@ -109,10 +109,22 @@ function findConfigInDirs(dirs: string[], filenames: readonly string[]): string 
  * ancestors, so a Cargo project in a subdirectory of the repository is invisible to it.
  */
 function findCargoProjectInTree(root: string, maxDirs: number): string | undefined {
+  const matches = findAllCargoProjectsInTree(root, maxDirs);
+  return matches.length > 0 ? matches[0] : undefined;
+}
+
+/**
+ * Locates every directory inside `root` that contains its own `Cargo.toml` (breadth-first,
+ * bounded by `maxDirs`). Independent Cargo projects are each returned once; directories nested
+ * underneath an already-found project are not descended into (avoiding duplicate workspace
+ * members and nested crates). Returns an empty array when no Cargo project is found.
+ */
+export function findAllCargoProjectsInTree(root: string, maxDirs: number): string[] {
   if (!fs.existsSync(root)) {
-    return undefined;
+    return [];
   }
 
+  const matches: string[] = [];
   const queue: string[] = [root];
   let head = 0;
   let visited = 0;
@@ -130,10 +142,12 @@ function findCargoProjectInTree(root: string, maxDirs: number): string | undefin
 
     entries.sort((a, b) => a.name.localeCompare(b.name));
 
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name === "Cargo.toml") {
-        return dir;
-      }
+    const hasManifest = entries.some((entry) => entry.isFile() && entry.name === "Cargo.toml");
+    if (hasManifest) {
+      // `dir` is a Cargo project root: record it and do not descend into its subdirectories
+      // (nested crates belong to this project or are discovered from their own roots).
+      matches.push(dir);
+      continue;
     }
 
     for (const entry of entries) {
@@ -143,7 +157,7 @@ function findCargoProjectInTree(root: string, maxDirs: number): string | undefin
     }
   }
 
-  return undefined;
+  return matches;
 }
 
 /**
