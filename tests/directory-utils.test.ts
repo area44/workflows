@@ -4,6 +4,56 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { collectParentDirs } from "@/python-env/directory-utils";
+import { isDirectoryMatchedByGlobs } from "@/utils/glob";
+
+describe("isDirectoryMatchedByGlobs", () => {
+  it("matches OR semantics: first matching pattern returns true", () => {
+    expect(isDirectoryMatchedByGlobs("packages/foo", ["packages/*", "src/*"])).toBe(true);
+    expect(isDirectoryMatchedByGlobs("src/bar", ["packages/*", "src/*"])).toBe(true);
+    expect(isDirectoryMatchedByGlobs("lib/baz", ["packages/*", "src/*"])).toBe(false);
+  });
+
+  it("matches workspace root with `.` glob", () => {
+    expect(isDirectoryMatchedByGlobs(".", ["."])).toBe(true);
+    expect(isDirectoryMatchedByGlobs("", ["."])).toBe(true);
+    expect(isDirectoryMatchedByGlobs("packages", ["."])).toBe(false);
+  });
+
+  it("matches empty path with empty glob", () => {
+    expect(isDirectoryMatchedByGlobs("", [""])).toBe(true);
+    expect(isDirectoryMatchedByGlobs("", ["packages"])).toBe(false);
+  });
+
+  it("does not match single-segment glob against nested path", () => {
+    expect(isDirectoryMatchedByGlobs("packages/foo/bar", ["packages/*"])).toBe(false);
+    expect(isDirectoryMatchedByGlobs("packages/foo", ["packages/*"])).toBe(true);
+  });
+
+  it("matches recursive glob `**` across multiple levels", () => {
+    expect(isDirectoryMatchedByGlobs("src/main.py", ["**/*.py"])).toBe(true);
+    expect(isDirectoryMatchedByGlobs("a/b/c/main.py", ["**/*.py"])).toBe(true);
+    expect(isDirectoryMatchedByGlobs("main.py", ["**/*.py"])).toBe(true);
+  });
+
+  it("normalizes Windows backslash paths before matching", () => {
+    expect(isDirectoryMatchedByGlobs("packages\\foo\\bar", ["packages/foo/*"])).toBe(true);
+    expect(isDirectoryMatchedByGlobs("packages\\foo\\bar", ["packages/*"])).toBe(false);
+  });
+
+  it("normalizes leading .\\ sequences", () => {
+    expect(isDirectoryMatchedByGlobs(".\\packages\\foo", ["./packages/*"])).toBe(true);
+  });
+
+  it("normalizes trailing backslashes", () => {
+    expect(isDirectoryMatchedByGlobs("packages\\", ["packages"])).toBe(true);
+    expect(isDirectoryMatchedByGlobs("packages\\foo\\", ["packages/foo"])).toBe(true);
+  });
+
+  it("returns false for empty globs list", () => {
+    expect(isDirectoryMatchedByGlobs("packages/foo", [])).toBe(false);
+  });
+});
+
 
 describe("collectParentDirs", () => {
   let tempDir: string;

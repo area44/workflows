@@ -576,21 +576,83 @@ describe("Rust Environment Detection", () => {
       }
     });
 
-    it("honors negative exclude globs alongside member globs", () => {
-      const dir = makeTempDir("rust-negative-exclude-");
+    it("exclude pattern takes priority when crate matches both members and exclude", () => {
+      const dir = makeTempDir("rust-exclude-priority-");
       writeFile(dir, ".git", "");
       writeFile(
         dir,
         "Cargo.toml",
-        '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/*", "!crates/keep"]\n',
+        '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/beta"]\n',
       );
       writeFile(dir, "crates/alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\n');
-      writeFile(dir, "crates/keep/Cargo.toml", '[package]\nname = "keep"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/beta/Cargo.toml", '[package]\nname = "beta"\nversion = "0.1.0"\n');
 
       try {
         const ctx = inspectRustProject(dir);
         const names = ctx.workspaceMembers.map((m) => path.basename(m)).sort();
-        expect(names).toEqual(["keep"]);
+        expect(names).toEqual(["alpha"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("matches nested member glob crates/**/tools", () => {
+      const dir = makeTempDir("rust-nested-member-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[workspace]\nmembers = ["crates/**/tools"]\n',
+      );
+      writeFile(
+        dir,
+        "crates/app/tools/Cargo.toml",
+        '[package]\nname = "tools-pkg"\nversion = "0.1.0"\n',
+      );
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m)).sort();
+        expect(names).toEqual(["tools"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("matches character-class member glob crates/[ab]eta", () => {
+      const dir = makeTempDir("rust-charclass-member-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[workspace]\nmembers = ["crates/[ab]eta"]\n',
+      );
+      writeFile(dir, "crates/aeta/Cargo.toml", '[package]\nname = "aeta"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/beta/Cargo.toml", '[package]\nname = "beta"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/gamma/Cargo.toml", '[package]\nname = "gamma"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        const names = ctx.workspaceMembers.map((m) => path.basename(m)).sort();
+        expect(names).toEqual(["aeta", "beta"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("does not match any crate when members glob does not apply", () => {
+      const dir = makeTempDir("rust-no-match-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[workspace]\nmembers = ["crates/listed"]\n',
+      );
+      writeFile(dir, "crates/unlisted/Cargo.toml", '[package]\nname = "unlisted"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        expect(ctx.workspaceMembers).toEqual([]);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

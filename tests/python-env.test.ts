@@ -543,16 +543,16 @@ dev = ["pytest"]
       }
     });
 
-    it("should respect negative workspace exclude patterns and re-include excluded packages", () => {
-      const tempDir = path.join(fixturesDir, "uv-workspace-negative-exclude-temp");
-      const memberDir = path.join(tempDir, "packages/included");
-      const reIncludedDir = path.join(tempDir, "packages/re-included");
+    it("exclude pattern takes priority when package matches both members and exclude", () => {
+      const tempDir = path.join(fixturesDir, "uv-workspace-exclude-priority-temp");
+      const memberDir = path.join(tempDir, "packages/alpha");
+      const excludedDir = path.join(tempDir, "packages/beta");
       fs.mkdirSync(memberDir, { recursive: true });
-      fs.mkdirSync(reIncludedDir, { recursive: true });
+      fs.mkdirSync(excludedDir, { recursive: true });
       fs.writeFileSync(path.join(tempDir, ".git"), "");
       fs.writeFileSync(
         path.join(tempDir, "pyproject.toml"),
-        "[tool.uv.workspace]\nmembers = ['packages/*']\nexclude = ['packages/*', '!packages/re-included']\n",
+        "[tool.uv.workspace]\nmembers = ['packages/*']\nexclude = ['packages/beta']\n",
       );
       fs.writeFileSync(path.join(tempDir, "uv.lock"), "version = 1\n");
       fs.writeFileSync(path.join(memberDir, "mem.py"), "print('mem')\n");
@@ -560,20 +560,117 @@ dev = ["pytest"]
         path.join(memberDir, "pyproject.toml"),
         "[project]\nname = 'included-pkg'\nversion = '0.1.0'\n",
       );
-      fs.writeFileSync(path.join(reIncludedDir, "ri.py"), "print('ri')\n");
+      fs.writeFileSync(path.join(excludedDir, "ex.py"), "print('ex')\n");
       fs.writeFileSync(
-        path.join(reIncludedDir, "pyproject.toml"),
-        "[project]\nname = 're-included-pkg'\nversion = '0.1.0'\n",
+        path.join(excludedDir, "pyproject.toml"),
+        "[project]\nname = 'excluded-pkg'\nversion = '0.1.0'\n",
       );
 
       try {
         const memberPmInfo = detectPythonPackageManager(memberDir);
-        expect(memberPmInfo?.name).toBe("pip");
-        expect(memberPmInfo?.lockfile).toBeUndefined();
+        expect(memberPmInfo?.name).toBe("uv");
+        expect(memberPmInfo?.lockfile).toBe("uv.lock");
 
-        const reIncludedPmInfo = detectPythonPackageManager(reIncludedDir);
-        expect(reIncludedPmInfo?.name).toBe("uv");
-        expect(reIncludedPmInfo?.lockfile).toBe("uv.lock");
+        const excludedPmInfo = detectPythonPackageManager(excludedDir);
+        expect(excludedPmInfo?.name).toBe("pip");
+        expect(excludedPmInfo?.lockfile).toBeUndefined();
+      } finally {
+        fs.rmSync(tempDir, { recursive: true });
+      }
+    });
+
+    it("matches nested member glob packages/**/tools", () => {
+      const tempDir = path.join(fixturesDir, "uv-workspace-nested-temp");
+      const nestedDir = path.join(tempDir, "packages/app/tools");
+      fs.mkdirSync(nestedDir, { recursive: true });
+      fs.writeFileSync(path.join(tempDir, ".git"), "");
+      fs.writeFileSync(
+        path.join(tempDir, "pyproject.toml"),
+        "[tool.uv.workspace]\nmembers = ['packages/**/tools']\n",
+      );
+      fs.writeFileSync(path.join(tempDir, "uv.lock"), "version = 1\n");
+      fs.writeFileSync(path.join(nestedDir, "t.py"), "print('t')\n");
+      fs.writeFileSync(
+        path.join(nestedDir, "pyproject.toml"),
+        "[project]\nname = 'tools-pkg'\nversion = '0.1.0'\n",
+      );
+
+      try {
+        const nestedPmInfo = detectPythonPackageManager(nestedDir);
+        expect(nestedPmInfo?.name).toBe("uv");
+        expect(nestedPmInfo?.lockfile).toBe("uv.lock");
+      } finally {
+        fs.rmSync(tempDir, { recursive: true });
+      }
+    });
+
+    it("matches character-class member glob packages/[ab]eta", () => {
+      const tempDir = path.join(fixturesDir, "uv-workspace-charclass-temp");
+      const aetaDir = path.join(tempDir, "packages/aeta");
+      const betaDir = path.join(tempDir, "packages/beta");
+      const gammaDir = path.join(tempDir, "packages/gamma");
+      fs.mkdirSync(aetaDir, { recursive: true });
+      fs.mkdirSync(betaDir, { recursive: true });
+      fs.mkdirSync(gammaDir, { recursive: true });
+      fs.writeFileSync(path.join(tempDir, ".git"), "");
+      fs.writeFileSync(
+        path.join(tempDir, "pyproject.toml"),
+        "[tool.uv.workspace]\nmembers = ['packages/[ab]eta']\n",
+      );
+      fs.writeFileSync(path.join(tempDir, "uv.lock"), "version = 1\n");
+      fs.writeFileSync(path.join(aetaDir, "a.py"), "print('a')\n");
+      fs.writeFileSync(
+        path.join(aetaDir, "pyproject.toml"),
+        "[project]\nname = 'aeta-pkg'\nversion = '0.1.0'\n",
+      );
+      fs.writeFileSync(path.join(betaDir, "b.py"), "print('b')\n");
+      fs.writeFileSync(
+        path.join(betaDir, "pyproject.toml"),
+        "[project]\nname = 'beta-pkg'\nversion = '0.1.0'\n",
+      );
+      fs.writeFileSync(path.join(gammaDir, "g.py"), "print('g')\n");
+      fs.writeFileSync(
+        path.join(gammaDir, "pyproject.toml"),
+        "[project]\nname = 'gamma-pkg'\nversion = '0.1.0'\n",
+      );
+
+      try {
+        const aetaPmInfo = detectPythonPackageManager(aetaDir);
+        expect(aetaPmInfo?.name).toBe("uv");
+        expect(aetaPmInfo?.lockfile).toBe("uv.lock");
+
+        const betaPmInfo = detectPythonPackageManager(betaDir);
+        expect(betaPmInfo?.name).toBe("uv");
+        expect(betaPmInfo?.lockfile).toBe("uv.lock");
+
+        const gammaPmInfo = detectPythonPackageManager(gammaDir);
+        expect(gammaPmInfo?.name).toBe("pip");
+        expect(gammaPmInfo?.lockfile).toBeUndefined();
+      } finally {
+        fs.rmSync(tempDir, { recursive: true });
+      }
+    });
+
+    it("does not match any package when members glob does not apply", () => {
+      const tempDir = path.join(fixturesDir, "uv-workspace-no-match-temp");
+      const pkgDir = path.join(tempDir, "packages/unlisted");
+      fs.mkdirSync(pkgDir, { recursive: true });
+      fs.writeFileSync(path.join(tempDir, ".git"), "");
+      fs.writeFileSync(
+        path.join(tempDir, "pyproject.toml"),
+        "[tool.uv.workspace]\nmembers = ['packages/listed']\n",
+      );
+      fs.writeFileSync(path.join(tempDir, "uv.lock"), "version = 1\n");
+      fs.writeFileSync(path.join(pkgDir, "u.py"), "print('u')\n");
+      fs.writeFileSync(
+        path.join(pkgDir, "pyproject.toml"),
+        "[project]\nname = 'unlisted-pkg'\nversion = '0.1.0'\n",
+      );
+
+      try {
+        const pkgPmInfo = detectPythonPackageManager(pkgDir);
+        expect(pkgPmInfo?.name).toBe("pip");
+        expect(pkgPmInfo?.lockfile).toBeUndefined();
       } finally {
         fs.rmSync(tempDir, { recursive: true });
       }

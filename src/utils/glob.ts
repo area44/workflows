@@ -28,33 +28,20 @@ export function makeMatcher(glob: string): GlobMatcher {
 /**
  * Returns true when `relPath` matches any of the `globs`, using picomatch for glob matching.
  *
- * Pattern semantics (ordered, like gitignore):
- * - Patterns are evaluated in order; the last matching pattern wins.
- * - A glob starting with `!` is a negative pattern: it un-matches a path.
- * - `.` and `""` as a path refer to the workspace root itself.
- * - `.` and `""` as globs match only the root (empty path).
- * - Windows backslashes, leading `./`, and trailing slashes are normalized before matching.
+ * Patterns are matched with OR semantics: the first matching pattern returns true.
+ * `.` and `""` as a path refer to the workspace root itself.
+ * `.` and `""` as globs match only the root (empty path).
+ * Windows backslashes, leading `./`, and trailing slashes are normalized before matching.
+ * There is no gitignore-style `!` negation; exclude lists are honored by the caller.
  */
 export function isDirectoryMatchedByGlobs(relPath: string, globs: string[]): boolean {
   const normalizedPath = normalizePath(relPath);
 
-  let matched = false;
-  for (const glob of globs) {
+  return globs.some((glob) => {
     const normalizedGlob = normalizePath(glob);
     if (normalizedGlob === "." || normalizedGlob === "") {
-      // Root globs ("." or "") match the root path ("." or "").
-      if (normalizedPath === "" || normalizedPath === ".") {
-        matched = true;
-      }
-      continue;
+      return normalizedPath === "" || normalizedPath === ".";
     }
-
-    const isNegative = normalizedGlob.startsWith("!");
-    const pattern = isNegative ? normalizedGlob.slice(1) : normalizedGlob;
-    const result = makeMatcher(pattern)(normalizedPath);
-    if (result) {
-      matched = !isNegative;
-    }
-  }
-  return matched;
+    return makeMatcher(normalizedGlob)(normalizedPath);
+  });
 }
