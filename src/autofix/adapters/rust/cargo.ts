@@ -52,33 +52,31 @@ export class CargoAdapter implements ToolAdapter {
       return [];
     }
 
-    // A Cargo workspace shares one Cargo.lock at its root: synchronize once from the workspace
-    // root, never once per member.
-    if (ctx.isWorkspace && ctx.workspaceRootDir) {
-      return [cargoTask(ctx.workspaceRootDir)];
-    }
-
-    // Collect every candidate project root: the project containing `cwd` (if any), plus every
-    // Cargo project discovered in the tree below `cwd`.
     const candidateRoots = new Set<string>();
     if (ctx.cargoTomlDir) {
       candidateRoots.add(ctx.cargoTomlDir);
     }
-    for (const dir of findAllCargoProjectsInTree(context.cwd, 200_000)) {
+    const scanRoot = ctx.isWorkspace
+      ? (ctx.workspaceRootDir ?? ctx.cargoTomlDir ?? context.cwd)
+      : context.cwd;
+    for (const dir of findAllCargoProjectsInTree(scanRoot, 200_000)) {
       candidateRoots.add(dir);
     }
 
-    // Dedupe so each workspace root gets exactly one task and each independent (standalone)
-    // project gets exactly one task. A directory whose own workspaceRootDir differs from itself
-    // is a workspace member and is skipped — its workspace root already emits a task.
     const tasks: ExecutionTask[] = [];
     const seenRoots = new Set<string>();
     for (const dir of [...candidateRoots].sort()) {
       const projectCtx = inspectRustProject(dir);
       const root = projectCtx.workspaceRootDir ?? dir;
+
       if (projectCtx.workspaceRootDir && projectCtx.workspaceRootDir !== dir) {
-        continue; // workspace member — handled by its workspace root's task
+        continue;
       }
+
+      if (!projectCtx.hasCargoLock) {
+        continue;
+      }
+
       if (seenRoots.has(root)) {
         continue;
       }

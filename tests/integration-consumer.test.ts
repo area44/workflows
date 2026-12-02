@@ -346,15 +346,12 @@ describe("Consumer Project Module Integration Suite", async () => {
       return fixtureDir;
     }
 
-    it("runs cargo check when a Cargo project has no Cargo.lock", async () => {
+    it("skips cargo check when a Cargo project has no Cargo.lock", async () => {
       const fixtureDir = createRustFixture();
       try {
         const adapter = new CargoAdapter();
         const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
-        expect(tasks).toHaveLength(1);
-        expect(tasks[0].executable).toBe("cargo");
-        expect(tasks[0].args).toEqual(["check"]);
-        expect(tasks[0].cwd).toBe(fixtureDir);
+        expect(tasks).toHaveLength(0);
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(fixtureDir, { recursive: true, force: true });
@@ -391,6 +388,7 @@ describe("Consumer Project Module Integration Suite", async () => {
         '[package]\nname = "member-a"\nversion = "0.1.0"\nedition = "2021"\n',
         "utf8",
       );
+      fs.writeFileSync(path.join(wsDir, "Cargo.lock"), "", "utf8");
       try {
         const ctx = inspectRustProject(memberDir);
         expect(ctx.workspaceRootDir).toBe(wsDir);
@@ -428,6 +426,7 @@ describe("Consumer Project Module Integration Suite", async () => {
         '[package]\nname = "backend"\nversion = "0.1.0"\nedition = "2021"\n',
         "utf8",
       );
+      fs.writeFileSync(path.join(subDir, "Cargo.lock"), "", "utf8");
       try {
         const adapter = new CargoAdapter();
         const tasks = await adapter.plan({ cwd: subDir }, "fix");

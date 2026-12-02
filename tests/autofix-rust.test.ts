@@ -98,12 +98,21 @@ describe("CargoAdapter", () => {
     it("plans a single cargo check task for a root Cargo project", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      writeFile(dir, "Cargo.lock", "");
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: dir }, "fix");
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
       expect(tasks[0].args).toEqual(["check"]);
       expect(tasks[0].cwd).toBe(dir);
+    });
+
+    it("skips synchronization when Cargo.lock is missing", async () => {
+      const dir = makeTempDir();
+      writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      expect(tasks).toEqual([]);
     });
 
     it("runs cargo check rather than cargo update when Cargo.lock already exists", async () => {
@@ -119,6 +128,7 @@ describe("CargoAdapter", () => {
     it("does not run cargo generate-lockfile or cargo update", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      writeFile(dir, "Cargo.lock", "");
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: dir }, "fix");
       expect(tasks).toHaveLength(1);
@@ -131,6 +141,7 @@ describe("CargoAdapter", () => {
       const memberDir = path.join(wsDir, "member-a");
       fs.mkdirSync(memberDir, { recursive: true });
       writeFile(wsDir, "Cargo.toml", '[workspace]\nmembers = ["member-a"]\n');
+      writeFile(wsDir, "Cargo.lock", "");
       writeFile(memberDir, "Cargo.toml", '[package]\nname = "member-a"\nversion = "0.1.0"\n');
 
       const ctx = inspectRustProject(memberDir);
@@ -153,6 +164,7 @@ describe("CargoAdapter", () => {
       const subDir = path.join(nestedDir, "backend");
       fs.mkdirSync(subDir, { recursive: true });
       writeFile(subDir, "Cargo.toml", '[package]\nname = "backend"\nversion = "0.1.0"\n');
+      writeFile(subDir, "Cargo.lock", "");
 
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan(makeContext(subDir), "fix");
@@ -167,7 +179,44 @@ describe("CargoAdapter", () => {
       fs.mkdirSync(aDir, { recursive: true });
       fs.mkdirSync(bDir, { recursive: true });
       writeFile(aDir, "Cargo.toml", '[package]\nname = "backend-a"\nversion = "0.1.0"\n');
+      writeFile(aDir, "Cargo.lock", "");
       writeFile(bDir, "Cargo.toml", '[package]\nname = "backend-b"\nversion = "0.1.0"\n');
+      writeFile(bDir, "Cargo.lock", "");
+
+      const ctx = inspectRustProject(root);
+      const plan = await planExecution(
+        defaultRegistry,
+        {
+          cwd: root,
+          rust: { hasProject: true, hasSource: false, isWorkspace: false, inspection: ctx },
+        },
+        "fix",
+      );
+
+      const cargoTasks = plan.tasks.filter((t) => t.toolId === "cargo");
+      expect(cargoTasks).toHaveLength(2);
+      expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([aDir, bDir]);
+      expect(cargoTasks.map((t) => t.id).sort()).toEqual([
+        `cargo-check:${aDir}`,
+        `cargo-check:${bDir}`,
+      ]);
+      for (const task of cargoTasks) {
+        expect(task.executable).toBe("cargo");
+        expect(task.args).toEqual(["check"]);
+      }
+    });
+
+    it("plans one task per workspace root plus one per independent project via planExecution", async () => {
+      const root = makeTempDir();
+      const memberDir = path.join(root, "crates", "app");
+      const standaloneDir = path.join(root, "tools", "standalone");
+      fs.mkdirSync(memberDir, { recursive: true });
+      fs.mkdirSync(standaloneDir, { recursive: true });
+      writeFile(root, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+      writeFile(root, "Cargo.lock", "");
+      writeFile(memberDir, "Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n');
+      writeFile(standaloneDir, "Cargo.toml", '[package]\nname = "standalone"\nversion = "0.1.0"\n');
+      writeFile(standaloneDir, "Cargo.lock", "");
 
       const ctx = inspectRustProject(root);
       const plan = await planExecution(
@@ -177,12 +226,12 @@ describe("CargoAdapter", () => {
       );
 
       const cargoTasks = plan.tasks.filter((t) => t.toolId === "cargo");
-      // Each independent project must produce its own task (unique id prevents planner dedupe).
+      // Workspace root syncs once; member is deduplicated; independent project gets its own task.
       expect(cargoTasks).toHaveLength(2);
-      expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([aDir, bDir]);
+      expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([root, standaloneDir]);
       expect(cargoTasks.map((t) => t.id).sort()).toEqual([
-        `cargo-check:${aDir}`,
-        `cargo-check:${bDir}`,
+        `cargo-check:${root}`,
+        `cargo-check:${standaloneDir}`,
       ]);
       for (const task of cargoTasks) {
         expect(task.executable).toBe("cargo");

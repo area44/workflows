@@ -146,8 +146,8 @@ The Rust Autofix provider (`src/autofix/providers/rust.ts`) synchronizes depende
 
 #### Dependency Synchronization
 
-- Runs `cargo check` from the workspace/project root (`workspaceRootDir ?? cargoTomlDir ?? cwd`) to let Cargo's native resolver reconcile `Cargo.lock` with the manifest.
-- `cargo check` creates a missing `Cargo.lock` when project policy requires one and updates an existing lockfile when manifest constraints change.
+- Runs `cargo check` from the workspace/project root (`workspaceRootDir ?? cargoTomlDir ?? cwd`) to let Cargo's native resolver reconcile an existing `Cargo.lock` with the manifest.
+- Only projects that already use a `Cargo.lock` are synchronized. Autofix does not auto-create a missing lockfile (respecting projects, e.g. library crates, that intentionally do not commit one).
 - Existing locked versions that still satisfy the constraints are preserved; no proactive dependency upgrade is performed.
 - Does not run `cargo update`, `cargo update -p <package>`, or `cargo generate-lockfile`.
 - Does not pass `--locked`, `--frozen`, or `--offline` by default, so Cargo can update the lockfile and access registry information as needed.
