@@ -202,7 +202,7 @@ jobs:
             const file = process.env.GITHUB_OUTPUT;
             if (!file || !fs.existsSync(file)) process.exit(1);
             const content = fs.readFileSync(file, "utf8");
-            const m = content.match(/javascript-package-manager<<(ghadelimiter_[^\n]+)\n([\s\S]*?)\n\1/) || content.match(/javascript-package-manager=(.*)/);
+            const m = content.match(/^javascript-package-manager<<(ghadelimiter_[^\n]+)\n([\s\S]*?)\n\1/m) || content.match(/^javascript-package-manager=(.*)$/m);
             if (m) console.log(m[2] !== undefined ? m[2].trim() : m[1].trim());
           ')
 
@@ -211,7 +211,7 @@ jobs:
             const file = process.env.GITHUB_OUTPUT;
             if (!file || !fs.existsSync(file)) process.exit(1);
             const content = fs.readFileSync(file, "utf8");
-            const m = content.match(/javascript-runtime<<(ghadelimiter_[^\n]+)\n([\s\S]*?)\n\1/) || content.match(/javascript-runtime=(.*)/);
+            const m = content.match(/^javascript-runtime<<(ghadelimiter_[^\n]+)\n([\s\S]*?)\n\1/m) || content.match(/^javascript-runtime=(.*)$/m);
             if (m) console.log(m[2] !== undefined ? m[2].trim() : m[1].trim());
           ')
 

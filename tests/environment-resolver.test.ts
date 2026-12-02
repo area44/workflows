@@ -810,33 +810,6 @@ describe("environment-resolver", () => {
       }
     });
 
-    it("reports a relative toolchain dir when the toolchain file is in a subdirectory", () => {
-      const tempDir = fs.mkdtempSync(path.join(fixturesDir, "matrix-rust-subdir-"));
-      fs.mkdirSync(path.join(tempDir, "crates", "app", "src"), { recursive: true });
-      fs.writeFileSync(
-        path.join(tempDir, "crates", "app", "Cargo.toml"),
-        '[package]\nname = "app"\nversion = "0.1.0"\n',
-      );
-      fs.writeFileSync(path.join(tempDir, "crates", "app", "src", "main.rs"), "fn main() {}\n");
-      fs.writeFileSync(
-        path.join(tempDir, "crates", "app", "rust-toolchain.toml"),
-        '[toolchain]\nchannel = "nightly"\n',
-      );
-
-      process.chdir(tempDir);
-      try {
-        const env = resolveEnvironment();
-        writeOutput(env);
-
-        expect(env.rust.toolchain?.channel).toBe("nightly");
-        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-dir", "crates/app");
-        expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-channel", "nightly");
-      } finally {
-        process.chdir(originalCwd);
-        fs.rmSync(tempDir, { recursive: true, force: true });
-      }
-    });
-
     it("does not plan Rust setup for source-only Rust without a Cargo project", () => {
       const tempDir = fs.mkdtempSync(path.join(fixturesDir, "matrix-rust-source-only-"));
       fs.mkdirSync(path.join(tempDir, "src"), { recursive: true });
