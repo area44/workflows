@@ -3,7 +3,7 @@ import path from "node:path";
 
 import type { ParsedToml } from "./types";
 
-import { isDirectoryMatchedByGlobs } from "./directory-utils";
+import { isDirectoryMatchedByGlobs, isWithin, segmentToRegex } from "./directory-utils";
 import { parseTomlFile } from "./toml-parser";
 import { isObject } from "./types";
 
@@ -128,12 +128,6 @@ export function resolveWorkspaceMembers(wsRootDir: string, config: CargoWorkspac
   return resolved;
 }
 
-/** Returns true when `candidate` is `root` or lies underneath it. */
-function isWithin(root: string, candidate: string): boolean {
-  const rel = path.relative(root, path.resolve(candidate));
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
-}
-
 /** Returns true when `memberPath` matches any exclude glob relative to the workspace root. */
 function isExcluded(wsRootDir: string, memberPath: string, exclude: readonly string[]): boolean {
   if (exclude.length === 0) {
@@ -216,56 +210,6 @@ function collectDirTree(root: string): string[] {
   return result;
 }
 
-/** Compiles a single path segment glob (no `/`) into a regular expression. */
-function segmentToRegex(segment: string): RegExp {
-  let regexStr = "^";
-  let i = 0;
-  while (i < segment.length) {
-    const char = segment[i];
-    if (char === "*") {
-      regexStr += "[^/]*";
-      i++;
-      continue;
-    }
-    if (char === "?") {
-      regexStr += "[^/]";
-      i++;
-      continue;
-    }
-    if (char === "[") {
-      let j = i + 1;
-      let negate = false;
-      if (segment[j] === "!") {
-        negate = true;
-        j++;
-      }
-      let charClass = "";
-      while (j < segment.length && segment[j] !== "]") {
-        charClass += segment[j];
-        j++;
-      }
-      if (j >= segment.length) {
-        // Unclosed bracket: treat `[` literally.
-        regexStr += "\\[";
-        i++;
-        continue;
-      }
-      regexStr += `[${negate ? "^" : ""}${charClass.replace(/\\/g, "\\\\")}]`;
-      i = j + 1;
-      continue;
-    }
-    if ("./+^$()|{}\\".includes(char)) {
-      regexStr += "\\" + char;
-      i++;
-      continue;
-    }
-    regexStr += char;
-    i++;
-  }
-  regexStr += "$";
-  return new RegExp(regexStr);
-}
-
 /**
  * Extracts absolute candidate paths for `path` dependencies declared by a member manifest.
  * Covers `[dependencies]`, `[dev-dependencies]`, `[build-dependencies]`, and the same tables
@@ -307,7 +251,8 @@ function extractPathDependencies(data: Record<string, unknown>, memberDir: strin
 
 /**
  * Determines whether `childDir` is a member of the workspace rooted at `wsRootDir`, honoring
- * exclude globs and path-dependency membership. The workspace root is always a member.
+ * exclude globs and path-dependency membership. The workspace root is always a member, and a
+ * directory nested anywhere inside a member (e.g. `member/src`) counts as inside that member.
  */
 export function isWorkspaceMember(
   wsRootDir: string,
@@ -318,14 +263,15 @@ export function isWorkspaceMember(
   if (resolvedChild === path.resolve(wsRootDir)) {
     return true;
   }
-  return resolveWorkspaceMembers(wsRootDir, config).some(
-    (member) => path.resolve(member) === resolvedChild,
+  return resolveWorkspaceMembers(wsRootDir, config).some((member) =>
+    isWithin(member, resolvedChild),
   );
 }
 
 /**
  * Finds the nearest ancestor workspace root (a Cargo.toml with a [workspace] table) that
- * contains `childDir` as a member. Returns null when no enclosing workspace is found.
+ * contains `childDir` as a member, including when `childDir` is nested inside a member crate
+ * (e.g. `crates/app/src`). Returns null when no enclosing workspace is found.
  */
 export function findWorkspaceRoot(dirs: string[], childDir: string): ResolvedWorkspaceRoot | null {
   const resolvedChild = path.resolve(childDir);
@@ -337,7 +283,7 @@ export function findWorkspaceRoot(dirs: string[], childDir: string): ResolvedWor
     const members = resolveWorkspaceMembers(dir, config);
     const isMember =
       resolvedChild === path.resolve(dir) ||
-      members.some((member) => path.resolve(member) === resolvedChild);
+      members.some((member) => isWithin(member, resolvedChild));
     if (!isMember) {
       continue;
     }

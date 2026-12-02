@@ -3,15 +3,22 @@ import path from "node:path";
 
 import type { ParsedToml, RustProjectContext, RustToolchainInfo } from "./types";
 
-import { collectParentDirs } from "./directory-utils";
+import { collectParentDirs, isWithin } from "./directory-utils";
 import { parseTomlFile } from "./toml-parser";
-import { DEFAULT_EXCLUDED_DIRS } from "./types";
-import { findWorkspaceRoot } from "./workspace";
+import { DEFAULT_EXCLUDED_DIRS, isObject } from "./types";
+import { findWorkspaceRoot, getWorkspaceConfigInDir, resolveWorkspaceMembers } from "./workspace";
 
 const TOOLCHAIN_TOML = "rust-toolchain.toml";
 const TOOLCHAIN_PLAIN = "rust-toolchain";
 const RUSTFMT_CONFIGS = ["rustfmt.toml", ".rustfmt.toml"] as const;
-const CLIPPY_CONFIG = "clippy.toml";
+const CLIPPY_CONFIGS = ["clippy.toml", ".clippy.toml"] as const;
+
+/**
+ * Upper bound on directories visited by {@link hasRustSource}. Bounds the cost on very large
+ * non-Rust repositories (e.g. JS/Python monorepos) while remaining far above the directory
+ * count of typical projects, so real Rust source is still found.
+ */
+export const DEFAULT_MAX_SCAN_DIRS = 200_000;
 
 function hasOwnManifestFiles(dir: string): boolean {
   return fs.existsSync(path.join(dir, "Cargo.toml"));
@@ -74,6 +81,35 @@ function findConfigInDirs(dirs: string[], filenames: readonly string[]): string 
 }
 
 /**
+ * Resolves an explicit workspace root declared by a member manifest via
+ * `[package] workspace = "..."` (relative to the manifest's directory). This lets a member
+ * that lives outside the workspace directory still link to its workspace. Returns undefined
+ * when the manifest does not declare `package.workspace`, or when the target path does not
+ * exist / is not itself a workspace root.
+ */
+function findExplicitWorkspaceDir(
+  cargoTomlDir: string | undefined,
+  cargoToml: ParsedToml | null,
+): string | undefined {
+  if (!cargoTomlDir || cargoToml?.success !== true || !isObject(cargoToml.data.package)) {
+    return undefined;
+  }
+  const workspacePath = (cargoToml.data.package as Record<string, unknown>).workspace;
+  if (typeof workspacePath !== "string" || workspacePath.length === 0) {
+    return undefined;
+  }
+  const resolved = path.resolve(cargoTomlDir, workspacePath);
+  if (!fs.existsSync(path.join(resolved, "Cargo.toml"))) {
+    return undefined;
+  }
+  const targetToml = parseTomlFile(path.join(resolved, "Cargo.toml"));
+  if (targetToml?.success === true && isObject(targetToml.data.workspace)) {
+    return resolved;
+  }
+  return undefined;
+}
+
+/**
  * Inspects the Rust project rooted at (or enclosing) `cwd`:
  * - Locates the nearest Cargo.toml (self or ancestor) and its parsed contents.
  * - Detects an enclosing Cargo workspace and resolves its member directories.
@@ -99,16 +135,51 @@ export function inspectRustProject(cwd: string = process.cwd()): RustProjectCont
     }
   }
 
-  // Detect an enclosing workspace (root Cargo.toml with a [workspace] table).
-  const ws = findWorkspaceRoot(dirs, resolvedCwd);
-  const workspaceRootToml = ws?.toml ?? (cargoTomlDir ? cargoToml : null);
-  const workspaceRootDir = ws?.dir ?? cargoTomlDir;
-  const isWorkspace =
-    Boolean(ws) ||
-    (cargoToml?.success === true &&
-      typeof cargoToml.data.workspace === "object" &&
-      cargoToml.data.workspace !== null);
-  const workspaceMembers = ws ? ws.members : [];
+  // Detect an enclosing workspace (ancestor Cargo.toml with a [workspace] table that contains
+  // cwd, including when cwd is nested inside a member crate such as `crates/app/src`).
+  const ancestorWs = findWorkspaceRoot(dirs, resolvedCwd);
+
+  // A member outside the workspace directory may declare its workspace explicitly via
+  // `[package] workspace = "..."` in its own manifest.
+  const explicitWsDir = findExplicitWorkspaceDir(cargoTomlDir, cargoToml);
+
+  let wsDir: string | undefined;
+  let wsToml: ParsedToml | null | undefined;
+  let wsMembers: string[] = [];
+  let isWorkspace = false;
+
+  if (explicitWsDir) {
+    // Explicit `package.workspace` is authoritative for this member.
+    wsDir = explicitWsDir;
+    wsToml = parseTomlFile(path.join(explicitWsDir, "Cargo.toml"));
+    const cfg = getWorkspaceConfigInDir(explicitWsDir);
+    wsMembers = cfg ? resolveWorkspaceMembers(explicitWsDir, cfg) : [];
+    // The external member (cwd's crate) belongs to this workspace even though it is not
+    // matched by the workspace's member globs.
+    if (cargoTomlDir && !wsMembers.some((m) => path.resolve(m) === path.resolve(cargoTomlDir))) {
+      wsMembers = [...wsMembers, cargoTomlDir];
+    }
+    isWorkspace = true;
+  } else if (ancestorWs) {
+    wsDir = ancestorWs.dir;
+    wsToml = ancestorWs.toml;
+    wsMembers = ancestorWs.members;
+    isWorkspace = true;
+  } else if (
+    cargoToml?.success === true &&
+    typeof cargoToml.data.workspace === "object" &&
+    cargoToml.data.workspace !== null
+  ) {
+    // cwd is the workspace root itself (virtual or root package manifest).
+    wsDir = cargoTomlDir;
+    wsToml = cargoToml;
+    const cfg = cargoTomlDir ? getWorkspaceConfigInDir(cargoTomlDir) : null;
+    wsMembers = cfg && cargoTomlDir ? resolveWorkspaceMembers(cargoTomlDir, cfg) : [];
+    isWorkspace = true;
+  }
+
+  const workspaceRootDir = wsDir ?? cargoTomlDir;
+  const workspaceRootToml = wsToml ?? (cargoTomlDir ? cargoToml : null);
 
   // Lockfile is looked up from cwd upward.
   let hasCargoLock = false;
@@ -123,13 +194,17 @@ export function inspectRustProject(cwd: string = process.cwd()): RustProjectCont
 
   const toolchain = findToolchainInDirs(dirs);
   const rustfmtConfig = findConfigInDirs(dirs, RUSTFMT_CONFIGS);
-  const clippyConfig = findConfigInDirs(dirs, [CLIPPY_CONFIG]);
+  const clippyConfig = findConfigInDirs(dirs, CLIPPY_CONFIGS);
 
-  // Scan for Rust source once, scoped to the detected project/workspace root when present so a
-  // large repository is not walked in full. Falls back to the inspection cwd for source-only
-  // trees (no Cargo.toml), preserving independent source detection.
-  const scanRoot = ws?.dir ?? cargoTomlDir ?? resolvedCwd;
-  const hasSource = hasRustSource(scanRoot);
+  // Scan for Rust source once, scoped to the detected project/workspace root so a large
+  // repository is not walked in full. For an external member (outside the workspace dir) also
+  // scan the member directory. The walk is bounded (see hasRustSource) so non-Rust
+  // repositories (no Cargo.toml) do not incur an unbounded full-tree scan.
+  const scanRoot = wsDir ?? cargoTomlDir ?? resolvedCwd;
+  let hasSource = hasRustSource(scanRoot);
+  if (!hasSource && wsDir && cargoTomlDir && !isWithin(wsDir, cargoTomlDir)) {
+    hasSource = hasRustSource(cargoTomlDir);
+  }
 
   return {
     cwd: resolvedCwd,
@@ -146,26 +221,33 @@ export function inspectRustProject(cwd: string = process.cwd()): RustProjectCont
     hasClippyConfig: Boolean(clippyConfig),
     clippyConfigDir: clippyConfig ? path.dirname(clippyConfig) : undefined,
     isWorkspace,
-    workspaceMembers,
+    workspaceMembers: wsMembers,
     hasSource,
   };
 }
 
 /**
- * Recursively checks whether a directory contains Rust source files (`.rs`),
- * skipping excluded dependency, build, vendor, and generated directories.
+ * Recursively checks whether a directory contains Rust source files (`.rs`), skipping excluded
+ * dependency, build, and VCS directories. The walk is bounded by `maxDirs` directory reads so a
+ * very large non-Rust repository cannot trigger an unbounded full-tree scan; if the bound is
+ * reached before any `.rs` is found, this returns false (best-effort).
  */
 export function hasRustSource(
   cwd: string = process.cwd(),
   excludedDirs: readonly string[] = DEFAULT_EXCLUDED_DIRS,
+  maxDirs: number = DEFAULT_MAX_SCAN_DIRS,
 ): boolean {
   if (!fs.existsSync(cwd)) {
     return false;
   }
 
   const stack: string[] = [cwd];
+  let visited = 0;
 
   while (stack.length > 0) {
+    if (visited >= maxDirs) {
+      return false;
+    }
     const currentDir = stack.pop()!;
     let entries: fs.Dirent[];
     try {
@@ -173,6 +255,7 @@ export function hasRustSource(
     } catch {
       continue;
     }
+    visited++;
 
     for (const entry of entries) {
       const name = entry.name;

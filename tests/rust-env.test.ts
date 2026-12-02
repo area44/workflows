@@ -695,4 +695,186 @@ describe("Rust Environment Detection", () => {
       }
     });
   });
+
+  describe("inspectRustProject() — cwd nested inside a member crate", () => {
+    it("detects the workspace when cwd is member/src", () => {
+      const dir = makeTempDir("rust-member-src-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+      writeFile(dir, "crates/app/Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/app/src/main.rs", "fn main() {}\n");
+
+      const nested = path.join(dir, "crates", "app", "src");
+      try {
+        const ctx = inspectRustProject(nested);
+        expect(ctx.isWorkspace).toBe(true);
+        expect(ctx.workspaceRootDir).toBe(path.resolve(dir));
+        expect(ctx.workspaceMembers.length).toBe(1);
+        // Source scan is scoped to the whole workspace, so the member's source is found.
+        expect(ctx.hasSource).toBe(true);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("detects the workspace when cwd is member/tests", () => {
+      const dir = makeTempDir("rust-member-tests-");
+      writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+      writeFile(dir, "crates/app/Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/app/tests/it.rs", "#[test]\nfn it() {}\n");
+
+      const nested = path.join(dir, "crates", "app", "tests");
+      try {
+        const ctx = inspectRustProject(nested);
+        expect(ctx.isWorkspace).toBe(true);
+        expect(ctx.workspaceRootDir).toBe(path.resolve(dir));
+        expect(ctx.hasSource).toBe(true);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("inspectRustProject() — package.workspace (external member)", () => {
+    it("links an out-of-tree member to its workspace via package.workspace", () => {
+      const wsDir = makeTempDir("rust-ext-ws-");
+      writeFile(wsDir, ".git", "");
+      writeFile(wsDir, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+      writeFile(wsDir, "crates/alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\n');
+
+      // Member lives outside the workspace directory and points back via package.workspace.
+      const memberDir = makeTempDir("rust-ext-member-");
+      writeFile(
+        memberDir,
+        "Cargo.toml",
+        `[package]\nname = "external-member"\nversion = "0.1.0"\nworkspace = ${JSON.stringify(
+          wsDir.replace(/\\/g, "/"),
+        )}\n`,
+      );
+      writeFile(memberDir, "src/lib.rs", "pub fn f() {}\n");
+
+      try {
+        const ctx = inspectRustProject(memberDir);
+        expect(ctx.isWorkspace).toBe(true);
+        expect(ctx.workspaceRootDir).toBe(path.resolve(wsDir));
+        const resolvedMembers = ctx.workspaceMembers.map((m) => path.resolve(m)).sort();
+        expect(resolvedMembers).toEqual(
+          [path.resolve(wsDir, "crates", "alpha"), path.resolve(memberDir)].sort(),
+        );
+        expect(ctx.hasSource).toBe(true);
+      } finally {
+        fs.rmSync(wsDir, { recursive: true, force: true });
+        fs.rmSync(memberDir, { recursive: true, force: true });
+      }
+    });
+
+    it("ignores a package.workspace path that does not exist", () => {
+      const dir = makeTempDir("rust-ext-missing-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[package]\nname = "app"\nversion = "0.1.0"\nworkspace = "../does-not-exist"\n',
+      );
+      writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
+
+      try {
+        const ctx = inspectRustProject(dir);
+        // Falls back to treating cwd as a standalone package (not a workspace).
+        expect(ctx.isWorkspace).toBe(false);
+        expect(ctx.cargoTomlDir).toBe(path.resolve(dir));
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("inspectRustProject() — .clippy.toml", () => {
+    it("detects .clippy.toml (dotfile)", () => {
+      const dir = makeTempDir("rust-dot-clippy-");
+      writeFile(dir, "Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n');
+      writeFile(dir, ".clippy.toml", 'msrv = "1.70.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        expect(ctx.hasClippyConfig).toBe(true);
+        expect(ctx.clippyConfigDir).toBe(path.resolve(dir));
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("prefers clippy.toml over .clippy.toml when both exist", () => {
+      const dir = makeTempDir("rust-clippy-precedence-");
+      writeFile(dir, "Cargo.toml", '[package]\nname = "app"\nversion = "0.1.0"\n');
+      writeFile(dir, "clippy.toml", 'msrv = "1.70.0"\n');
+      writeFile(dir, ".clippy.toml", 'msrv = "1.60.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        expect(ctx.hasClippyConfig).toBe(true);
+        expect(ctx.clippyConfigDir).toBe(path.resolve(dir));
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("hasRustSource() — bounded scan", () => {
+    it("stops after maxDirs directory reads on a large source-free tree", () => {
+      const dir = makeTempDir("rust-bounded-");
+      // Create 50 sibling directories, none containing .rs.
+      for (let i = 0; i < 50; i++) {
+        writeFile(dir, `d${i}/file.txt`, "no rust here\n");
+      }
+      const readSpy = vi.spyOn(fs, "readdirSync");
+
+      try {
+        readSpy.mockClear();
+        const result = hasRustSource(dir, undefined, 10);
+        expect(result).toBe(false);
+        // At most maxDirs readdir calls (the root + up to 9 children).
+        expect(readSpy.mock.calls.length).toBeLessThanOrEqual(10);
+      } finally {
+        readSpy.mockRestore();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("still finds source when it exists within the bound", () => {
+      const dir = makeTempDir("rust-bounded-found-");
+      writeFile(dir, "a/b/lib.rs", "pub fn f() {}\n");
+
+      try {
+        expect(hasRustSource(dir, undefined, 100)).toBe(true);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("exclude globs — consistent character-class semantics", () => {
+    it("honors a character-class exclude glob like crates/[ab]*", () => {
+      const dir = makeTempDir("rust-exclude-class-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/[ab]*"]\n',
+      );
+      writeFile(dir, "crates/alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/beta/Cargo.toml", '[package]\nname = "beta"\nversion = "0.1.0"\n');
+      writeFile(dir, "crates/gamma/Cargo.toml", '[package]\nname = "gamma"\nversion = "0.1.0"\n');
+
+      try {
+        const ctx = inspectRustProject(dir);
+        // alpha and beta are excluded by the character class; gamma remains.
+        const names = ctx.workspaceMembers.map((m) => path.basename(m));
+        expect(names).toEqual(["gamma"]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
 });

@@ -11,7 +11,13 @@ export { RUST_PACKAGE_MANAGER, DEFAULT_EXCLUDED_DIRS, isObject } from "./types";
 
 export { parseToml, parseTomlFile } from "./toml-parser";
 
-export { collectParentDirs, globToRegex, isDirectoryMatchedByGlobs } from "./directory-utils";
+export {
+  collectParentDirs,
+  isWithin,
+  segmentToRegex,
+  globToPathRegex,
+  isDirectoryMatchedByGlobs,
+} from "./directory-utils";
 
 export {
   getWorkspaceConfigInDir,
@@ -19,8 +25,14 @@ export {
   isWorkspaceMember,
   findWorkspaceRoot,
   type CargoWorkspaceConfig,
+  type ResolvedWorkspaceRoot,
 } from "./workspace";
 
-export { inspectRustProject, hasRustSource, hasRustProject } from "./project-inspector";
+export {
+  inspectRustProject,
+  hasRustSource,
+  hasRustProject,
+  DEFAULT_MAX_SCAN_DIRS,
+} from "./project-inspector";
 
 export { resolveRustEnvironment } from "./environment";
