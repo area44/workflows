@@ -877,4 +877,90 @@ describe("Rust Environment Detection", () => {
       }
     });
   });
+
+  describe("workspace root package without members (path deps only)", () => {
+    it("resolves the workspace and its path-dependency member from the root", () => {
+      const dir = makeTempDir("rust-root-pkg-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[package]\nname = "root-app"\nversion = "0.1.0"\n\n[workspace]\n\n[dependencies]\ninternal = { path = "crates/internal" }\n',
+      );
+      writeFile(
+        dir,
+        "crates/internal/Cargo.toml",
+        '[package]\nname = "internal"\nversion = "0.1.0"\n',
+      );
+
+      try {
+        const ctx = inspectRustProject(dir);
+        expect(ctx.isWorkspace).toBe(true);
+        expect(ctx.workspaceRootDir).toBe(path.resolve(dir));
+        const resolvedMembers = ctx.workspaceMembers.map((m) => path.resolve(m)).sort();
+        expect(resolvedMembers).toEqual(
+          [path.resolve(dir), path.resolve(dir, "crates", "internal")].sort(),
+        );
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("resolves the workspace when inspecting from inside the path-dependency member", () => {
+      const dir = makeTempDir("rust-root-pkg-nested-");
+      writeFile(dir, ".git", "");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[package]\nname = "root-app"\nversion = "0.1.0"\n\n[workspace]\n\n[dependencies]\ninternal = { path = "crates/internal" }\n',
+      );
+      writeFile(
+        dir,
+        "crates/internal/Cargo.toml",
+        '[package]\nname = "internal"\nversion = "0.1.0"\n',
+      );
+      writeFile(dir, "crates/internal/src/lib.rs", "pub fn f() {}\n");
+
+      const nested = path.join(dir, "crates", "internal");
+      try {
+        const ctx = inspectRustProject(nested);
+        expect(ctx.isWorkspace).toBe(true);
+        expect(ctx.workspaceRootDir).toBe(path.resolve(dir));
+        expect(ctx.workspaceMembers.length).toBe(2);
+        expect(ctx.hasSource).toBe(true);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("external member lockfile at workspace root", () => {
+    it("finds Cargo.lock at the workspace root for an external member", () => {
+      const wsDir = makeTempDir("rust-ext-lock-ws-");
+      writeFile(wsDir, ".git", "");
+      writeFile(wsDir, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+      writeFile(wsDir, "Cargo.lock", "version = 3\n");
+      writeFile(wsDir, "crates/alpha/Cargo.toml", '[package]\nname = "alpha"\nversion = "0.1.0"\n');
+
+      const memberDir = makeTempDir("rust-ext-lock-member-");
+      writeFile(
+        memberDir,
+        "Cargo.toml",
+        `[package]\nname = "external-member"\nversion = "0.1.0"\nworkspace = ${JSON.stringify(
+          wsDir.replace(/\\/g, "/"),
+        )}\n`,
+      );
+      // No Cargo.lock in the member directory or its ancestors.
+      try {
+        const ctx = inspectRustProject(memberDir);
+        expect(ctx.isWorkspace).toBe(true);
+        expect(ctx.workspaceRootDir).toBe(path.resolve(wsDir));
+        expect(ctx.hasCargoLock).toBe(true);
+        expect(ctx.cargoLockDir).toBe(path.resolve(wsDir));
+      } finally {
+        fs.rmSync(wsDir, { recursive: true, force: true });
+        fs.rmSync(memberDir, { recursive: true, force: true });
+      }
+    });
+  });
 });

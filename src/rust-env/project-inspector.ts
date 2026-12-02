@@ -181,10 +181,16 @@ export function inspectRustProject(cwd: string = process.cwd()): RustProjectCont
   const workspaceRootDir = wsDir ?? cargoTomlDir;
   const workspaceRootToml = wsToml ?? (cargoTomlDir ? cargoToml : null);
 
-  // Lockfile is looked up from cwd upward.
+  // Lockfile lookup: Cargo stores a single shared Cargo.lock at the workspace root, which may
+  // live outside cwd's ancestor chain (e.g. an external member via `package.workspace`). Prefer
+  // the workspace root, then fall back to cwd's ancestors.
   let hasCargoLock = false;
   let cargoLockDir: string | undefined;
-  for (const dir of dirs) {
+  const workspaceRootResolved = workspaceRootDir ? path.resolve(workspaceRootDir) : undefined;
+  const lockSearchDirs = workspaceRootResolved
+    ? [workspaceRootResolved, ...dirs.filter((dir) => path.resolve(dir) !== workspaceRootResolved)]
+    : dirs;
+  for (const dir of lockSearchDirs) {
     if (fs.existsSync(path.join(dir, "Cargo.lock"))) {
       hasCargoLock = true;
       cargoLockDir = dir;

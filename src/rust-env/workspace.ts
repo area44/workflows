@@ -28,8 +28,10 @@ const GLOB_TRAVERSAL_SKIP: ReadonlySet<string> = new Set([".git", "target", "nod
 const DEPENDENCY_TABLE_KEYS = ["dependencies", "dev-dependencies", "build-dependencies"] as const;
 
 /**
- * Reads the `[workspace]` table from a Cargo.toml in `dir`, returning a normalized config
- * when the table declares at least one member glob. Returns null when absent or invalid.
+ * Reads the `[workspace]` table from a Cargo.toml in `dir`, returning a normalized config when
+ * the table exists and is valid. An empty `[workspace]` (no `members`) is valid: Cargo allows a
+ * root package to declare a workspace whose members come entirely from path dependencies. Returns
+ * null only when the manifest is absent/invalid or has no `[workspace]` table.
  */
 export function getWorkspaceConfigInDir(dir: string): CargoWorkspaceConfig | null {
   const cargoToml = parseTomlFile(path.join(dir, "Cargo.toml"));
@@ -44,9 +46,6 @@ export function getWorkspaceConfigInDir(dir: string): CargoWorkspaceConfig | nul
   const members = Array.isArray(workspace.members)
     ? workspace.members.filter((m): m is string => typeof m === "string")
     : [];
-  if (members.length === 0) {
-    return null;
-  }
 
   const exclude = Array.isArray(workspace.exclude)
     ? workspace.exclude.filter((e): e is string => typeof e === "string")
