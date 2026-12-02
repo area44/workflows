@@ -7,12 +7,7 @@ import type {
   ToolAdapter,
 } from "@/autofix/types";
 
-import {
-  findAllCargoProjectsInTree,
-  hasRustProject,
-  inspectRustProject,
-  isWithin,
-} from "@/rust-env";
+import { findAllCargoProjectsInTree, hasRustProject, inspectRustProject } from "@/rust-env";
 
 function cargoFormatFailure(displayCmd: string): string {
   return `Cargo command "${displayCmd}" failed. Check Rust toolchain and Cargo configuration.`;
@@ -20,7 +15,7 @@ function cargoFormatFailure(displayCmd: string): string {
 
 function cargoTask(cwd: string): ExecutionTask {
   return {
-    id: "cargo-check",
+    id: `cargo-check:${cwd}`,
     toolId: "cargo",
     capability: "autofix",
     executable: "cargo",
@@ -63,25 +58,33 @@ export class CargoAdapter implements ToolAdapter {
       return [cargoTask(ctx.workspaceRootDir)];
     }
 
-    // The run cwd is inside a specific Cargo project (manifest at cwd or an ancestor): sync only
-    // that project.
-    if (
-      ctx.cargoTomlDir &&
-      (ctx.cargoTomlDir === context.cwd || isWithin(ctx.cargoTomlDir, context.cwd))
-    ) {
-      return [cargoTask(ctx.cargoTomlDir)];
+    // Collect every candidate project root: the project containing `cwd` (if any), plus every
+    // Cargo project discovered in the tree below `cwd`.
+    const candidateRoots = new Set<string>();
+    if (ctx.cargoTomlDir) {
+      candidateRoots.add(ctx.cargoTomlDir);
+    }
+    for (const dir of findAllCargoProjectsInTree(context.cwd, 200_000)) {
+      candidateRoots.add(dir);
     }
 
-    // The run cwd is the repository root (or outside any single project): synchronize every
-    // independent Cargo project discovered in the tree. Projects belonging to a workspace are
-    // already covered by the workspace branch above, so here every result is a standalone crate.
-    //
-    // `cargo check` runs Cargo's native dependency resolver, which reconciles Cargo.lock with the
-    // manifest: it creates a missing lockfile when Cargo requires one and updates an existing
-    // lockfile when constraints change. Existing locked versions that still satisfy the constraints
-    // are preserved; no proactive dependency upgrade is performed. Lockfile creation/update policy
-    // is Cargo's responsibility, not Autofix's—no library-versus-binary distinction is enforced here.
-    const projects = findAllCargoProjectsInTree(context.cwd, 200_000);
-    return projects.map((dir: string) => cargoTask(dir));
+    // Dedupe so each workspace root gets exactly one task and each independent (standalone)
+    // project gets exactly one task. A directory whose own workspaceRootDir differs from itself
+    // is a workspace member and is skipped — its workspace root already emits a task.
+    const tasks: ExecutionTask[] = [];
+    const seenRoots = new Set<string>();
+    for (const dir of [...candidateRoots].sort()) {
+      const projectCtx = inspectRustProject(dir);
+      const root = projectCtx.workspaceRootDir ?? dir;
+      if (projectCtx.workspaceRootDir && projectCtx.workspaceRootDir !== dir) {
+        continue; // workspace member — handled by its workspace root's task
+      }
+      if (seenRoots.has(root)) {
+        continue;
+      }
+      seenRoots.add(root);
+      tasks.push(cargoTask(root));
+    }
+    return tasks;
   }
 }

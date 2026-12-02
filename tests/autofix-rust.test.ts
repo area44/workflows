@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
 import { ExecutionEngine } from "@/autofix/engine";
+import { planExecution } from "@/autofix/planner/index";
 import { RustLanguageProvider } from "@/autofix/providers/rust";
+import { defaultRegistry } from "@/autofix/registry";
 import { inspectRustProject } from "@/rust-env";
 
 vi.mock("@actions/exec");
@@ -156,6 +158,36 @@ describe("CargoAdapter", () => {
       const tasks = await adapter.plan(makeContext(subDir), "fix");
       expect(tasks).toHaveLength(1);
       expect(tasks[0].cwd).toBe(subDir);
+    });
+
+    it("plans one cargo task per independent project via planExecution (monorepo)", async () => {
+      const root = makeTempDir();
+      const aDir = path.join(root, "backend-a");
+      const bDir = path.join(root, "backend-b");
+      fs.mkdirSync(aDir, { recursive: true });
+      fs.mkdirSync(bDir, { recursive: true });
+      writeFile(aDir, "Cargo.toml", '[package]\nname = "backend-a"\nversion = "0.1.0"\n');
+      writeFile(bDir, "Cargo.toml", '[package]\nname = "backend-b"\nversion = "0.1.0"\n');
+
+      const ctx = inspectRustProject(root);
+      const plan = await planExecution(
+        defaultRegistry,
+        { cwd: root, rust: { ...makeContext(root).rust, inspection: ctx } },
+        "fix",
+      );
+
+      const cargoTasks = plan.tasks.filter((t) => t.toolId === "cargo");
+      // Each independent project must produce its own task (unique id prevents planner dedupe).
+      expect(cargoTasks).toHaveLength(2);
+      expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([aDir, bDir]);
+      expect(cargoTasks.map((t) => t.id).sort()).toEqual([
+        `cargo-check:${aDir}`,
+        `cargo-check:${bDir}`,
+      ]);
+      for (const task of cargoTasks) {
+        expect(task.executable).toBe("cargo");
+        expect(task.args).toEqual(["check"]);
+      }
     });
   });
 });

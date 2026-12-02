@@ -144,10 +144,11 @@ export function findAllCargoProjectsInTree(root: string, maxDirs: number): strin
 
     const hasManifest = entries.some((entry) => entry.isFile() && entry.name === "Cargo.toml");
     if (hasManifest) {
-      // `dir` is a Cargo project root: record it and do not descend into its subdirectories
-      // (nested crates belong to this project or are discovered from their own roots).
+      // `dir` is a Cargo project root: record it. We still descend into its subdirectories so
+      // independent Cargo projects nested underneath (e.g. a standalone crate in `tools/` while
+      // the repository root also has a Cargo.toml) are discovered. Workspace members are later
+      // deduplicated to their workspace root in CargoAdapter.plan().
       matches.push(dir);
-      continue;
     }
 
     for (const entry of entries) {

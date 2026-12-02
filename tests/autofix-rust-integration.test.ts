@@ -1,4 +1,4 @@
-import * as io from "@actions/io";
+import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -54,18 +54,32 @@ async function runCargoTasks(
   return { errors, lockfile: readLockfile(dir) };
 }
 
-async function cargoAvailable(): Promise<boolean> {
-  const cmd = await io.which("cargo", false);
-  return Boolean(cmd && cmd.length > 0 && fs.existsSync(cmd));
+function cargoAvailableSync(): boolean {
+  try {
+    execSync("cargo --version", { stdio: "ignore", windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-describe("Cargo integration (real `cargo check`)", () => {
+const CARGO_AVAILABLE = cargoAvailableSync();
+
+describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () => {
   it("creates Cargo.lock via cargo check when missing", async () => {
-    if (!(await cargoAvailable())) return;
     const dir = makeTempDir();
     try {
-      const toml = '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n';
-      const { errors, lockfile } = await runCargoTasks(dir, toml);
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n',
+      );
+      const { errors, lockfile } = await runCargoTasks(
+        dir,
+        fs.readFileSync(path.join(dir, "Cargo.toml"), "utf8"),
+      );
       expect(errors).toEqual([]);
       expect(lockfile).not.toBeNull();
     } finally {
@@ -74,9 +88,11 @@ describe("Cargo integration (real `cargo check`)", () => {
   });
 
   it("reconciles Cargo.lock when a dependency is added then removed", async () => {
-    if (!(await cargoAvailable())) return;
     const dir = makeTempDir();
     try {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+
       const base =
         '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n';
       const { lockfile: lockBase } = await runCargoTasks(dir, base);
@@ -86,22 +102,27 @@ describe("Cargo integration (real `cargo check`)", () => {
       const { lockfile: lockWithRand } = await runCargoTasks(dir, withRand);
       expect(lockWithRand).toContain('name = "rand"');
 
+      // After removing the dependency, `rand` must disappear and unrelated dependencies
+      // must keep their locked versions. The resulting lockfile should match the base.
       const { lockfile: lockAfterRemove } = await runCargoTasks(dir, base);
       expect(lockAfterRemove).not.toContain('name = "rand"');
-      expect(lockAfterRemove).not.toBe(lockBase);
+      expect(lockAfterRemove).toBe(lockBase);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it("runs once per independent project in a monorepo (not per workspace member)", async () => {
-    if (!(await cargoAvailable())) return;
     const root = makeTempDir();
     try {
       const aDir = path.join(root, "backend-a");
       const bDir = path.join(root, "backend-b");
       fs.mkdirSync(aDir, { recursive: true });
       fs.mkdirSync(bDir, { recursive: true });
+      fs.mkdirSync(path.join(aDir, "src"), { recursive: true });
+      fs.mkdirSync(path.join(bDir, "src"), { recursive: true });
+      writeFile(aDir, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+      writeFile(bDir, "src/lib.rs", "pub fn sub(a: i32, b: i32) -> i32 { a - b }\n");
       writeFile(
         aDir,
         "Cargo.toml",
@@ -116,6 +137,8 @@ describe("Cargo integration (real `cargo check`)", () => {
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: root }, "fix");
       expect(tasks.map((t) => t.cwd).sort()).toEqual([aDir, bDir]);
+      // Unique task ids: the planner must not dedupe the two projects into one.
+      expect(tasks.map((t) => t.id).sort()).toEqual([`cargo-check:${aDir}`, `cargo-check:${bDir}`]);
       for (const task of tasks) {
         expect(task.args).toEqual(["check"]);
         expect(task.args).not.toContain("update");
@@ -125,12 +148,47 @@ describe("Cargo integration (real `cargo check`)", () => {
     }
   });
 
+  it("finds an independent Cargo project nested under a standalone root project", async () => {
+    const root = makeTempDir();
+    try {
+      fs.mkdirSync(path.join(root, "src"), { recursive: true });
+      fs.mkdirSync(path.join(root, "tools"), { recursive: true });
+      fs.mkdirSync(path.join(root, "tools", "src"), { recursive: true });
+      writeFile(root, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+      writeFile(root, "tools/src/lib.rs", "pub fn sub(a: i32, b: i32) -> i32 { a - b }\n");
+      writeFile(
+        root,
+        "Cargo.toml",
+        '[package]\nname = "root-pkg"\nversion = "0.1.0"\nedition = "2021"\n',
+      );
+      writeFile(
+        path.join(root, "tools"),
+        "Cargo.toml",
+        '[package]\nname = "tools-pkg"\nversion = "0.1.0"\nedition = "2021"\n',
+      );
+
+      const adapter = new CargoAdapter();
+      const tasks = await adapter.plan({ cwd: root }, "fix");
+      expect(tasks.map((t) => t.cwd).sort()).toEqual([path.join(root, "tools"), root]);
+      expect(tasks.map((t) => t.id).sort()).toEqual([
+        `cargo-check:${root}`,
+        `cargo-check:${path.join(root, "tools")}`,
+      ]);
+      for (const task of tasks) {
+        expect(task.args).toEqual(["check"]);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("runs once from workspace root for a workspace (not per member)", async () => {
-    if (!(await cargoAvailable())) return;
     const wsDir = makeTempDir();
     try {
       const memberDir = path.join(wsDir, "member-a");
       fs.mkdirSync(memberDir, { recursive: true });
+      fs.mkdirSync(path.join(memberDir, "src"), { recursive: true });
+      writeFile(memberDir, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
       writeFile(wsDir, "Cargo.toml", '[workspace]\nmembers = ["member-a"]\n');
       writeFile(
         memberDir,
@@ -149,9 +207,10 @@ describe("Cargo integration (real `cargo check`)", () => {
   });
 
   it("reports failure when Cargo.toml is invalid", async () => {
-    if (!(await cargoAvailable())) return;
     const dir = makeTempDir();
     try {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
       fs.writeFileSync(path.join(dir, "Cargo.toml"), "[[invalid toml\n", "utf8");
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: dir }, "fix");
@@ -164,9 +223,10 @@ describe("Cargo integration (real `cargo check`)", () => {
   });
 
   it("does not delete Cargo.lock after a failed run", async () => {
-    if (!(await cargoAvailable())) return;
     const dir = makeTempDir();
     try {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
       const good = '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n';
       const { lockfile: lockGood } = await runCargoTasks(dir, good);
       expect(lockGood).not.toBeNull();
