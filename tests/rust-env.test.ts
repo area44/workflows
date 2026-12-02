@@ -599,11 +599,7 @@ describe("Rust Environment Detection", () => {
     it("matches nested member glob crates/**/tools", () => {
       const dir = makeTempDir("rust-nested-member-");
       writeFile(dir, ".git", "");
-      writeFile(
-        dir,
-        "Cargo.toml",
-        '[workspace]\nmembers = ["crates/**/tools"]\n',
-      );
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/**/tools"]\n');
       writeFile(
         dir,
         "crates/app/tools/Cargo.toml",
@@ -622,11 +618,7 @@ describe("Rust Environment Detection", () => {
     it("matches character-class member glob crates/[ab]eta", () => {
       const dir = makeTempDir("rust-charclass-member-");
       writeFile(dir, ".git", "");
-      writeFile(
-        dir,
-        "Cargo.toml",
-        '[workspace]\nmembers = ["crates/[ab]eta"]\n',
-      );
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/[ab]eta"]\n');
       writeFile(dir, "crates/aeta/Cargo.toml", '[package]\nname = "aeta"\nversion = "0.1.0"\n');
       writeFile(dir, "crates/beta/Cargo.toml", '[package]\nname = "beta"\nversion = "0.1.0"\n');
       writeFile(dir, "crates/gamma/Cargo.toml", '[package]\nname = "gamma"\nversion = "0.1.0"\n');
@@ -643,12 +635,12 @@ describe("Rust Environment Detection", () => {
     it("does not match any crate when members glob does not apply", () => {
       const dir = makeTempDir("rust-no-match-");
       writeFile(dir, ".git", "");
+      writeFile(dir, "Cargo.toml", '[workspace]\nmembers = ["crates/listed"]\n');
       writeFile(
         dir,
-        "Cargo.toml",
-        '[workspace]\nmembers = ["crates/listed"]\n',
+        "crates/unlisted/Cargo.toml",
+        '[package]\nname = "unlisted"\nversion = "0.1.0"\n',
       );
-      writeFile(dir, "crates/unlisted/Cargo.toml", '[package]\nname = "unlisted"\nversion = "0.1.0"\n');
 
       try {
         const ctx = inspectRustProject(dir);
