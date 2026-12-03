@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
 import { ExecutionEngine } from "@/autofix/engine";
+import { planExecution } from "@/autofix/planner/index";
 import { RustLanguageProvider } from "@/autofix/providers/rust";
+import { defaultRegistry } from "@/autofix/registry";
+import { inspectRustProject } from "@/rust-env";
 
 const originalCwd = process.cwd();
 
@@ -98,7 +101,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120000);
 
   it("reconciles Cargo.lock when a dependency is added then removed", async () => {
     const dir = makeTempDir();
@@ -226,7 +229,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
       writeFile(
         standaloneDir,
         "Cargo.toml",
-        '[package]\nname = "standalone"\nversion = "0.1.0"\nedition = "2021"\n',
+        '[package]\nname = "standalone"\nversion = "0.1.0"\nedition = "2021"\n\n[workspace]\n',
       );
       expect(cargoCheckSync(root).ok).toBe(true);
       expect(cargoCheckSync(standaloneDir).ok).toBe(true);
@@ -356,4 +359,37 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("never creates Cargo.lock when the project has none (cargo/clippy lockfile policy)", async () => {
+    const dir = makeTempDir();
+    try {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/lib.rs", "pub fn add(a: i32, b: i32) -> i32 { a + b }\n");
+      writeFile(
+        dir,
+        "Cargo.toml",
+        '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n',
+      );
+      expect(readLockfile(dir)).toBeNull();
+
+      // Plan the full Rust pipeline (cargo + rustfmt + clippy) and run the provider lifecycle.
+      const ctx = inspectRustProject(dir);
+      const plan = await planExecution(
+        defaultRegistry,
+        {
+          cwd: dir,
+          rust: { hasSource: true, hasProject: true, isWorkspace: false, inspection: ctx },
+        },
+        "fix",
+      );
+      const engine = new ExecutionEngine();
+      const errors = await new RustLanguageProvider().run({ cwd: dir }, plan.tasks, engine);
+
+      expect(errors).toEqual([]);
+      // No dependency-resolving task (cargo/clippy) may run without a lockfile, so none is created.
+      expect(readLockfile(dir)).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120000);
 });

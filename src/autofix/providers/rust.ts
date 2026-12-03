@@ -1,7 +1,7 @@
 import type { ExecutionEngine } from "@/autofix/engine";
 import type { ExecutionTask, LanguageProvider, ProjectContext, ToolAdapter } from "@/autofix/types";
 
-import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
+import { CargoAdapter, ClippyAdapter, RustfmtAdapter } from "@/autofix/adapters/rust";
 import { collectErrors } from "@/autofix/exec";
 import { hasRustProject } from "@/rust-env";
 
@@ -32,13 +32,17 @@ export class RustLanguageProvider implements LanguageProvider {
   public readonly executionOrder = 2;
 
   private cargoAdapter = new CargoAdapter();
+  private rustfmtAdapter = new RustfmtAdapter();
+  private clippyAdapter = new ClippyAdapter();
 
   public detect(context: ProjectContext): boolean {
     return context.rust?.hasProject ?? hasRustProject(context.cwd);
   }
 
   public getAdapters(_context: ProjectContext): ToolAdapter[] {
-    return [this.cargoAdapter];
+    // Ordered so dependency synchronization (cargo check) runs first, then formatting, then lint
+    // autofix — matching the required Rust pipeline order.
+    return [this.cargoAdapter, this.rustfmtAdapter, this.clippyAdapter];
   }
 
   public run(
