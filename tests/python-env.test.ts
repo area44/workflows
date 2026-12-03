@@ -17,6 +17,8 @@ import {
   type ParsedTomlSuccess,
   type ParsedTomlError,
 } from "@/python-env";
+import { isWorkspaceMember } from "@/python-env/uv-workspace";
+import { isWithin } from "@/utils/directory";
 
 describe("Python Package Manager Detection", () => {
   const fixturesDir = os.tmpdir();
@@ -839,5 +841,54 @@ dev = ["pytest"]
         proj.cleanup();
       }
     });
+  });
+});
+
+describe("isWithin() — segment-aware containment (Python parity with Rust)", () => {
+  const fixturesDir = os.tmpdir();
+
+  it("treats a child directory whose name starts with '..' as inside the root", () => {
+    const root = path.resolve(path.sep === "\\" ? "C:\\repo" : "/repo");
+    const child = path.join(root, "packages", "..shared");
+    expect(isWithin(root, child)).toBe(true);
+    expect(isWithin(root, root)).toBe(true);
+  });
+
+  it("rejects a real parent directory and unrelated siblings", () => {
+    const root = path.resolve(path.sep === "\\" ? "C:\\repo" : "/repo");
+    expect(isWithin(root, path.join(root, ".."))).toBe(false);
+    expect(isWithin(root, path.join(root, "..", "other"))).toBe(false);
+  });
+
+  it("detects the workspace for a member directory named '..shared'", () => {
+    const tempDir = fs.mkdtempSync(path.join(fixturesDir, "py-dotdot-member-"));
+    fs.writeFileSync(path.join(tempDir, ".git"), "");
+    fs.writeFileSync(
+      path.join(tempDir, "pyproject.toml"),
+      "[project]\nname = 'root'\nversion = '0.1.0'\n\n[tool.uv.workspace]\nmembers = ['packages/*']\n",
+    );
+    fs.writeFileSync(path.join(tempDir, "uv.lock"), "version = 1\n");
+    fs.mkdirSync(path.join(tempDir, "packages", "..shared"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tempDir, "packages", "..shared", "pyproject.toml"),
+      "[project]\nname = 'shared'\nversion = '0.1.0'\n",
+    );
+    fs.writeFileSync(path.join(tempDir, "packages", "..shared", "shared.py"), "print('shared')\n");
+
+    const memberDir = path.join(tempDir, "packages", "..shared");
+    try {
+      const ctx = findPythonProjectContext(memberDir);
+      expect(ctx.workspaceRootDir).toBe(path.resolve(tempDir));
+      expect(ctx.pyprojectDir).toBe(path.resolve(memberDir));
+      // uvTomlDir is undefined because workspace config is in pyproject.toml, not a separate uv.toml file
+      expect(
+        isWorkspaceMember(tempDir, memberDir, {
+          members: ["packages/*"],
+          exclude: [],
+        }),
+      ).toBe(true);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

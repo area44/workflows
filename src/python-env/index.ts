@@ -17,7 +17,7 @@ export {
 
 export { parseToml, parseTomlFile, readPyprojectToml, readUvToml } from "./toml-parser";
 
-export { collectParentDirs } from "./directory-utils";
+export { collectParentDirs } from "@/utils/directory";
 export { isDirectoryMatchedByGlobs } from "@/utils/glob";
 
 export {

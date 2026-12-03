@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { collectParentDirs } from "@/utils/directory";
+
 import type { PythonProjectContext, ParsedToml } from "./types";
 
-import { collectParentDirs } from "./directory-utils";
 import { parseTomlFile } from "./toml-parser";
 import { DEFAULT_EXCLUDED_DIRS } from "./types";
 import { findFirstExistingPath, resolveUvLockDir } from "./utils";

@@ -2,12 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { isWithin } from "@/utils/directory";
+import { collectParentDirs } from "@/utils/directory";
 import { isDirectoryMatchedByGlobs } from "@/utils/glob";
 import { isObject } from "@/utils/object";
 
 import type { ParsedToml } from "./types";
 
-import { collectParentDirs } from "./directory-utils";
 import { readPyprojectToml } from "./toml-parser";
 import { isValidUvWorkspaceConfig } from "./types";
 

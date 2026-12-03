@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isWithin } from "@/utils/directory";
 import { isDirectoryMatchedByGlobs, makeMatcher } from "@/utils/glob";
 
 import type { ParsedToml } from "./types";
 
-import { isWithin } from "./directory-utils";
 import { parseTomlFile } from "./toml-parser";
 import { isObject } from "./types";
 
