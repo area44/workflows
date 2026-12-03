@@ -14,19 +14,16 @@ import { collectRustProjectRoots } from "./roots";
 const clippyFormatFailure = (displayCmd: string): string =>
   `Clippy command "${displayCmd}" failed. Check the Rust toolchain, dependencies, and Clippy configuration.`;
 
-function clippyTask(cwd: string, mode: ExecutionMode): ExecutionTask {
-  const isFix = mode === "fix";
+function clippyTask(cwd: string): ExecutionTask {
   return {
     id: `clippy:${cwd}`,
     toolId: "clippy",
     capability: "lint",
     executable: "cargo",
-    args: isFix
-      ? ["clippy", "--fix", "--workspace", "--all-targets", "--allow-dirty", "--allow-staged"]
-      : ["clippy", "--workspace", "--all-targets"],
+    args: ["clippy", "--fix", "--workspace", "--all-targets", "--allow-dirty", "--allow-staged"],
     cwd,
-    mode,
-    description: isFix ? "Clippy: lint autofix" : "Clippy: lint check",
+    mode: "fix",
+    description: "Clippy: lint autofix",
     resolution: "path",
     formatFailure: clippyFormatFailure,
   };
@@ -53,7 +50,7 @@ export class ClippyAdapter implements ToolAdapter {
     return { detected: true, reason: "Cargo project detected" };
   }
 
-  public plan(context: ProjectContext, mode: ExecutionMode): ExecutionTask[] {
+  public plan(context: ProjectContext, _mode: ExecutionMode): ExecutionTask[] {
     const ctx = context.rust?.inspection ?? inspectRustProject(context.cwd);
     const hasSource = context.rust?.hasSource ?? ctx.hasSource;
     if (!hasSource) {
@@ -70,7 +67,7 @@ export class ClippyAdapter implements ToolAdapter {
       if (!projectCtx.hasCargoLock) {
         continue;
       }
-      tasks.push(clippyTask(root, mode));
+      tasks.push(clippyTask(root));
     }
     return tasks;
   }

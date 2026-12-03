@@ -14,17 +14,16 @@ import { collectRustProjectRoots } from "./roots";
 const rustfmtFormatFailure = (displayCmd: string): string =>
   `Rustfmt command "${displayCmd}" failed. Check the Rust toolchain and rustfmt configuration.`;
 
-function rustfmtTask(cwd: string, mode: ExecutionMode): ExecutionTask {
-  const isFix = mode === "fix";
+function rustfmtTask(cwd: string): ExecutionTask {
   return {
     id: `rustfmt:${cwd}`,
     toolId: "rustfmt",
     capability: "format",
     executable: "cargo",
-    args: isFix ? ["fmt", "--all"] : ["fmt", "--all", "--check"],
+    args: ["fmt", "--all"],
     cwd,
-    mode,
-    description: isFix ? "Rustfmt: format" : "Rustfmt: format check",
+    mode: "fix",
+    description: "Rustfmt: format",
     resolution: "path",
     formatFailure: rustfmtFormatFailure,
   };
@@ -48,7 +47,7 @@ export class RustfmtAdapter implements ToolAdapter {
     return { detected: true, reason: "Cargo project detected" };
   }
 
-  public plan(context: ProjectContext, mode: ExecutionMode): ExecutionTask[] {
+  public plan(context: ProjectContext, _mode: ExecutionMode): ExecutionTask[] {
     const ctx = context.rust?.inspection ?? inspectRustProject(context.cwd);
     const hasSource = context.rust?.hasSource ?? ctx.hasSource;
     if (!hasSource) {
@@ -56,6 +55,6 @@ export class RustfmtAdapter implements ToolAdapter {
       return [];
     }
 
-    return collectRustProjectRoots(context).map((root) => rustfmtTask(root, mode));
+    return collectRustProjectRoots(context).map((root) => rustfmtTask(root));
   }
 }

@@ -280,14 +280,15 @@ describe("RustfmtAdapter", () => {
       expect(tasks[0].cwd).toBe(dir);
     });
 
-    it("uses --check in check mode", async () => {
+    it("always runs cargo fmt --all even in check mode", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       fs.mkdirSync(path.join(dir, "src"), { recursive: true });
       writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
       const tasks = new RustfmtAdapter().plan(makeContext(dir), "check");
       expect(tasks).toHaveLength(1);
-      expect(tasks[0].args).toEqual(["fmt", "--all", "--check"]);
+      expect(tasks[0].args).toEqual(["fmt", "--all"]);
+      expect(tasks[0].args).not.toContain("--check");
     });
 
     it("runs once from the workspace root for a workspace member", async () => {
@@ -351,7 +352,7 @@ describe("ClippyAdapter", () => {
       expect(tasks[0].args).not.toContain("--all-features");
     });
 
-    it("does not pass --fix or --allow-dirty in check mode", async () => {
+    it("always runs clippy --fix even in check mode", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       writeFile(dir, "Cargo.lock", "");
@@ -359,8 +360,15 @@ describe("ClippyAdapter", () => {
       writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
       const tasks = new ClippyAdapter().plan(makeContext(dir), "check");
       expect(tasks).toHaveLength(1);
-      expect(tasks[0].args).toEqual(["clippy", "--workspace", "--all-targets"]);
-      expect(tasks[0].args).not.toContain("--fix");
+      expect(tasks[0].args).toEqual([
+        "clippy",
+        "--fix",
+        "--workspace",
+        "--all-targets",
+        "--allow-dirty",
+        "--allow-staged",
+      ]);
+      expect(tasks[0].args).toContain("--fix");
     });
 
     it("skips projects without a Cargo.lock (never creates one)", async () => {

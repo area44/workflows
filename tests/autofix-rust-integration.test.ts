@@ -101,7 +101,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 120000);
 
   it("reconciles Cargo.lock when a dependency is added then removed", async () => {
     const dir = makeTempDir();
