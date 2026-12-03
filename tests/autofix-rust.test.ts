@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
 import { ClippyAdapter } from "@/autofix/adapters/rust/clippy";
 import { RustfmtAdapter } from "@/autofix/adapters/rust/rustfmt";
+import { disabledCapabilities } from "@/autofix/capabilities";
 import { ExecutionEngine } from "@/autofix/engine";
 import { planExecution } from "@/autofix/planner/index";
 import { RustLanguageProvider } from "@/autofix/providers/rust";
@@ -57,8 +58,11 @@ function makeContext(cwd: string, inspection = true) {
     rust: {
       hasSource: Boolean(ctx?.hasSource),
       hasProject: Boolean(ctx?.cargoTomlDir || ctx?.isWorkspace),
+      hasManifest: Boolean(ctx?.cargoTomlDir),
+      hasWorkspace: Boolean(ctx?.isWorkspace),
       isWorkspace: Boolean(ctx?.isWorkspace),
       inspection: ctx,
+      capabilities: disabledCapabilities(),
     },
   };
 }
@@ -190,7 +194,15 @@ describe("CargoAdapter", () => {
         defaultRegistry,
         {
           cwd: root,
-          rust: { hasProject: true, hasSource: false, isWorkspace: false, inspection: ctx },
+          rust: {
+            hasProject: true,
+            hasSource: false,
+            isWorkspace: false,
+            inspection: ctx,
+            hasManifest: true,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         },
         "fix",
       );
@@ -251,9 +263,11 @@ describe("RustfmtAdapter", () => {
       expect(result.detected).toBe(false);
     });
 
-    it("returns true when a Cargo.toml is present", () => {
+    it("returns true when Rust source is present", () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      writeFile(dir, "src/main.rs", "fn main() {}");
       const result = new RustfmtAdapter().detect({ cwd: dir });
       expect(result.detected).toBe(true);
     });

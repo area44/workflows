@@ -1,0 +1,149 @@
+import type { CapabilityStatus, LanguageCapabilities } from "@/autofix/types";
+import type { JsProjectEnvironment, SupportedPackageManager } from "@/javascript-env";
+import type { PythonPackageManagerInfo } from "@/python-env";
+
+function disabled(reason: string): CapabilityStatus {
+  return { enabled: false, reason };
+}
+
+function enabled(reason: string): CapabilityStatus {
+  return { enabled: true, reason };
+}
+
+/**
+ * Computes the independent JavaScript capability statuses from raw inspection flags.
+ *
+ * Dependency maintenance requires a supported manifest (package.json) and a resolvable
+ * package manager (npm/pnpm/bun; npm is the default fallback).
+ * Formatting and linting require supported source files; tool availability is confirmed
+ * by the JavaScript adapters during planning, which emit their own skip reasons.
+ */
+export function computeJsCapabilities(opts: {
+  hasSource: boolean;
+  hasManifest: boolean;
+  hasWorkspace: boolean;
+  packageManager?: SupportedPackageManager | null;
+  env: JsProjectEnvironment;
+}): LanguageCapabilities {
+  const { hasSource, hasManifest, packageManager, env } = opts;
+  const pmName = packageManager ?? resolvePmName(env);
+  return {
+    dependency: hasManifest
+      ? enabled(`package.json present; package manager ${pmName} resolvable`)
+      : disabled("no package.json; dependency maintenance unavailable"),
+    format: hasSource
+      ? enabled("JavaScript/TypeScript source detected; formatter resolved during planning")
+      : disabled("no JavaScript/TypeScript source files; formatting unavailable"),
+    lint: hasSource
+      ? enabled("JavaScript/TypeScript source detected; linter resolved during planning")
+      : disabled("no JavaScript/TypeScript source files; linting unavailable"),
+  };
+}
+
+function resolvePmName(env: JsProjectEnvironment): string {
+  if (env.packageJson?.packageManager) return String(env.packageJson.packageManager);
+  if (env.hasPnpmLock) return "pnpm";
+  if (env.hasBunLock) return "bun";
+  return "npm";
+}
+
+export function isUvWorkspaceConfig(data: unknown): boolean {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return false;
+  const obj = data as Record<string, unknown>;
+  const tool = obj.tool;
+  if (!tool || typeof tool !== "object" || Array.isArray(tool)) return false;
+  const uv = (tool as Record<string, unknown>).uv;
+  if (!uv || typeof uv !== "object" || Array.isArray(uv)) return false;
+  const workspace = (uv as Record<string, unknown>).workspace;
+  return (
+    Array.isArray(workspace) &&
+    workspace.length > 0 &&
+    workspace.every((m) => typeof m === "string")
+  );
+}
+
+/**
+ * Computes the independent Python capability statuses from raw inspection flags.
+ *
+ * Dependency maintenance requires a supported manifest plus a valid project (so a package
+ * manager and lockfile strategy can be selected). A source-only directory (no manifest) does
+ * NOT qualify for dependency maintenance.
+ * Formatting and linting require Python source files; Ruff availability is confirmed by the
+ * Ruff adapter during planning.
+ */
+export function computePythonCapabilities(opts: {
+  hasSource: boolean;
+  hasProject: boolean;
+  hasManifest: boolean;
+  hasWorkspace: boolean;
+  packageManager?: PythonPackageManagerInfo | null;
+}): LanguageCapabilities {
+  const { hasSource, hasProject, hasManifest, packageManager } = opts;
+  const hasInstallableProject =
+    hasManifest && hasProject && Boolean(packageManager?.installCommands?.length);
+  return {
+    dependency: hasInstallableProject
+      ? enabled(
+          `manifest and project detected; package manager ${packageManager?.name ?? "unknown"} available`,
+        )
+      : hasManifest && !hasProject
+        ? disabled(
+            "manifest present but no valid Python project; dependency maintenance unavailable",
+          )
+        : !hasManifest
+          ? disabled("no Python dependency manifest; dependency maintenance unavailable")
+          : disabled(
+              "no installable Python project configuration; dependency maintenance unavailable",
+            ),
+    format: hasSource
+      ? enabled("Python source detected; Ruff formatting resolved during planning")
+      : disabled("no Python source files; formatting unavailable"),
+    lint: hasSource
+      ? enabled("Python source detected; Ruff linting resolved during planning")
+      : disabled("no Python source files; linting unavailable"),
+  };
+}
+
+/**
+ * Computes the independent Rust capability statuses from raw inspection flags.
+ *
+ * Dependency maintenance requires a Cargo manifest and an existing Cargo.lock (Autofix never
+ * auto-creates a lockfile).
+ * Formatting requires Rust source files; rustfmt execution is resolved during planning and is
+ * permitted for source-only directories when a Cargo execution root is available.
+ * Linting (Clippy) requires a Cargo project and dependency context.
+ */
+export function computeRustCapabilities(opts: {
+  hasSource: boolean;
+  hasProject: boolean;
+  hasManifest: boolean;
+  hasWorkspace: boolean;
+  hasCargoLock: boolean;
+}): LanguageCapabilities {
+  const { hasSource, hasProject, hasManifest, hasCargoLock } = opts;
+  return {
+    dependency:
+      hasManifest && hasCargoLock
+        ? enabled("Cargo.toml and Cargo.lock present; dependency synchronization available")
+        : hasManifest && !hasCargoLock
+          ? disabled("Cargo.toml present but no Cargo.lock; lockfile synchronization unavailable")
+          : disabled("no Cargo.toml; dependency maintenance unavailable"),
+    format: hasSource
+      ? enabled("Rust source detected; rustfmt resolved during planning")
+      : disabled("no Rust source files; formatting unavailable"),
+    lint: hasProject
+      ? enabled("Cargo project detected; Clippy linting resolved during planning")
+      : disabled("no Cargo project/workspace; Clippy linting unavailable"),
+  };
+}
+
+/**
+ * Default (all-disabled) capabilities used when a language domain is not detected.
+ */
+export function disabledCapabilities(): LanguageCapabilities {
+  return {
+    dependency: disabled("language domain not detected"),
+    format: disabled("language domain not detected"),
+    lint: disabled("language domain not detected"),
+  };
+}

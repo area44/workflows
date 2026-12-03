@@ -7,7 +7,7 @@ import type {
   ToolAdapter,
 } from "@/autofix/types";
 
-import { hasRustProject, inspectRustProject } from "@/rust-env";
+import { inspectRustProject } from "@/rust-env";
 
 import { collectRustProjectRoots } from "./roots";
 
@@ -40,11 +40,11 @@ export class RustfmtAdapter implements ToolAdapter {
   public readonly capabilities: readonly Capability[] = ["format"];
 
   public detect(context: ProjectContext): AdapterDetectionResult {
-    const hasProject = context.rust?.hasProject ?? hasRustProject(context.cwd);
-    if (!hasProject) {
-      return { detected: false, reason: "no Rust/Cargo project detected" };
+    const hasSource = context.rust?.hasSource ?? inspectRustProject(context.cwd).hasSource;
+    if (!hasSource) {
+      return { detected: false, reason: "no Rust source files detected" };
     }
-    return { detected: true, reason: "Cargo project detected" };
+    return { detected: true, reason: "Rust source detected" };
   }
 
   public plan(context: ProjectContext, _mode: ExecutionMode): ExecutionTask[] {

@@ -176,7 +176,11 @@ export class PythonLanguageProvider implements LanguageProvider {
   private ruffAdapter = new RuffAdapter();
 
   public detect(context: ProjectContext): boolean {
-    return context.python?.hasProject ?? hasPythonProject(context.cwd);
+    const py = context.python;
+    if (py?.hasSource || py?.hasProject || py?.hasManifest) {
+      return true;
+    }
+    return hasPythonProject(context.cwd);
   }
 
   public getAdapters(_context: ProjectContext): ToolAdapter[] {

@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import type { ExecutionTask, LanguageProvider } from "@/autofix/types";
 
+import { disabledCapabilities } from "@/autofix/capabilities";
 import { ExecutionEngine } from "@/autofix/engine";
 import {
   collectErrors,
@@ -790,7 +791,14 @@ process.exit(0);
       const engine = new ExecutionEngine("linux", { signal: controller.signal });
       const context = {
         cwd: tempDir,
-        javascript: { env: inspectJsProjectEnvironment(tempDir), packageManager: "npm" as const },
+        javascript: {
+          env: inspectJsProjectEnvironment(tempDir),
+          packageManager: "npm" as const,
+          hasSource: false,
+          hasManifest: false,
+          hasWorkspace: false,
+          capabilities: disabledCapabilities(),
+        },
       };
 
       const errors = await installAndExecuteJsTasks(context, [], engine);
@@ -1120,6 +1128,10 @@ describe("JavaScript dependency installation lifecycle", () => {
       javascript: {
         env: inspectJsProjectEnvironment(tempDir),
         packageManager: "npm" as const,
+        hasSource: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        capabilities: disabledCapabilities(),
       },
     };
     const provider = new JavaScriptLanguageProvider();
@@ -1142,6 +1154,10 @@ describe("JavaScript dependency installation lifecycle", () => {
       javascript: {
         env: inspectJsProjectEnvironment(tempDir),
         packageManager: "npm" as const,
+        hasSource: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        capabilities: disabledCapabilities(),
       },
     };
     const provider = new JavaScriptLanguageProvider();
@@ -1157,7 +1173,14 @@ describe("JavaScript dependency installation lifecycle", () => {
     fs.rmSync(path.join(tempDir, "package.json"));
     const context = {
       cwd: tempDir,
-      javascript: { env: inspectJsProjectEnvironment(tempDir), packageManager: "npm" as const },
+      javascript: {
+        env: inspectJsProjectEnvironment(tempDir),
+        packageManager: "npm" as const,
+        hasSource: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        capabilities: disabledCapabilities(),
+      },
     };
     const provider = new JavaScriptLanguageProvider();
     const engine = new ExecutionEngine();

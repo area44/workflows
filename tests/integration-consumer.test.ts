@@ -18,6 +18,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
+import { disabledCapabilities } from "@/autofix/capabilities";
 import { resolveEnvironment, writeOutput } from "@/environment-resolver";
 import { inspectJsProjectEnvironment, selectAutofixScripts } from "@/javascript-env";
 import { resolveBuildCommandToParse, resolveBuildOutputPath } from "@/pages/build-command";
@@ -401,8 +402,11 @@ describe("Consumer Project Module Integration Suite", async () => {
             rust: {
               hasSource: true,
               hasProject: true,
+              hasManifest: true,
+              hasWorkspace: true,
               isWorkspace: true,
               inspection: ctx,
+              capabilities: disabledCapabilities(),
             },
           },
           "fix",

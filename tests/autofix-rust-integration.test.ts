@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
+import { disabledCapabilities } from "@/autofix/capabilities";
 import { ExecutionEngine } from "@/autofix/engine";
 import { planExecution } from "@/autofix/planner/index";
 import { RustLanguageProvider } from "@/autofix/providers/rust";
@@ -378,7 +379,15 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         defaultRegistry,
         {
           cwd: dir,
-          rust: { hasSource: true, hasProject: true, isWorkspace: false, inspection: ctx },
+          rust: {
+            hasSource: true,
+            hasProject: true,
+            isWorkspace: false,
+            inspection: ctx,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         },
         "fix",
       );

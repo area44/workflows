@@ -20,6 +20,7 @@ import {
   resolveJsPackageManager,
   sanitizePackageManager,
   type SupportedPackageManager,
+  type JsProjectEnvironment,
 } from "@/javascript-env";
 
 const JS_SETUP_OUTCOME_VARS = [
@@ -42,7 +43,9 @@ function anySetupFailed(vars: readonly string[]): boolean {
  * available. Falls back to resolving from the package manager env override or the project
  * environment, throwing an actionable error when resolution fails.
  */
-export function resolveJsPm(context: ProjectContext): SupportedPackageManager {
+export function resolveJsPm(context: {
+  javascript?: { env: JsProjectEnvironment; packageManager?: SupportedPackageManager };
+}): SupportedPackageManager {
   if (context.javascript?.packageManager) {
     return context.javascript.packageManager;
   }
@@ -125,24 +128,25 @@ async function runJsProvider(
   }
 
   const jsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
-  if (!jsEnv.hasPackageJson) {
-    core.info("No package.json found. Skipping scripts.");
-    return [];
-  }
-  if (jsEnv.packageJsonError) {
-    return [new Error(jsEnv.packageJsonError)];
+
+  // Dependency installation requires a manifest; format/lint tasks can run source-only.
+  if (jsEnv.hasPackageJson) {
+    if (jsEnv.packageJsonError) {
+      return [new Error(jsEnv.packageJsonError)];
+    }
+
+    const jsCtx = { ...context, javascript: { ...context.javascript, env: jsEnv } };
+    const pm = resolveJsPm(jsCtx);
+    try {
+      await installJsDependencies(context.cwd, pm, engine.getSignal());
+    } catch (error) {
+      return [toError(error)];
+    }
+  } else {
+    core.info("No package.json found. Skipping dependency installation.");
   }
 
-  // Install dependencies using the resolved package manager, independent of task presence.
-  const jsCtx = { ...context, javascript: { ...context.javascript, env: jsEnv } };
-  const pm = resolveJsPm(jsCtx);
-  try {
-    await installJsDependencies(context.cwd, pm, engine.getSignal());
-  } catch (error) {
-    return [toError(error)];
-  }
-
-  // Execute autofix tasks only when they exist.
+  // Execute autofix tasks only when they exist (format/lint may run source-only).
   if (tasks.length === 0) {
     core.info("No matching scripts (fix, format, lint, check, etc.) found in package.json.");
     return [];
@@ -166,7 +170,8 @@ export class JavaScriptLanguageProvider implements LanguageProvider {
   private oxfmtAdapter = new OxfmtAdapter();
 
   public detect(context: ProjectContext): boolean {
-    return Boolean(context.javascript?.env.hasPackageJson);
+    const js = context.javascript;
+    return Boolean(js?.env.hasPackageJson || js?.hasSource);
   }
 
   public getAdapters(_context: ProjectContext): ToolAdapter[] {

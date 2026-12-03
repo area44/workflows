@@ -10,7 +10,7 @@ import type {
 } from "@/autofix/types";
 
 import { resolveProjectBinary } from "@/autofix/executable-resolver";
-import { hasVitePlusDependency } from "@/javascript-env";
+import { hasVitePlusDependency, type JsProjectEnvironment } from "@/javascript-env";
 
 import {
   BaseToolAdapter,
@@ -22,7 +22,10 @@ import { hasVitePlusScript } from "./vite-plus-detector";
 
 export { detectToolAvailability, type DetectToolOptions };
 
-export async function resolveVitePlusState(context: ProjectContext): Promise<VitePlusState> {
+export async function resolveVitePlusState(context: {
+  cwd: string;
+  javascript?: { env: JsProjectEnvironment; vitePlusState?: VitePlusState };
+}): Promise<VitePlusState> {
   const pkg = context.javascript?.env.packageJson;
   const hasDep = hasVitePlusDependency(pkg);
   const hasConfig = vitePlusConfig.configFiles.some((f) =>

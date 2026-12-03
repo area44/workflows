@@ -6,16 +6,35 @@ import type { RustProjectContext as RustProjectInspection } from "@/rust-env";
 
 export type Capability = "lint" | "format" | "typecheck" | "assist" | "autofix";
 
+export type ExecutableResolution = "project-binary" | "passthrough" | "path";
+
 export type ExecutionMode = "fix" | "check";
 
 /**
- * Controls how the execution engine resolves a task's executable and reports failures.
+ * Status of a single Autofix capability (dependency maintenance, formatting, or linting).
  *
- * - `passthrough`  Use `executable` as-is (e.g. `npm`, `pnpm`, `bun`). No lookup.
- * - `path`         Confirm `executable` is on PATH via `io.which`, then invoke it by name.
- * - `project-binary` Resolve `executable` from `node_modules/.bin` (or PATH as a fallback).
+ * - `enabled`: whether the operation may run.
+ * - `reason`: a human-readable explanation of why the capability is enabled or skipped.
+ *   Surface this through the existing reporting mechanism so operators know why an
+ *   operation was skipped.
  */
-export type ExecutableResolution = "passthrough" | "path" | "project-binary";
+export interface CapabilityStatus {
+  enabled: boolean;
+  reason: string;
+}
+
+/**
+ * Independent per-operation capabilities for a language domain.
+ *
+ * Each operation is gated on its own evidence and execution context. A complete project
+ * does not imply every capability is enabled, and a source-only directory does not imply
+ * every capability is disabled.
+ */
+export interface LanguageCapabilities {
+  dependency: CapabilityStatus;
+  format: CapabilityStatus;
+  lint: CapabilityStatus;
+}
 
 export interface ExecutionTask {
   id: string;
@@ -67,6 +86,14 @@ export interface JavaScriptProjectContext {
    * Lives on the per-run context, never on a shared adapter instance.
    */
   vitePlusState?: VitePlusState;
+  /** Whether supported JavaScript/TypeScript source files exist (.js, .ts, .jsx, .tsx, .mjs, .cjs). */
+  hasSource: boolean;
+  /** Whether a supported dependency manifest exists (package.json). */
+  hasManifest: boolean;
+  /** Whether a supported workspace has been identified (package.json workspaces). */
+  hasWorkspace: boolean;
+  /** Independent capability status for dependency maintenance, formatting, and linting. */
+  capabilities: LanguageCapabilities;
 }
 
 /**
@@ -81,16 +108,28 @@ export interface VitePlusState {
 
 export interface PythonProjectContextSummary {
   hasSource: boolean;
-  hasProject?: boolean;
+  hasProject: boolean;
+  /** Whether a supported dependency manifest exists (pyproject.toml, requirements.txt, setup.py, setup.cfg, uv.lock). */
+  hasManifest: boolean;
+  /** Whether a supported workspace has been identified (uv workspace). */
+  hasWorkspace: boolean;
   inspection?: PythonProjectInspection;
   packageManager?: PythonPackageManagerInfo | null;
+  /** Independent capability status for dependency maintenance, formatting, and linting. */
+  capabilities: LanguageCapabilities;
 }
 
 export interface RustProjectContextSummary {
   hasSource: boolean;
-  hasProject?: boolean;
+  hasProject: boolean;
+  /** Whether a supported dependency manifest exists (Cargo.toml). */
+  hasManifest: boolean;
+  /** Whether a supported workspace has been identified (Cargo workspace). */
+  hasWorkspace: boolean;
   isWorkspace?: boolean;
   inspection?: RustProjectInspection;
+  /** Independent capability status for dependency maintenance, formatting, and linting. */
+  capabilities: LanguageCapabilities;
 }
 
 export interface ProjectContext {

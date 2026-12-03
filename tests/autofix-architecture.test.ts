@@ -28,6 +28,7 @@ import {
   VitePlusAdapter,
   detectToolAvailability,
 } from "@/autofix/adapters/javascript/tools";
+import { disabledCapabilities } from "@/autofix/capabilities";
 import { ExecutionEngine } from "@/autofix/engine";
 import { formatCommand } from "@/autofix/exec";
 import { isExecutableBinary, resolveProjectBinary } from "@/autofix/executable-resolver";
@@ -131,7 +132,16 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       const registry = createDefaultRegistry();
       const plan = await planExecution(
         registry,
-        { cwd: tempDir, python: { hasSource: true, hasProject: true } },
+        {
+          cwd: tempDir,
+          python: {
+            hasSource: true,
+            hasProject: true,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
+        },
         "fix",
       );
 
@@ -2108,7 +2118,16 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       const registry = createDefaultRegistry();
       const plan = await planExecution(
         registry,
-        { cwd: tempDir, python: { hasSource: true } },
+        {
+          cwd: tempDir,
+          python: {
+            hasSource: true,
+            hasProject: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
+        },
         "fix",
       );
 
@@ -3792,7 +3811,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const adapter = new PrettierAdapter();
         const detection = await adapter.detect({
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         });
         expect(detection.detected).toBe(false);
         expect(detection.hasConfig).toBe(true);
@@ -3833,7 +3858,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const adapter = new BiomeAdapter();
         const detection = await adapter.detect({
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         });
         expect(detection.detected).toBe(false);
         expect(detection.hasConfig).toBe(true);
@@ -3866,7 +3897,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const adapter = new EslintAdapter();
         const detection = await adapter.detect({
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         });
         expect(detection.detected).toBe(false);
         expect(detection.hasConfig).toBe(true);
@@ -3899,7 +3936,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const adapter = new OxlintAdapter();
         const detection = await adapter.detect({
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         });
         expect(detection.detected).toBe(false);
         expect(detection.hasConfig).toBe(true);
@@ -3932,7 +3975,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const adapter = new OxfmtAdapter();
         const detection = await adapter.detect({
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         });
         expect(detection.detected).toBe(false);
         expect(detection.hasConfig).toBe(true);
@@ -4155,7 +4204,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const prettierAdapter = new PrettierAdapter();
         const prettierResult = await prettierAdapter.detect({
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         });
         expect(prettierResult.detected).toBe(false);
         expect(prettierResult.reason).toBe("no Prettier dependency or configuration");
@@ -4231,7 +4286,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const adapter = new VitePlusAdapter();
         const result = await adapter.detect({
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         });
         expect(result.detected).toBe(true);
         expect(result.hasDependency).toBe(true);
@@ -4248,7 +4309,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const adapter = new VitePlusAdapter();
         const result = await adapter.detect({
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         });
         expect(result.detected).toBe(false);
         expect(result.isEligible).toBe(false);
@@ -4266,7 +4333,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         );
         const dummyContext: ProjectContext = {
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         };
 
         // State 1: Config true, Dep true -> eligible
@@ -4286,7 +4359,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         fs.writeFileSync(path.join(tempDir, "package.json"), JSON.stringify({ name: "no-dep" }));
         const noDepContext: ProjectContext = {
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         };
         const state2 = await detectToolAvailability(noDepContext, {
           toolId: "custom",
@@ -4378,7 +4457,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const adapter = new VitePlusAdapter();
         const result = await adapter.detect({
           cwd: tempDir,
-          javascript: { env: inspectJsProjectEnvironment(tempDir) },
+          javascript: {
+            env: inspectJsProjectEnvironment(tempDir),
+            hasSource: false,
+            hasManifest: false,
+            hasWorkspace: false,
+            capabilities: disabledCapabilities(),
+          },
         });
         expect(result.detected).toBe(false);
         expect(result.hasConfig).toBe(true);

@@ -9,6 +9,7 @@ import type {
 } from "@/autofix/types";
 
 import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
+import { disabledCapabilities } from "@/autofix/capabilities";
 import { inspectJsProjectEnvironment } from "@/javascript-env";
 import { hasPythonSource, findPythonProjectContext, hasPythonProject } from "@/python-env";
 import {
@@ -64,12 +65,30 @@ export class Planner {
         env: resolvedJsEnv,
         packageManager: context.javascript?.packageManager,
         vitePlusState,
+        hasSource: context.javascript?.hasSource ?? false,
+        hasManifest: context.javascript?.hasManifest ?? false,
+        hasWorkspace: context.javascript?.hasWorkspace ?? false,
+        capabilities: context.javascript?.capabilities ?? disabledCapabilities(),
       },
       python: {
         hasSource: resolvedHasPythonSource,
-        hasProject: context.python?.hasProject,
+        hasProject: context.python?.hasProject ?? false,
+        hasManifest: context.python?.hasManifest ?? false,
+        hasWorkspace: context.python?.hasWorkspace ?? false,
+        capabilities: context.python?.capabilities ?? disabledCapabilities(),
+        inspection: context.python?.inspection,
+        packageManager: context.python?.packageManager ?? null,
       },
-      rust: context.rust,
+      rust: context.rust
+        ? {
+            ...context.rust,
+            hasSource: context.rust.hasSource ?? false,
+            hasProject: context.rust.hasProject ?? false,
+            hasManifest: context.rust.hasManifest ?? false,
+            hasWorkspace: context.rust.hasWorkspace ?? false,
+            capabilities: context.rust.capabilities ?? disabledCapabilities(),
+          }
+        : undefined,
     };
 
     const selectedTools: ToolRecord[] = [];
