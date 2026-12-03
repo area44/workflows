@@ -77,7 +77,8 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
   // Select the scan limit BEFORE source traversal: low limit for non-project directories,
   // generous limit when a project manifest exists.
   const maxScanDirs = hasManifest ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-  const hasSource = hasPythonSource(cwd, undefined, maxScanDirs);
+  const pySource = hasPythonSource(cwd, undefined, maxScanDirs);
+  const hasSource = pySource.found;
   const hasProject = hasPythonProject(cwd, { ctx, hasSource });
 
   const rustCtx = inspectRustProject(cwd);
@@ -113,12 +114,22 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
     packageManager: jsPm,
     vitePlusState,
     hasSource: jsHasSource,
+    sourceScanResult: {
+      found: jsSource.found,
+      complete: jsSource.complete,
+      visited: jsSource.visited,
+    },
     hasManifest: jsHasManifest,
     hasWorkspace: jsHasWorkspace,
     capabilities: computeJsCapabilities({
       hasSource: jsHasSource,
       hasManifest: jsHasManifest,
       hasWorkspace: jsHasWorkspace,
+      sourceScanResult: {
+        found: jsSource.found,
+        complete: jsSource.complete,
+        visited: jsSource.visited,
+      },
       packageManager: jsPm ?? null,
       env: jsEnv,
     }),
@@ -132,6 +143,11 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
 
   context.python = {
     hasSource,
+    sourceScanResult: {
+      found: pySource.found,
+      complete: pySource.complete,
+      visited: pySource.visited,
+    },
     hasProject,
     hasManifest,
     hasWorkspace: pyHasWorkspace,
@@ -142,11 +158,17 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
       hasProject,
       hasManifest,
       hasWorkspace: pyHasWorkspace,
+      sourceScanResult: {
+        found: pySource.found,
+        complete: pySource.complete,
+        visited: pySource.visited,
+      },
       packageManager: pyPm,
     }),
   };
   context.rust = {
     hasSource: rustCtx.hasSource,
+    sourceScanResult: rustCtx.sourceScanResult,
     hasProject: hasRustProjectFlag,
     hasManifest: rustHasManifest,
     hasWorkspace: rustHasWorkspace,
@@ -157,6 +179,7 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
       hasProject: hasRustProjectFlag,
       hasManifest: rustHasManifest,
       hasWorkspace: rustHasWorkspace,
+      sourceScanResult: rustCtx.sourceScanResult,
       hasCargoLock: rustCtx.hasCargoLock,
     }),
   };
@@ -452,7 +475,7 @@ export async function executeRuffAutofix(
       const ctx = findPythonProjectContext(cwd);
       const hasProject = hasPythonProject(cwd, { ctx });
       const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-      return hasPythonSource(cwd, undefined, maxScanDirs);
+      return hasPythonSource(cwd, undefined, maxScanDirs).found;
     })();
   if (!hasSourceCode) {
     return;

@@ -20,7 +20,7 @@ import {
   hasJsWorkspace,
   DEFAULT_NO_PROJECT_SCAN_DIRS as JS_NO_PROJECT_SCAN_DIRS,
 } from "@/javascript-env";
-import { hasPythonSource, findPythonProjectContext, hasPythonProject } from "@/python-env";
+import { hasPythonSource, findPythonProjectContext } from "@/python-env";
 import {
   DEFAULT_MAX_SCAN_DIRS,
   DEFAULT_NO_PROJECT_SCAN_DIRS,
@@ -47,24 +47,30 @@ export class Planner {
   constructor(private readonly registry: AutofixRegistry) {}
 
   async plan(context: ProjectContext, mode: ExecutionMode = "fix"): Promise<PlannedExecution> {
-    const resolvedHasPythonSource =
-      context.python?.hasSource ??
+    const pythonSourceScan =
+      context.python?.sourceScanResult ??
       (() => {
         const ctx = findPythonProjectContext(context.cwd);
-        const hasProject = hasPythonProject(context.cwd, { ctx });
-        const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+        const hasManifest = Boolean(
+          ctx.pyprojectDir ||
+          ctx.hasRequirementsTxt ||
+          ctx.hasSetupPy ||
+          ctx.hasSetupCfg ||
+          ctx.hasUvLock,
+        );
+        const maxScanDirs = hasManifest ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
         return hasPythonSource(context.cwd, undefined, maxScanDirs);
       })();
+    const resolvedHasPythonSource = context.python?.hasSource ?? pythonSourceScan.found;
     const resolvedJsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
 
     // Compute JS source/manifest from the environment when not precomputed on the context.
-    const jsHasSource =
-      context.javascript?.hasSource ??
-      hasJsSource(
-        context.cwd,
-        undefined,
-        resolvedJsEnv.hasPackageJson ? DEFAULT_MAX_SCAN_DIRS : JS_NO_PROJECT_SCAN_DIRS,
-      ).found;
+    const jsScanLimit = resolvedJsEnv.hasPackageJson
+      ? DEFAULT_MAX_SCAN_DIRS
+      : JS_NO_PROJECT_SCAN_DIRS;
+    const jsSourceScan =
+      context.javascript?.sourceScanResult ?? hasJsSource(context.cwd, undefined, jsScanLimit);
+    const jsHasSource = jsSourceScan.found;
     const jsHasManifest = context.javascript?.hasManifest ?? resolvedJsEnv.hasPackageJson;
     const jsHasWorkspace =
       context.javascript?.hasWorkspace ?? hasJsWorkspace(resolvedJsEnv.packageJson);
@@ -87,18 +93,21 @@ export class Planner {
         packageManager: context.javascript?.packageManager,
         vitePlusState,
         hasSource: jsHasSource,
+        sourceScanResult: jsSourceScan,
         hasManifest: jsHasManifest,
         hasWorkspace: jsHasWorkspace,
         capabilities: computeJsCapabilities({
           hasSource: jsHasSource,
           hasManifest: jsHasManifest,
           hasWorkspace: jsHasWorkspace,
+          sourceScanResult: jsSourceScan,
           packageManager: context.javascript?.packageManager ?? null,
           env: resolvedJsEnv,
         }),
       },
       python: {
         hasSource: resolvedHasPythonSource,
+        sourceScanResult: pythonSourceScan,
         hasProject: context.python?.hasProject ?? false,
         hasManifest: context.python?.hasManifest ?? false,
         hasWorkspace: context.python?.hasWorkspace ?? false,
@@ -107,6 +116,7 @@ export class Planner {
           hasProject: context.python?.hasProject ?? false,
           hasManifest: context.python?.hasManifest ?? false,
           hasWorkspace: context.python?.hasWorkspace ?? false,
+          sourceScanResult: pythonSourceScan,
           packageManager: context.python?.packageManager ?? null,
         }),
         inspection: context.python?.inspection,
@@ -116,6 +126,7 @@ export class Planner {
         ? {
             ...context.rust,
             hasSource: context.rust.hasSource ?? false,
+            sourceScanResult: context.rust.sourceScanResult,
             hasProject: context.rust.hasProject ?? false,
             hasManifest: context.rust.hasManifest ?? false,
             hasWorkspace: context.rust.hasWorkspace ?? false,
@@ -124,6 +135,7 @@ export class Planner {
               hasProject: context.rust.hasProject ?? false,
               hasManifest: context.rust.hasManifest ?? false,
               hasWorkspace: context.rust.hasWorkspace ?? false,
+              sourceScanResult: context.rust.sourceScanResult,
               hasCargoLock: context.rust.inspection?.hasCargoLock ?? false,
             }),
           }

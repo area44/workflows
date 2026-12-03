@@ -66,10 +66,13 @@ function getOrCreateScopeCapabilities(
 
 function getLanguageCapabilities(
   providerId: string | undefined,
+  scope: string | undefined,
   context: ProjectContext,
 ): LanguageCapabilities | undefined {
-  if (!providerId) return undefined;
-  switch (providerId) {
+  const id = providerId ?? scope;
+  if (!id) return undefined;
+  if (id.startsWith("standalone:")) return undefined;
+  switch (id) {
     case "javascript":
       return context.javascript?.capabilities;
     case "python":
@@ -95,6 +98,31 @@ function capabilityEnabled(cap: Capability, langCaps: LanguageCapabilities | und
   }
 }
 
+function allTaskCapabilitiesEnabled(
+  task: ExecutionTask,
+  langCaps: LanguageCapabilities | undefined,
+): boolean {
+  if (!langCaps) return true;
+  const caps = task.capabilities ? [...task.capabilities, task.capability] : [task.capability];
+  return caps.every((cap) => capabilityEnabled(cap, langCaps));
+}
+
+function filterTasksByCapability(
+  tasks: ExecutionTask[],
+  langCaps: LanguageCapabilities | undefined,
+): { kept: ExecutionTask[]; skipped: ExecutionTask[] } {
+  const kept: ExecutionTask[] = [];
+  const skipped: ExecutionTask[] = [];
+  for (const task of tasks) {
+    if (allTaskCapabilitiesEnabled(task, langCaps)) {
+      kept.push(task);
+    } else {
+      skipped.push(task);
+    }
+  }
+  return { kept, skipped };
+}
+
 function adapterCapabilitiesEnabled(
   adapter: ToolAdapter,
   langCaps: LanguageCapabilities | undefined,
@@ -114,7 +142,7 @@ export async function processCandidateTools(
 ): Promise<void> {
   for (const candidate of candidateTools) {
     const adapter = candidate.adapter;
-    const langCaps = getLanguageCapabilities(candidate.providerId, context);
+    const langCaps = getLanguageCapabilities(candidate.providerId, candidate.scope, context);
     if (!adapterCapabilitiesEnabled(adapter, langCaps)) {
       const disabledCaps = adapter.capabilities
         .map((cap) => {
@@ -142,13 +170,21 @@ export async function processCandidateTools(
       continue;
     }
 
-    const { kept, skipped } = filterCandidateTasks(plannedTasks, scopeCapabilities);
+    const { kept: capabilityKept, skipped: capabilitySkipped } = filterTasksByCapability(
+      plannedTasks,
+      langCaps,
+    );
+
+    const { kept, skipped } = filterCandidateTasks(capabilityKept, scopeCapabilities);
 
     if (kept.length === 0) {
+      const skippedReasons = capabilitySkipped
+        .map((t) => `capability ${t.capability} disabled`)
+        .concat(skipped.map((t) => `capability ${t.capability} covered by higher priority tool`));
       skippedTools.push({
         id: adapter.id,
         name: adapter.name,
-        reason: "all capabilities already covered by higher priority tool",
+        reason: skippedReasons.join("; "),
         providerId: candidate.providerId,
       });
       continue;
@@ -174,12 +210,20 @@ export async function processCandidateTools(
       ),
     );
 
-    if (skipped.length > 0) {
-      const skippedCaps = Array.from(new Set(skipped.map((t) => t.capability))).join(", ");
+    if (skipped.length > 0 || capabilitySkipped.length > 0) {
+      const skippedReasons: string[] = [];
+      if (capabilitySkipped.length > 0) {
+        const caps = Array.from(new Set(capabilitySkipped.map((t) => t.capability))).join(", ");
+        skippedReasons.push(`capability ${caps} disabled`);
+      }
+      if (skipped.length > 0) {
+        const skippedCaps = Array.from(new Set(skipped.map((t) => t.capability))).join(", ");
+        skippedReasons.push(`partially skipped (${skippedCaps} covered by higher priority tool)`);
+      }
       skippedTools.push({
         id: adapter.id,
         name: adapter.name,
-        reason: `partially skipped (${skippedCaps} covered by higher priority tool)`,
+        reason: skippedReasons.join("; "),
         providerId: candidate.providerId,
       });
     }

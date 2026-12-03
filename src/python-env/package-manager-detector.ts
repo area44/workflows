@@ -239,9 +239,10 @@ export function hasPythonProject(
   precomputed?: { ctx?: PythonProjectContext; hasSource?: boolean },
 ): boolean {
   const ctx = precomputed?.ctx ?? findPythonProjectContext(cwd);
+  const precomputedHasSource = precomputed?.hasSource;
   const hasSource =
-    precomputed?.hasSource ??
-    hasPythonSource(cwd, DEFAULT_EXCLUDED_DIRS, DEFAULT_NO_PROJECT_SCAN_DIRS);
+    precomputedHasSource ??
+    hasPythonSource(cwd, DEFAULT_EXCLUDED_DIRS, DEFAULT_NO_PROJECT_SCAN_DIRS).found;
   if (hasSource) {
     return true;
   }
@@ -329,7 +330,7 @@ export function resolvePythonEnvironment(cwd: string = process.cwd()): ResolvedP
     ctx.hasUvLock,
   );
   const maxScanDirs = hasManifest ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-  const hasSource = hasPythonSource(cwd, DEFAULT_EXCLUDED_DIRS, maxScanDirs);
+  const hasSource = hasPythonSource(cwd, DEFAULT_EXCLUDED_DIRS, maxScanDirs).found;
 
   if (!hasManifest && !hasSource) {
     return {

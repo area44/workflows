@@ -23,16 +23,21 @@ export function computeJsCapabilities(opts: {
   hasSource: boolean;
   hasManifest: boolean;
   hasWorkspace: boolean;
+  sourceScanResult?: { found: boolean; complete: boolean; visited: number };
   packageManager?: SupportedPackageManager | null;
   env: JsProjectEnvironment;
 }): LanguageCapabilities {
-  const { hasSource, hasManifest, packageManager, env } = opts;
+  const { hasSource, hasManifest, packageManager, env, sourceScanResult } = opts;
   const pmName = packageManager ?? resolvePmName(env);
   const pmResolved = Boolean(packageManager);
   // JavaScript format/lint tools (Prettier, ESLint, Biome, etc.) are configured via
   // config files (.prettierrc, .eslintrc, biome.json, etc.) alongside package.json,
   // so they are applicable whenever a manifest exists even without loose source files.
   const hasJsTarget = hasSource || hasManifest;
+  // When the source scan hit its limit without finding anything, source presence is
+  // unknown rather than definitively absent; do not conclude "no source" from an
+  // incomplete scan.
+  const sourceUnknown = sourceScanResult && !sourceScanResult.found && !sourceScanResult.complete;
   return {
     dependency:
       hasManifest && pmResolved
@@ -44,10 +49,14 @@ export function computeJsCapabilities(opts: {
           : disabled("no package.json; dependency maintenance unavailable"),
     format: hasJsTarget
       ? enabled("JavaScript/TypeScript target detected; formatter resolved during planning")
-      : disabled("no JavaScript/TypeScript target; formatting unavailable"),
+      : sourceUnknown
+        ? disabled("source scan incomplete; source presence unknown; formatting unavailable")
+        : disabled("no JavaScript/TypeScript target; formatting unavailable"),
     lint: hasJsTarget
       ? enabled("JavaScript/TypeScript target detected; linter resolved during planning")
-      : disabled("no JavaScript/TypeScript target; linting unavailable"),
+      : sourceUnknown
+        ? disabled("source scan incomplete; source presence unknown; linting unavailable")
+        : disabled("no JavaScript/TypeScript target; linting unavailable"),
   };
 }
 
@@ -87,11 +96,15 @@ export function computePythonCapabilities(opts: {
   hasProject: boolean;
   hasManifest: boolean;
   hasWorkspace: boolean;
+  sourceScanResult?: { found: boolean; complete: boolean; visited: number };
   packageManager?: PythonPackageManagerInfo | null;
 }): LanguageCapabilities {
-  const { hasSource, hasProject, hasManifest, packageManager } = opts;
+  const { hasSource, hasProject, hasManifest, packageManager, sourceScanResult } = opts;
   const hasInstallableProject =
     hasManifest && hasProject && Boolean(packageManager?.installCommands?.length);
+  // When the source scan hit its limit without finding anything, source presence is
+  // unknown rather than definitively absent.
+  const sourceUnknown = sourceScanResult && !sourceScanResult.found && !sourceScanResult.complete;
   return {
     dependency: hasInstallableProject
       ? enabled(
@@ -108,10 +121,14 @@ export function computePythonCapabilities(opts: {
             ),
     format: hasSource
       ? enabled("Python source detected; Ruff formatting resolved during planning")
-      : disabled("no Python source files; formatting unavailable"),
+      : sourceUnknown
+        ? disabled("source scan incomplete; source presence unknown; formatting unavailable")
+        : disabled("no Python source files; formatting unavailable"),
     lint: hasSource
       ? enabled("Python source detected; Ruff linting resolved during planning")
-      : disabled("no Python source files; linting unavailable"),
+      : sourceUnknown
+        ? disabled("source scan incomplete; source presence unknown; linting unavailable")
+        : disabled("no Python source files; linting unavailable"),
   };
 }
 
@@ -129,9 +146,13 @@ export function computeRustCapabilities(opts: {
   hasProject: boolean;
   hasManifest: boolean;
   hasWorkspace: boolean;
+  sourceScanResult?: { found: boolean; complete: boolean; visited: number };
   hasCargoLock: boolean;
 }): LanguageCapabilities {
-  const { hasSource, hasProject, hasManifest, hasCargoLock } = opts;
+  const { hasSource, hasProject, hasManifest, hasCargoLock, sourceScanResult } = opts;
+  // When the source scan hit its limit without finding anything, source presence is
+  // unknown rather than definitively absent.
+  const sourceUnknown = sourceScanResult && !sourceScanResult.found && !sourceScanResult.complete;
   return {
     dependency:
       hasManifest && hasCargoLock
@@ -141,7 +162,9 @@ export function computeRustCapabilities(opts: {
           : disabled("no Cargo.toml; dependency maintenance unavailable"),
     format: hasSource
       ? enabled("Rust source detected; rustfmt resolved during planning")
-      : disabled("no Rust source files; formatting unavailable"),
+      : sourceUnknown
+        ? disabled("source scan incomplete; source presence unknown; formatting unavailable")
+        : disabled("no Rust source files; formatting unavailable"),
     lint: hasProject
       ? enabled("Cargo project detected; Clippy linting resolved during planning")
       : disabled("no Cargo project/workspace; Clippy linting unavailable"),

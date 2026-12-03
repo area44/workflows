@@ -123,7 +123,7 @@ async function runPythonProvider(
       const ctx = findPythonProjectContext(context.cwd);
       const hasProject = hasPythonProject(context.cwd, { ctx });
       const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-      return hasPythonSource(context.cwd, undefined, maxScanDirs);
+      return hasPythonSource(context.cwd, undefined, maxScanDirs).found;
     })();
   const isPythonProject = context.python?.hasProject ?? hasPythonProject(context.cwd);
 

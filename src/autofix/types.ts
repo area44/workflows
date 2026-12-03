@@ -88,6 +88,9 @@ export interface JavaScriptProjectContext {
   vitePlusState?: VitePlusState;
   /** Whether supported JavaScript/TypeScript source files exist (.js, .ts, .jsx, .tsx, .mjs, .cjs). */
   hasSource: boolean;
+  /** Scan metadata for source detection. `complete: false` means the scan hit the directory
+   * limit before exhausting the tree, so `hasSource: false` is best-effort, not definitive. */
+  sourceScanResult?: { found: boolean; complete: boolean; visited: number };
   /** Whether a supported dependency manifest exists (package.json). */
   hasManifest: boolean;
   /** Whether a supported workspace has been identified (package.json workspaces). */
@@ -108,6 +111,9 @@ export interface VitePlusState {
 
 export interface PythonProjectContextSummary {
   hasSource: boolean;
+  /** Scan metadata for source detection. `complete: false` means the scan hit the directory
+   * limit before exhausting the tree, so `hasSource: false` is best-effort, not definitive. */
+  sourceScanResult?: { found: boolean; complete: boolean; visited: number };
   hasProject: boolean;
   /** Whether a supported dependency manifest exists (pyproject.toml, requirements.txt, setup.py, setup.cfg, uv.lock). */
   hasManifest: boolean;
@@ -121,6 +127,9 @@ export interface PythonProjectContextSummary {
 
 export interface RustProjectContextSummary {
   hasSource: boolean;
+  /** Scan metadata for source detection. `complete: false` means the scan hit the directory
+   * limit before exhausting the tree, so `hasSource: false` is best-effort, not definitive. */
+  sourceScanResult?: { found: boolean; complete: boolean; visited: number };
   hasProject: boolean;
   /** Whether a supported dependency manifest exists (Cargo.toml). */
   hasManifest: boolean;

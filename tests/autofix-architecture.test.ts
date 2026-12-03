@@ -2198,7 +2198,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       expect(plan.skippedTools).toContainEqual(
         expect.objectContaining({
           id: "standalone-fmt",
-          reason: "all capabilities already covered by higher priority tool",
+          reason: "capability format covered by higher priority tool",
         }),
       );
     });
@@ -2261,7 +2261,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       expect(plan.skippedTools).toContainEqual(
         expect.objectContaining({
           id: "second-fmt",
-          reason: "all capabilities already covered by higher priority tool",
+          reason: "capability format covered by higher priority tool",
         }),
       );
     });
