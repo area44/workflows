@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { isMain } from "@/utils/is-main";
 
-describe("isMainModule utility", () => {
+describe("isMain utility", () => {
   const originalArgv1 = process.argv[1];
 
   afterEach(() => {

@@ -55,18 +55,8 @@ export interface ResolvedPythonEnvironment {
   hasSource: boolean;
 }
 
-export interface ParsedTomlSuccess {
-  success: true;
-  data: Record<string, unknown>;
-  rawContent?: string;
-}
-
-export interface ParsedTomlError {
-  success: false;
-  error: Error;
-}
-
-export type ParsedToml = ParsedTomlSuccess | ParsedTomlError;
+import type { ParsedTomlSuccess, ParsedTomlError, ParsedToml } from "@/utils/toml";
+export type { ParsedTomlSuccess, ParsedTomlError, ParsedToml };
 
 export interface PythonProjectContext {
   cwd: string;
