@@ -1,6 +1,6 @@
 import * as core from "@actions/core";
 
-import { isMainModule } from "@/utils/is-main-module";
+import { isMain } from "@/utils/is-main";
 
 export interface SiteVariables {
   site: string;
@@ -91,6 +91,6 @@ export function setSiteVariables(): void {
   }
 }
 
-if (process.env.NODE_ENV !== "test" && isMainModule(import.meta.url)) {
+if (process.env.NODE_ENV !== "test" && isMain(import.meta.url)) {
   setSiteVariables();
 }

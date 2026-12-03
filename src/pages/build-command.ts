@@ -4,7 +4,7 @@ import * as io from "@actions/io";
 import fs from "node:fs";
 import path from "node:path";
 
-import { isMainModule } from "@/utils/is-main-module";
+import { isMain } from "@/utils/is-main";
 
 export interface ParsedCommand {
   command: string;
@@ -305,7 +305,7 @@ export async function runBuildCommand(options?: RunBuildCommandOptions): Promise
   return 0;
 }
 
-if (process.env.NODE_ENV !== "test" && isMainModule(import.meta.url)) {
+if (process.env.NODE_ENV !== "test" && isMain(import.meta.url)) {
   if (process.argv.includes("--validate-only")) {
     try {
       const resolvedPath = validateBuildOutput();

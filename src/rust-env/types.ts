@@ -17,18 +17,8 @@ export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [
   "node_modules",
 ] as const;
 
-export interface ParsedTomlSuccess {
-  success: true;
-  data: Record<string, unknown>;
-  rawContent?: string;
-}
-
-export interface ParsedTomlError {
-  success: false;
-  error: Error;
-}
-
-export type ParsedToml = ParsedTomlSuccess | ParsedTomlError;
+import type { ParsedTomlSuccess, ParsedTomlError, ParsedToml } from "@/utils/toml";
+export type { ParsedTomlSuccess, ParsedTomlError, ParsedToml };
 
 export interface RustToolchainInfo {
   /** Absolute path to the toolchain file. */
@@ -79,6 +69,5 @@ export interface ResolvedRustEnvironment {
   toolchain?: RustToolchainInfo;
 }
 
-export function isObject(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
-}
+import { isObject } from "../utils/object";
+export { isObject };

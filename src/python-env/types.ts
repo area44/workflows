@@ -55,18 +55,8 @@ export interface ResolvedPythonEnvironment {
   hasSource: boolean;
 }
 
-export interface ParsedTomlSuccess {
-  success: true;
-  data: Record<string, unknown>;
-  rawContent?: string;
-}
-
-export interface ParsedTomlError {
-  success: false;
-  error: Error;
-}
-
-export type ParsedToml = ParsedTomlSuccess | ParsedTomlError;
+import type { ParsedTomlSuccess, ParsedTomlError, ParsedToml } from "@/utils/toml";
+export type { ParsedTomlSuccess, ParsedTomlError, ParsedToml };
 
 export interface PythonProjectContext {
   cwd: string;
@@ -87,9 +77,8 @@ export interface PythonProjectContext {
   setupCfgDir?: string;
 }
 
-export function isObject(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
-}
+import { isObject } from "../utils/object";
+export { isObject };
 
 export function isValidUvWorkspaceConfig(workspace: unknown): boolean {
   if (!isObject(workspace)) return false;

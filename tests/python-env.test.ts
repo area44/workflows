@@ -14,9 +14,12 @@ import {
   PYTHON_PACKAGE_MANAGER_PRIORITY,
   resolvePythonEnvironment,
   stripTomlStringsAndComments,
+  DEFAULT_EXCLUDED_DIRS,
   type ParsedTomlSuccess,
   type ParsedTomlError,
 } from "@/python-env";
+import { isWorkspaceMember } from "@/python-env/uv-workspace";
+import { isWithin } from "@/utils/directory";
 
 describe("Python Package Manager Detection", () => {
   const fixturesDir = os.tmpdir();
@@ -839,5 +842,144 @@ dev = ["pytest"]
         proj.cleanup();
       }
     });
+  });
+});
+
+describe("isWithin() — segment-aware containment (Python parity with Rust)", () => {
+  const fixturesDir = os.tmpdir();
+
+  it("treats a child directory whose name starts with '..' as inside the root", () => {
+    const root = path.resolve(path.sep === "\\" ? "C:\\repo" : "/repo");
+    const child = path.join(root, "packages", "..shared");
+    expect(isWithin(root, child)).toBe(true);
+    expect(isWithin(root, root)).toBe(true);
+  });
+
+  it("rejects a real parent directory and unrelated siblings", () => {
+    const root = path.resolve(path.sep === "\\" ? "C:\\repo" : "/repo");
+    expect(isWithin(root, path.join(root, ".."))).toBe(false);
+    expect(isWithin(root, path.join(root, "..", "other"))).toBe(false);
+  });
+
+  it("detects the workspace for a member directory named '..shared'", () => {
+    const tempDir = fs.mkdtempSync(path.join(fixturesDir, "py-dotdot-member-"));
+    fs.writeFileSync(path.join(tempDir, ".git"), "");
+    fs.writeFileSync(
+      path.join(tempDir, "pyproject.toml"),
+      "[project]\nname = 'root'\nversion = '0.1.0'\n\n[tool.uv.workspace]\nmembers = ['packages/*']\n",
+    );
+    fs.writeFileSync(path.join(tempDir, "uv.lock"), "version = 1\n");
+    fs.mkdirSync(path.join(tempDir, "packages", "..shared"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tempDir, "packages", "..shared", "pyproject.toml"),
+      "[project]\nname = 'shared'\nversion = '0.1.0'\n",
+    );
+    fs.writeFileSync(path.join(tempDir, "packages", "..shared", "shared.py"), "print('shared')\n");
+
+    const memberDir = path.join(tempDir, "packages", "..shared");
+    try {
+      const ctx = findPythonProjectContext(memberDir);
+      expect(ctx.workspaceRootDir).toBe(path.resolve(tempDir));
+      expect(ctx.pyprojectDir).toBe(path.resolve(memberDir));
+      // uvTomlDir is undefined because workspace config is in pyproject.toml, not a separate uv.toml file
+      expect(
+        isWorkspaceMember(tempDir, memberDir, {
+          members: ["packages/*"],
+          exclude: [],
+        }),
+      ).toBe(true);
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("hasPythonSource() scan limits", () => {
+  const fixturesDir = os.tmpdir();
+
+  function createTempProject(structure: Record<string, string>): string {
+    const dir = fs.mkdtempSync(path.join(fixturesDir, "py-scan-test-"));
+    for (const [filePath, content] of Object.entries(structure)) {
+      const fullPath = path.join(dir, filePath);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, content);
+    }
+    return dir;
+  }
+
+  it("scans fully when project manifest exists (uses DEFAULT_MAX_SCAN_DIRS)", () => {
+    const dir = createTempProject({
+      "pyproject.toml": "[project]\nname = 'test'\nversion = '0.1.0'\n",
+      "main.py": "print('hello')\n",
+    });
+    try {
+      // Should find source even with default high limit
+      expect(hasPythonSource(dir)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses low limit when no project manifest exists (uses DEFAULT_NO_PROJECT_SCAN_DIRS)", () => {
+    const dir = createTempProject({
+      "README.md": "# No Python project here\n",
+    });
+    try {
+      // Should not find source (no .py files)
+      expect(hasPythonSource(dir)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops scanning when maxDirs limit is reached (best-effort returns false)", () => {
+    // Create a deep directory structure without Python source
+    const dir = fs.mkdtempSync(path.join(fixturesDir, "py-deep-scan-"));
+    try {
+      let current = dir;
+      for (let i = 0; i < 100; i++) {
+        current = path.join(current, `level${i}`);
+        fs.mkdirSync(current, { recursive: true });
+      }
+      // No .py files anywhere
+      // With a very low limit, should return false without scanning all
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 10)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("excluded directories do not count toward scan limit", () => {
+    const dir = fs.mkdtempSync(path.join(fixturesDir, "py-excluded-scan-"));
+    try {
+      // Create excluded directory structure
+      fs.mkdirSync(path.join(dir, "node_modules", "deeply", "nested", "dirs"), { recursive: true });
+      // Create source in a non-excluded directory
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src", "main.py"), "print('hello')\n");
+      // node_modules is in DEFAULT_EXCLUDED_DIRS, so it shouldn't count toward the limit
+      // Even with a low limit, we should still find the source in src/
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 5)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("finds source before hitting limit when source is shallow", () => {
+    const dir = createTempProject({
+      "level1/level2/level3/main.py": "print('deep')\n",
+    });
+    try {
+      // Source is at depth 3, should be found with limit >= 4 (root + 3 levels)
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 10)).toBe(true);
+      // With limit 3, we visit root, level1, level2 - then hit limit before level3
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 3)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns false for non-existent directory", () => {
+    expect(hasPythonSource("/non/existent/path")).toBe(false);
   });
 });

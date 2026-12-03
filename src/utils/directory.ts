@@ -3,8 +3,7 @@ import path from "node:path";
 
 /**
  * Traverses directories from cwd up to the repository root (stopping at .git or filesystem root)
- * so Rust project configuration, manifests, and toolchain files can be discovered across
- * parent directories and workspace roots.
+ * to gather project configuration, manifests, and lockfiles across parent directories and workspace roots.
  */
 export function collectParentDirs(resolvedCwd: string): string[] {
   const dirs: string[] = [];

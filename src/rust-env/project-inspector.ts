@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { collectParentDirs, isWithin } from "@/utils/directory";
+
 import type { ParsedToml, RustProjectContext, RustToolchainInfo } from "./types";
 
-import { collectParentDirs, isWithin } from "./directory-utils";
 import { parseTomlFile } from "./toml-parser";
 import { DEFAULT_EXCLUDED_DIRS, isObject } from "./types";
 import { findWorkspaceRoot, getWorkspaceConfigInDir, resolveWorkspaceMembers } from "./workspace";

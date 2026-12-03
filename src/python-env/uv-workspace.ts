@@ -1,13 +1,15 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isWithin } from "@/utils/directory";
+import { collectParentDirs } from "@/utils/directory";
 import { isDirectoryMatchedByGlobs } from "@/utils/glob";
+import { isObject } from "@/utils/object";
 
 import type { ParsedToml } from "./types";
 
-import { collectParentDirs } from "./directory-utils";
 import { readPyprojectToml } from "./toml-parser";
-import { isValidUvWorkspaceConfig, isObject } from "./types";
+import { isValidUvWorkspaceConfig } from "./types";
 
 export function isWorkspaceMember(
   wsRootDir: string,
@@ -16,12 +18,12 @@ export function isWorkspaceMember(
 ): boolean {
   const resolvedWsRoot = path.resolve(wsRootDir);
   const resolvedChild = path.resolve(childDir);
-  const relPath = path.relative(resolvedWsRoot, resolvedChild).replace(/\\/g, "/");
 
-  if (relPath.startsWith("..") || path.isAbsolute(relPath)) {
+  if (!isWithin(resolvedWsRoot, resolvedChild)) {
     return false;
   }
 
+  const relPath = path.relative(resolvedWsRoot, resolvedChild).replace(/\\/g, "/");
   const members = Array.isArray(workspaceConfig.members)
     ? workspaceConfig.members.filter((m): m is string => typeof m === "string")
     : [];

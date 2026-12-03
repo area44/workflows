@@ -17,7 +17,7 @@ export {
 
 export { parseToml, parseTomlFile, readPyprojectToml, readUvToml } from "./toml-parser";
 
-export { collectParentDirs } from "./directory-utils";
+export { collectParentDirs } from "@/utils/directory";
 export { isDirectoryMatchedByGlobs } from "@/utils/glob";
 
 export {
@@ -32,6 +32,9 @@ export {
   inspectPythonProject,
   hasPythonSource,
   findPythonProjectContext,
+  DEFAULT_MAX_SCAN_DIRS,
+  DEFAULT_NO_PROJECT_SCAN_DIRS,
+  type InspectPythonOptions,
 } from "./project-inspector";
 
 export { stripTomlStringsAndComments } from "./toml-stripper";
