@@ -87,9 +87,8 @@ export interface PythonProjectContext {
   setupCfgDir?: string;
 }
 
-export function isObject(val: unknown): val is Record<string, unknown> {
-  return typeof val === "object" && val !== null && !Array.isArray(val);
-}
+import { isObject } from "../utils/object";
+export { isObject };
 
 export function isValidUvWorkspaceConfig(workspace: unknown): boolean {
   if (!isObject(workspace)) return false;

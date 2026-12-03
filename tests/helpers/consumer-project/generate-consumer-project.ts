@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isMainModule } from "../../../src/utils/is-main-module.js";
+import { isMain } from "../../../src/utils/is-main.js";
 
 /**
  * Normalizes a project name for Python package compatibility (PEP 508 / PEP 621).
@@ -676,7 +676,7 @@ export function parseCliArgs(args: string[]): {
   return { targetDir, options };
 }
 
-if (isMainModule(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const { targetDir, options } = parseCliArgs(process.argv.slice(2));
 
   if (!targetDir || targetDir.startsWith("-")) {

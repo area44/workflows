@@ -27,7 +27,7 @@ import {
   type PythonPackageManagerInfo,
 } from "@/python-env";
 import { hasRustProject, inspectRustProject } from "@/rust-env";
-import { isMainModule } from "@/utils/is-main-module";
+import { isMain } from "@/utils/is-main";
 
 export { sanitizePackageManager };
 
@@ -358,6 +358,6 @@ export async function executeRuffAutofix(
   }
 }
 
-if (process.env.NODE_ENV !== "test" && isMainModule(import.meta.url)) {
+if (process.env.NODE_ENV !== "test" && isMain(import.meta.url)) {
   void run();
 }

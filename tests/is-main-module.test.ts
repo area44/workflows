@@ -2,7 +2,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import { isMainModule } from "@/utils/is-main-module";
+import { isMain } from "@/utils/is-main";
 
 describe("isMainModule utility", () => {
   const originalArgv1 = process.argv[1];
@@ -13,14 +13,14 @@ describe("isMainModule utility", () => {
 
   it("should return false if process.argv[1] is undefined or empty", () => {
     process.argv[1] = "";
-    expect(isMainModule(import.meta.url)).toBe(false);
+    expect(isMain(import.meta.url)).toBe(false);
   });
 
   it("should return true when import.meta.url matches process.argv[1]", () => {
     const filePath = path.resolve("src/environment-resolver.ts");
     process.argv[1] = filePath;
     const metaUrl = pathToFileURL(filePath).href;
-    expect(isMainModule(metaUrl)).toBe(true);
+    expect(isMain(metaUrl)).toBe(true);
   });
 
   it("should return false when import.meta.url does not match process.argv[1]", () => {
@@ -28,12 +28,12 @@ describe("isMainModule utility", () => {
     const otherPath = path.resolve("src/autofix/index.ts");
     process.argv[1] = otherPath;
     const metaUrl = pathToFileURL(filePath).href;
-    expect(isMainModule(metaUrl)).toBe(false);
+    expect(isMain(metaUrl)).toBe(false);
   });
 
   it("should return false if realpathSync throws on non-existent process.argv[1]", () => {
     process.argv[1] = path.resolve("non-existent-directory/non-existent-file.ts");
-    expect(isMainModule(import.meta.url)).toBe(false);
+    expect(isMain(import.meta.url)).toBe(false);
   });
 });
 
@@ -59,10 +59,10 @@ describe("ESM URL round-trip (pathToFileURL / fileURLToPath)", () => {
     expect(path.normalize(back)).toBe(path.normalize(filePath));
   });
 
-  it("isMainModule works with file:// URL from pathToFileURL", () => {
+  it("isMain works with file:// URL from pathToFileURL", () => {
     const filePath = path.resolve("src/environment-resolver.ts");
     process.argv[1] = filePath;
     const metaUrl = pathToFileURL(filePath).href;
-    expect(isMainModule(metaUrl)).toBe(true);
+    expect(isMain(metaUrl)).toBe(true);
   });
 });
