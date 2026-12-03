@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import type {
   AdapterDetectionResult,
   Capability,
@@ -29,10 +32,77 @@ function rustfmtTask(cwd: string): ExecutionTask {
   };
 }
 
+function rustfmtSourceFilesTask(cwd: string, sourceFiles: string[]): ExecutionTask {
+  return {
+    id: `rustfmt:source:${cwd}`,
+    toolId: "rustfmt",
+    capability: "format",
+    executable: "rustfmt",
+    args: [...sourceFiles, "--emit", "files"],
+    cwd,
+    mode: "fix",
+    description: "Rustfmt: format source files",
+    resolution: "path",
+    formatFailure: rustfmtFormatFailure,
+  };
+}
+
+/**
+ * Collects `.rs` source files under `cwd`, bounded by `maxDirs` directory reads.
+ * Skips common dependency, build, cache, and VCS directories.
+ */
+function collectRustSourceFiles(cwd: string, maxDirs: number = 5_000): string[] {
+  const files: string[] = [];
+  const stack: string[] = [cwd];
+  let visited = 0;
+  const excludedDirs = new Set([
+    "target",
+    ".git",
+    "node_modules",
+    ".venv",
+    "venv",
+    "env",
+    "site-packages",
+    "__pycache__",
+    "dist",
+    "build",
+    "out",
+    ".next",
+    ".astro",
+    "vendor",
+    ".yarn",
+  ]);
+
+  while (stack.length > 0 && visited < maxDirs) {
+    const currentDir = stack.pop()!;
+    visited++;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        if (!excludedDirs.has(entry.name)) {
+          stack.push(fullPath);
+        }
+      } else if (entry.isFile() && entry.name.endsWith(".rs")) {
+        files.push(fullPath);
+      }
+    }
+  }
+  return files;
+}
+
 /**
  * Formats Rust source with `cargo fmt --all`, honoring the project's rustfmt.toml / .rustfmt.toml
  * (read automatically by cargo fmt). Runs once per workspace root (covering every member) plus
  * once per independent project, so a workspace is never formatted crate-by-crate.
+ *
+ * For source-only directories (no Cargo.toml), falls back to running `rustfmt` directly on
+ * discovered `.rs` files so formatting is available independent of a Cargo project.
  */
 export class RustfmtAdapter implements ToolAdapter {
   public readonly id = "rustfmt";
@@ -55,6 +125,16 @@ export class RustfmtAdapter implements ToolAdapter {
       return [];
     }
 
-    return collectRustProjectRoots(context).map((root) => rustfmtTask(root));
+    const hasProject = context.rust?.hasProject ?? false;
+    if (hasProject) {
+      return collectRustProjectRoots(context).map((root) => rustfmtTask(root));
+    }
+
+    // Source-only: run `rustfmt` directly on discovered .rs files.
+    const sourceFiles = collectRustSourceFiles(context.cwd);
+    if (sourceFiles.length === 0) {
+      return [];
+    }
+    return [rustfmtSourceFilesTask(context.cwd, sourceFiles)];
   }
 }

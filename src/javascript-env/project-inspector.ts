@@ -5,6 +5,13 @@ import { scanDirectory, type ScanResult } from "@/utils/scan";
 
 import type { JsPackageManifest } from "./types";
 
+/**
+ * Low upper bound on directories scanned for source-only detection when NO JavaScript project
+ * manifest (package.json) is found. Keeps the cost of running detection on non-JavaScript
+ * repositories low while still detecting JavaScript source in typical trees.
+ */
+export const DEFAULT_NO_PROJECT_SCAN_DIRS = 5_000;
+
 function resolveFilePath(filename: string, cwd: string): string {
   if (cwd === process.cwd()) {
     return filename;

@@ -32,6 +32,7 @@ export {
   hasJsSource,
   hasJsWorkspace,
   JS_SOURCE_EXTENSIONS,
+  DEFAULT_NO_PROJECT_SCAN_DIRS,
 } from "./project-inspector";
 
 export { sanitizePackageManager } from "./installation-plan";

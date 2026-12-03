@@ -19,6 +19,7 @@ import {
   inspectJsProjectEnvironment,
   hasJsSource,
   hasJsWorkspace,
+  DEFAULT_NO_PROJECT_SCAN_DIRS as JS_NO_PROJECT_SCAN_DIRS,
   sanitizePackageManager,
   type SupportedPackageManager,
 } from "@/javascript-env";
@@ -26,6 +27,7 @@ import {
   findPythonProjectContext,
   hasPythonProject,
   hasPythonSource,
+  detectPythonPackageManagerFromContext,
   type PythonPackageManagerInfo,
 } from "@/python-env";
 import {
@@ -56,17 +58,15 @@ export { sanitizePackageManager };
  */
 async function buildProjectContext(cwd: string): Promise<ProjectContext> {
   const jsEnv = inspectJsProjectEnvironment(cwd);
-  const jsSource = hasJsSource(cwd);
-  const jsHasSource = jsSource.found;
   const jsHasManifest = jsEnv.hasPackageJson;
   const jsHasWorkspace = hasJsWorkspace(jsEnv.packageJson);
+  // Select the scan limit BEFORE source traversal: low limit for non-project directories,
+  // generous limit when a JavaScript project manifest exists.
+  const jsScanLimit = jsHasManifest ? DEFAULT_MAX_SCAN_DIRS : JS_NO_PROJECT_SCAN_DIRS;
+  const jsSource = hasJsSource(cwd, undefined, jsScanLimit);
+  const jsHasSource = jsSource.found;
 
   const ctx = findPythonProjectContext(cwd);
-  const hasProject = hasPythonProject(cwd, { ctx });
-  // Select the scan limit BEFORE source traversal: low limit for non-project directories,
-  // generous limit when a project manifest exists.
-  const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-  const hasSource = hasPythonSource(cwd, undefined, maxScanDirs);
   const hasManifest = Boolean(
     ctx.pyprojectDir ||
     ctx.hasRequirementsTxt ||
@@ -74,6 +74,11 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
     ctx.hasSetupCfg ||
     ctx.hasUvLock,
   );
+  // Select the scan limit BEFORE source traversal: low limit for non-project directories,
+  // generous limit when a project manifest exists.
+  const maxScanDirs = hasManifest ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+  const hasSource = hasPythonSource(cwd, undefined, maxScanDirs);
+  const hasProject = hasPythonProject(cwd, { ctx, hasSource });
 
   const rustCtx = inspectRustProject(cwd);
   const hasRustProjectFlag = hasRustProject(cwd, { ctx: rustCtx });
@@ -118,18 +123,26 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
       env: jsEnv,
     }),
   };
+  // Resolve Python package manager once from the inspected context so the dependency
+  // capability reflects the real install plan rather than always being disabled.
+  const pyPm =
+    hasManifest || hasProject
+      ? detectPythonPackageManagerFromContext(ctx, ctx.pyprojectToml ?? undefined)
+      : null;
+
   context.python = {
     hasSource,
     hasProject,
     hasManifest,
     hasWorkspace: pyHasWorkspace,
     inspection: ctx,
+    packageManager: pyPm,
     capabilities: computePythonCapabilities({
       hasSource,
       hasProject,
       hasManifest,
       hasWorkspace: pyHasWorkspace,
-      packageManager: null,
+      packageManager: pyPm,
     }),
   };
   context.rust = {

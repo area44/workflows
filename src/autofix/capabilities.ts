@@ -15,8 +15,9 @@ function enabled(reason: string): CapabilityStatus {
  *
  * Dependency maintenance requires a supported manifest (package.json) and a resolvable
  * package manager (npm/pnpm/bun; npm is the default fallback).
- * Formatting and linting require supported source files; tool availability is confirmed
- * by the JavaScript adapters during planning, which emit their own skip reasons.
+ * Formatting and linting require a JavaScript/TypeScript target (source files or a
+ * package.json manifest with config files); tool availability is confirmed by the
+ * JavaScript adapters during planning, which emit their own skip reasons.
  */
 export function computeJsCapabilities(opts: {
   hasSource: boolean;
@@ -27,16 +28,26 @@ export function computeJsCapabilities(opts: {
 }): LanguageCapabilities {
   const { hasSource, hasManifest, packageManager, env } = opts;
   const pmName = packageManager ?? resolvePmName(env);
+  const pmResolved = Boolean(packageManager);
+  // JavaScript format/lint tools (Prettier, ESLint, Biome, etc.) are configured via
+  // config files (.prettierrc, .eslintrc, biome.json, etc.) alongside package.json,
+  // so they are applicable whenever a manifest exists even without loose source files.
+  const hasJsTarget = hasSource || hasManifest;
   return {
-    dependency: hasManifest
-      ? enabled(`package.json present; package manager ${pmName} resolvable`)
-      : disabled("no package.json; dependency maintenance unavailable"),
-    format: hasSource
-      ? enabled("JavaScript/TypeScript source detected; formatter resolved during planning")
-      : disabled("no JavaScript/TypeScript source files; formatting unavailable"),
-    lint: hasSource
-      ? enabled("JavaScript/TypeScript source detected; linter resolved during planning")
-      : disabled("no JavaScript/TypeScript source files; linting unavailable"),
+    dependency:
+      hasManifest && pmResolved
+        ? enabled(`package.json present; package manager ${pmName} resolved`)
+        : hasManifest && !pmResolved
+          ? disabled(
+              "package.json present but package manager resolution failed; dependency maintenance unavailable",
+            )
+          : disabled("no package.json; dependency maintenance unavailable"),
+    format: hasJsTarget
+      ? enabled("JavaScript/TypeScript target detected; formatter resolved during planning")
+      : disabled("no JavaScript/TypeScript target; formatting unavailable"),
+    lint: hasJsTarget
+      ? enabled("JavaScript/TypeScript target detected; linter resolved during planning")
+      : disabled("no JavaScript/TypeScript target; linting unavailable"),
   };
 }
 

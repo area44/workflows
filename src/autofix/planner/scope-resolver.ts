@@ -3,6 +3,7 @@ import type {
   Capability,
   ExecutionMode,
   ExecutionTask,
+  LanguageCapabilities,
   ProjectContext,
   ToolAdapter,
 } from "@/autofix/types";
@@ -63,6 +64,45 @@ function getOrCreateScopeCapabilities(
   return caps;
 }
 
+function getLanguageCapabilities(
+  providerId: string | undefined,
+  context: ProjectContext,
+): LanguageCapabilities | undefined {
+  if (!providerId) return undefined;
+  switch (providerId) {
+    case "javascript":
+      return context.javascript?.capabilities;
+    case "python":
+      return context.python?.capabilities;
+    case "rust":
+      return context.rust?.capabilities;
+    default:
+      return undefined;
+  }
+}
+
+function capabilityEnabled(cap: Capability, langCaps: LanguageCapabilities | undefined): boolean {
+  if (!langCaps) return true;
+  switch (cap) {
+    case "dependency":
+      return langCaps.dependency.enabled;
+    case "format":
+      return langCaps.format.enabled;
+    case "lint":
+      return langCaps.lint.enabled;
+    default:
+      return true;
+  }
+}
+
+function adapterCapabilitiesEnabled(
+  adapter: ToolAdapter,
+  langCaps: LanguageCapabilities | undefined,
+): boolean {
+  if (!langCaps) return true;
+  return adapter.capabilities.some((cap) => capabilityEnabled(cap, langCaps));
+}
+
 export async function processCandidateTools(
   candidateTools: CandidateTool[],
   coveredCapabilitiesByScope: Map<string, Set<Capability>>,
@@ -74,6 +114,24 @@ export async function processCandidateTools(
 ): Promise<void> {
   for (const candidate of candidateTools) {
     const adapter = candidate.adapter;
+    const langCaps = getLanguageCapabilities(candidate.providerId, context);
+    if (!adapterCapabilitiesEnabled(adapter, langCaps)) {
+      const disabledCaps = adapter.capabilities
+        .map((cap) => {
+          const enabled = capabilityEnabled(cap, langCaps);
+          return enabled ? undefined : cap;
+        })
+        .filter(Boolean)
+        .join(", ");
+      skippedTools.push({
+        id: adapter.id,
+        name: adapter.name,
+        reason: `capability ${disabledCaps} disabled`,
+        providerId: candidate.providerId,
+      });
+      continue;
+    }
+
     const scopeCapabilities = getOrCreateScopeCapabilities(
       coveredCapabilitiesByScope,
       candidate.scope,

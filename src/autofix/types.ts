@@ -4,7 +4,7 @@ import type { PythonPackageManagerInfo } from "@/python-env";
 import type { PythonProjectContext as PythonProjectInspection } from "@/python-env";
 import type { RustProjectContext as RustProjectInspection } from "@/rust-env";
 
-export type Capability = "lint" | "format" | "typecheck" | "assist" | "autofix";
+export type Capability = "lint" | "format" | "typecheck" | "assist" | "autofix" | "dependency";
 
 export type ExecutableResolution = "project-binary" | "passthrough" | "path";
 

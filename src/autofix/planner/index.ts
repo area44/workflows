@@ -9,8 +9,17 @@ import type {
 } from "@/autofix/types";
 
 import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
-import { disabledCapabilities } from "@/autofix/capabilities";
-import { inspectJsProjectEnvironment } from "@/javascript-env";
+import {
+  computeJsCapabilities,
+  computePythonCapabilities,
+  computeRustCapabilities,
+} from "@/autofix/capabilities";
+import {
+  inspectJsProjectEnvironment,
+  hasJsSource,
+  hasJsWorkspace,
+  DEFAULT_NO_PROJECT_SCAN_DIRS as JS_NO_PROJECT_SCAN_DIRS,
+} from "@/javascript-env";
 import { hasPythonSource, findPythonProjectContext, hasPythonProject } from "@/python-env";
 import {
   DEFAULT_MAX_SCAN_DIRS,
@@ -48,6 +57,18 @@ export class Planner {
       })();
     const resolvedJsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
 
+    // Compute JS source/manifest from the environment when not precomputed on the context.
+    const jsHasSource =
+      context.javascript?.hasSource ??
+      hasJsSource(
+        context.cwd,
+        undefined,
+        resolvedJsEnv.hasPackageJson ? DEFAULT_MAX_SCAN_DIRS : JS_NO_PROJECT_SCAN_DIRS,
+      ).found;
+    const jsHasManifest = context.javascript?.hasManifest ?? resolvedJsEnv.hasPackageJson;
+    const jsHasWorkspace =
+      context.javascript?.hasWorkspace ?? hasJsWorkspace(resolvedJsEnv.packageJson);
+
     // Resolve Vite+ state once per plan execution so detect() and plan() share the same
     // result instead of each re-inspecting the filesystem or re-resolving the `vp` binary.
     let vitePlusState = context.javascript?.vitePlusState;
@@ -65,17 +86,29 @@ export class Planner {
         env: resolvedJsEnv,
         packageManager: context.javascript?.packageManager,
         vitePlusState,
-        hasSource: context.javascript?.hasSource ?? false,
-        hasManifest: context.javascript?.hasManifest ?? false,
-        hasWorkspace: context.javascript?.hasWorkspace ?? false,
-        capabilities: context.javascript?.capabilities ?? disabledCapabilities(),
+        hasSource: jsHasSource,
+        hasManifest: jsHasManifest,
+        hasWorkspace: jsHasWorkspace,
+        capabilities: computeJsCapabilities({
+          hasSource: jsHasSource,
+          hasManifest: jsHasManifest,
+          hasWorkspace: jsHasWorkspace,
+          packageManager: context.javascript?.packageManager ?? null,
+          env: resolvedJsEnv,
+        }),
       },
       python: {
         hasSource: resolvedHasPythonSource,
         hasProject: context.python?.hasProject ?? false,
         hasManifest: context.python?.hasManifest ?? false,
         hasWorkspace: context.python?.hasWorkspace ?? false,
-        capabilities: context.python?.capabilities ?? disabledCapabilities(),
+        capabilities: computePythonCapabilities({
+          hasSource: resolvedHasPythonSource,
+          hasProject: context.python?.hasProject ?? false,
+          hasManifest: context.python?.hasManifest ?? false,
+          hasWorkspace: context.python?.hasWorkspace ?? false,
+          packageManager: context.python?.packageManager ?? null,
+        }),
         inspection: context.python?.inspection,
         packageManager: context.python?.packageManager ?? null,
       },
@@ -86,7 +119,13 @@ export class Planner {
             hasProject: context.rust.hasProject ?? false,
             hasManifest: context.rust.hasManifest ?? false,
             hasWorkspace: context.rust.hasWorkspace ?? false,
-            capabilities: context.rust.capabilities ?? disabledCapabilities(),
+            capabilities: computeRustCapabilities({
+              hasSource: context.rust.hasSource ?? false,
+              hasProject: context.rust.hasProject ?? false,
+              hasManifest: context.rust.hasManifest ?? false,
+              hasWorkspace: context.rust.hasWorkspace ?? false,
+              hasCargoLock: context.rust.inspection?.hasCargoLock ?? false,
+            }),
           }
         : undefined,
     };

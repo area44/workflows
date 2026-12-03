@@ -240,7 +240,8 @@ export function hasPythonProject(
 ): boolean {
   const ctx = precomputed?.ctx ?? findPythonProjectContext(cwd);
   const hasSource =
-    precomputed?.hasSource ?? hasPythonSource(cwd, DEFAULT_EXCLUDED_DIRS, DEFAULT_MAX_SCAN_DIRS);
+    precomputed?.hasSource ??
+    hasPythonSource(cwd, DEFAULT_EXCLUDED_DIRS, DEFAULT_NO_PROJECT_SCAN_DIRS);
   if (hasSource) {
     return true;
   }
@@ -320,11 +321,17 @@ export function validatePythonPmInfoStructure(
 
 export function resolvePythonEnvironment(cwd: string = process.cwd()): ResolvedPythonEnvironment {
   const ctx = findPythonProjectContext(cwd);
-  const isPyProject = hasPythonProject(cwd, { ctx });
-  const maxScanDirs = isPyProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+  const hasManifest = Boolean(
+    ctx.pyprojectDir ||
+    ctx.hasRequirementsTxt ||
+    ctx.hasSetupPy ||
+    ctx.hasSetupCfg ||
+    ctx.hasUvLock,
+  );
+  const maxScanDirs = hasManifest ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
   const hasSource = hasPythonSource(cwd, DEFAULT_EXCLUDED_DIRS, maxScanDirs);
 
-  if (!isPyProject) {
+  if (!hasManifest && !hasSource) {
     return {
       detected: false,
       packageManager: null,
@@ -332,14 +339,16 @@ export function resolvePythonEnvironment(cwd: string = process.cwd()): ResolvedP
     };
   }
 
+  const isPyProject = hasPythonProject(cwd, { ctx, hasSource });
+
   const pmInfo = detectPythonPackageManager(cwd, ctx.pyprojectToml, {
     ctx,
     hasSource,
-    isProject: true,
+    isProject: isPyProject,
   });
 
   return {
-    detected: true,
+    detected: isPyProject,
     packageManager: pmInfo,
     hasSource,
   };
