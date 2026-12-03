@@ -26,6 +26,10 @@ import {
   hasPythonSource,
   type PythonPackageManagerInfo,
 } from "@/python-env";
+import {
+  DEFAULT_MAX_SCAN_DIRS,
+  DEFAULT_NO_PROJECT_SCAN_DIRS,
+} from "@/python-env/project-inspector";
 import { hasRustProject, inspectRustProject } from "@/rust-env";
 import { isMain } from "@/utils/is-main";
 
@@ -39,9 +43,10 @@ export { sanitizePackageManager };
  */
 async function buildProjectContext(cwd: string): Promise<ProjectContext> {
   const jsEnv = inspectJsProjectEnvironment(cwd);
-  const hasSource = hasPythonSource(cwd);
   const ctx = findPythonProjectContext(cwd);
-  const hasProject = hasPythonProject(cwd, { ctx, hasSource });
+  const hasProject = hasPythonProject(cwd, { ctx });
+  const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+  const hasSource = hasPythonSource(cwd, undefined, maxScanDirs);
 
   const rustCtx = inspectRustProject(cwd);
   const hasRustProjectFlag = hasRustProject(cwd, { ctx: rustCtx });
@@ -332,7 +337,14 @@ export async function executeRuffAutofix(
   hasSource?: boolean,
   preplannedTasks?: ExecutionTask[],
 ): Promise<void> {
-  const hasSourceCode = hasSource ?? hasPythonSource(cwd);
+  const hasSourceCode =
+    hasSource ??
+    (() => {
+      const ctx = findPythonProjectContext(cwd);
+      const hasProject = hasPythonProject(cwd, { ctx });
+      const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+      return hasPythonSource(cwd, undefined, maxScanDirs);
+    })();
   if (!hasSourceCode) {
     return;
   }

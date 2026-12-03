@@ -9,8 +9,18 @@ import type {
   ResolvedPythonEnvironment,
 } from "./types";
 
-import { hasPythonSource, findPythonProjectContext } from "./project-inspector";
-import { PYTHON_PACKAGE_MANAGER_PRIORITY, isObject, isValidUvWorkspaceConfig } from "./types";
+import {
+  hasPythonSource,
+  findPythonProjectContext,
+  DEFAULT_MAX_SCAN_DIRS,
+  DEFAULT_NO_PROJECT_SCAN_DIRS,
+} from "./project-inspector";
+import {
+  PYTHON_PACKAGE_MANAGER_PRIORITY,
+  DEFAULT_EXCLUDED_DIRS,
+  isObject,
+  isValidUvWorkspaceConfig,
+} from "./types";
 import { getRelativePath } from "./utils";
 import { getWorkspaceConfigInDir, isWorkspaceMember } from "./uv-workspace";
 
@@ -228,12 +238,12 @@ export function hasPythonProject(
   cwd: string = process.cwd(),
   precomputed?: { ctx?: PythonProjectContext; hasSource?: boolean },
 ): boolean {
-  const hasSource = precomputed?.hasSource ?? hasPythonSource(cwd);
+  const ctx = precomputed?.ctx ?? findPythonProjectContext(cwd);
+  const hasSource =
+    precomputed?.hasSource ?? hasPythonSource(cwd, DEFAULT_EXCLUDED_DIRS, DEFAULT_MAX_SCAN_DIRS);
   if (hasSource) {
     return true;
   }
-
-  const ctx = precomputed?.ctx ?? findPythonProjectContext(cwd);
 
   const isSelf = ctx.projectDir === ctx.cwd && hasOwnManifestFiles(ctx.cwd);
   if (isSelf) {
@@ -309,9 +319,10 @@ export function validatePythonPmInfoStructure(
 }
 
 export function resolvePythonEnvironment(cwd: string = process.cwd()): ResolvedPythonEnvironment {
-  const hasSource = hasPythonSource(cwd);
   const ctx = findPythonProjectContext(cwd);
-  const isPyProject = hasPythonProject(cwd, { ctx, hasSource });
+  const isPyProject = hasPythonProject(cwd, { ctx });
+  const maxScanDirs = isPyProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+  const hasSource = hasPythonSource(cwd, DEFAULT_EXCLUDED_DIRS, maxScanDirs);
 
   if (!isPyProject) {
     return {

@@ -32,6 +32,9 @@ export {
   inspectPythonProject,
   hasPythonSource,
   findPythonProjectContext,
+  DEFAULT_MAX_SCAN_DIRS,
+  DEFAULT_NO_PROJECT_SCAN_DIRS,
+  type InspectPythonOptions,
 } from "./project-inspector";
 
 export { stripTomlStringsAndComments } from "./toml-stripper";

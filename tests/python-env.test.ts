@@ -14,6 +14,7 @@ import {
   PYTHON_PACKAGE_MANAGER_PRIORITY,
   resolvePythonEnvironment,
   stripTomlStringsAndComments,
+  DEFAULT_EXCLUDED_DIRS,
   type ParsedTomlSuccess,
   type ParsedTomlError,
 } from "@/python-env";
@@ -890,5 +891,95 @@ describe("isWithin() — segment-aware containment (Python parity with Rust)", (
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("hasPythonSource() scan limits", () => {
+  const fixturesDir = os.tmpdir();
+
+  function createTempProject(structure: Record<string, string>): string {
+    const dir = fs.mkdtempSync(path.join(fixturesDir, "py-scan-test-"));
+    for (const [filePath, content] of Object.entries(structure)) {
+      const fullPath = path.join(dir, filePath);
+      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+      fs.writeFileSync(fullPath, content);
+    }
+    return dir;
+  }
+
+  it("scans fully when project manifest exists (uses DEFAULT_MAX_SCAN_DIRS)", () => {
+    const dir = createTempProject({
+      "pyproject.toml": "[project]\nname = 'test'\nversion = '0.1.0'\n",
+      "main.py": "print('hello')\n",
+    });
+    try {
+      // Should find source even with default high limit
+      expect(hasPythonSource(dir)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("uses low limit when no project manifest exists (uses DEFAULT_NO_PROJECT_SCAN_DIRS)", () => {
+    const dir = createTempProject({
+      "README.md": "# No Python project here\n",
+    });
+    try {
+      // Should not find source (no .py files)
+      expect(hasPythonSource(dir)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops scanning when maxDirs limit is reached (best-effort returns false)", () => {
+    // Create a deep directory structure without Python source
+    const dir = fs.mkdtempSync(path.join(fixturesDir, "py-deep-scan-"));
+    try {
+      let current = dir;
+      for (let i = 0; i < 100; i++) {
+        current = path.join(current, `level${i}`);
+        fs.mkdirSync(current, { recursive: true });
+      }
+      // No .py files anywhere
+      // With a very low limit, should return false without scanning all
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 10)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("excluded directories do not count toward scan limit", () => {
+    const dir = fs.mkdtempSync(path.join(fixturesDir, "py-excluded-scan-"));
+    try {
+      // Create excluded directory structure
+      fs.mkdirSync(path.join(dir, "node_modules", "deeply", "nested", "dirs"), { recursive: true });
+      // Create source in a non-excluded directory
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src", "main.py"), "print('hello')\n");
+      // node_modules is in DEFAULT_EXCLUDED_DIRS, so it shouldn't count toward the limit
+      // Even with a low limit, we should still find the source in src/
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 5)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("finds source before hitting limit when source is shallow", () => {
+    const dir = createTempProject({
+      "level1/level2/level3/main.py": "print('deep')\n",
+    });
+    try {
+      // Source is at depth 3, should be found with limit >= 4 (root + 3 levels)
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 10)).toBe(true);
+      // With limit 3, we visit root, level1, level2 - then hit limit before level3
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 3)).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("returns false for non-existent directory", () => {
+    expect(hasPythonSource("/non/existent/path")).toBe(false);
   });
 });

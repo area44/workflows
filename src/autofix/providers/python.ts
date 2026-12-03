@@ -7,11 +7,16 @@ import { RuffAdapter } from "@/autofix/adapters/python/ruff";
 import { collectErrors, formatCommand, runLoggedCommand, TaskCancelledError } from "@/autofix/exec";
 import {
   detectPythonPackageManager,
+  findPythonProjectContext,
   hasPythonProject,
   hasPythonSource,
   validatePythonPmInfoStructure,
   type PythonPackageManagerInfo,
 } from "@/python-env";
+import {
+  DEFAULT_MAX_SCAN_DIRS,
+  DEFAULT_NO_PROJECT_SCAN_DIRS,
+} from "@/python-env/project-inspector";
 
 const PYTHON_SETUP_OUTCOME_VARS = [
   "PYTHON_SETUP_OUTCOME",
@@ -112,7 +117,14 @@ async function runPythonProvider(
   tasks: ExecutionTask[],
   engine: ExecutionEngine,
 ): Promise<Error[]> {
-  const hasSourceCode = context.python?.hasSource ?? hasPythonSource(context.cwd);
+  const hasSourceCode =
+    context.python?.hasSource ??
+    (() => {
+      const ctx = findPythonProjectContext(context.cwd);
+      const hasProject = hasPythonProject(context.cwd, { ctx });
+      const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+      return hasPythonSource(context.cwd, undefined, maxScanDirs);
+    })();
   const isPythonProject = context.python?.hasProject ?? hasPythonProject(context.cwd);
 
   const errors: Error[] = [];

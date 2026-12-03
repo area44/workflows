@@ -7,7 +7,11 @@ import type {
   ToolAdapter,
 } from "@/autofix/types";
 
-import { hasPythonSource } from "@/python-env";
+import { hasPythonSource, findPythonProjectContext, hasPythonProject } from "@/python-env";
+import {
+  DEFAULT_MAX_SCAN_DIRS,
+  DEFAULT_NO_PROJECT_SCAN_DIRS,
+} from "@/python-env/project-inspector";
 
 const ruffFormatFailure = (displayCmd: string): string =>
   `Ruff command "${displayCmd}" failed. Check Python and Ruff configuration.`;
@@ -19,7 +23,14 @@ export class RuffAdapter implements ToolAdapter {
 
   public detect(context: ProjectContext): AdapterDetectionResult {
     // Ruff is the default toolchain whenever Python source code is detected
-    const hasSource = context.python?.hasSource ?? hasPythonSource(context.cwd);
+    const hasSource =
+      context.python?.hasSource ??
+      (() => {
+        const ctx = findPythonProjectContext(context.cwd);
+        const hasProject = hasPythonProject(context.cwd, { ctx });
+        const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+        return hasPythonSource(context.cwd, undefined, maxScanDirs);
+      })();
     if (hasSource) {
       return { detected: true, reason: "default Python toolchain" };
     }
