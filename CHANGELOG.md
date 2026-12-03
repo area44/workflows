@@ -1,5 +1,52 @@
 # @area44/workflows
 
+## 10.2.0
+
+### Minor Changes
+
+- ea83a99: feat(autofix): run native package-manager synchronization for JS, Python, and Rust
+
+  - JavaScript: run the normal dependency install command (`npm install`,
+    `pnpm install --no-frozen-lockfile`, `bun install`) whenever a valid
+    `package.json` is present, independent of whether autofix tasks exist.
+  - Python: preserve the existing `uv sync` / `pip install -r requirements.txt`
+    workflows; no Poetry support added.
+  - Rust: run Cargo's native dependency resolver (`cargo check`) to reconcile
+    `Cargo.lock` with the manifest, from the workspace/project root. Runs once per
+    workspace (not per member), and once per independent Cargo project in a
+    monorepo. No longer runs `cargo update` or `cargo generate-lockfile`.
+
+- 675fbae: feat(autofix): detect Rust environments
+
+  Add a `rust-env` module that inspects Cargo projects without executing Cargo:
+
+  - Detect `Cargo.toml`, `.rs` source, and Cargo workspaces (multi-crate) with Cargo glob
+    semantics (`*`, `?`, `**`, `[...]`) and automatic path-dependency membership.
+  - Read `rust-toolchain.toml` / `rust-toolchain` and detect `rustfmt.toml` / `.rustfmt.toml`
+    / `clippy.toml`.
+  - Scope source detection to the detected project/workspace root and reuse the result so the
+    repository is not walked twice per run.
+  - Extend `ProjectContext` with a Rust summary; TypeScript/Python detection is unchanged.
+
+- 8824c0b: feat(autofix): correct Rust toolchain setup and JavaScript setup outputs
+
+  - Detect Cargo projects located in subdirectories (not just `cwd`/ancestors) and honor the
+    toolchain file declared there. The Rust setup step now passes `rust-src-dir` instead of a
+    channel, so `rust-toolchain.toml` / `rust-toolchain` (channel, components, targets, profile)
+    is respected, with a `stable` fallback when no toolchain file exists.
+  - Pin `actions-rust-lang/setup-rust-toolchain` to a full commit SHA (`v1.17.0`).
+  - Make JavaScript setup outputs reflect each part of the plan: `setup-javascript-runtime`
+    now mirrors `runtime.shouldSetup` and `setup-javascript-package-manager` mirrors
+    `packageManager.shouldSetup` (Node+pnpm reports runtime `false`, package manager `true`).
+    The Pages action consumes the same contract as Autofix.
+  - Remove the unused `setup-python-cache` output and the unused `ToolSetupPlan.version` field.
+  - Add integration coverage for Rust setup (root/subdir/legacy toolchain, mixed projects).
+
+### Patch Changes
+
+- 825f7a9: Refactor utility functions
+- 0398a51: feat(rust): implement Clippy and Rustfmt adapters, enhance CargoAdapter functionality
+
 ## 10.1.2
 
 ### Patch Changes
