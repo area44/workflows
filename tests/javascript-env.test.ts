@@ -613,5 +613,3 @@ describe("javascript-env", () => {
     });
   });
 });
-
-

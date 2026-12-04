@@ -701,5 +701,3 @@ describe("build-command", () => {
     });
   });
 });
-
-

@@ -471,5 +471,3 @@ describe("RustLanguageProvider", () => {
     expect(exec.exec).toHaveBeenCalledWith("/usr/bin/cargo", ["fix"], expect.anything());
   });
 });
-
-

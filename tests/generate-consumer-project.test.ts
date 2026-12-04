@@ -556,5 +556,3 @@ describe.skipIf(!isGitHubActions)("Consumer Project Generator Unit & Regression 
     });
   });
 });
-
-

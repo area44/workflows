@@ -244,5 +244,3 @@ describe("site-variables", () => {
     });
   });
 });
-
-

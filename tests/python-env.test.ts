@@ -983,5 +983,3 @@ describe("hasPythonSource() scan limits", () => {
     expect(hasPythonSource("/non/existent/path").found).toBe(false);
   });
 });
-
-

@@ -170,5 +170,3 @@ describe("controlled run termination failure", () => {
     expect(results[0].exitCode).not.toBe(0);
   });
 });
-
-

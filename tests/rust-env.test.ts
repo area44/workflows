@@ -1211,5 +1211,3 @@ describe("Rust Environment Detection", () => {
     });
   });
 });
-
-

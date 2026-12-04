@@ -402,5 +402,3 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
     }
   }, 120000);
 });
-
-

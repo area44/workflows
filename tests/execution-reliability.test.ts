@@ -1191,5 +1191,3 @@ describe("JavaScript dependency installation lifecycle", () => {
     expect(exec.exec).not.toHaveBeenCalled();
   });
 });
-
-

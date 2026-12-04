@@ -467,5 +467,3 @@ describe("Consumer Project Module Integration Suite", async () => {
     });
   });
 });
-
-

@@ -899,9 +899,9 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       expect(resolveScriptTasks({ "format:check": "prettier -w ." }, "fix")).toEqual([
         { capability: "format", scriptName: "format:check" },
       ]);
-      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." }, "fix")).toEqual([
-        { capability: "format", scriptName: "format:check" },
-      ]);
+      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." }, "fix")).toEqual(
+        [{ capability: "format", scriptName: "format:check" }],
+      );
       expect(resolveScriptTasks({ "fmt:check": "prettier --write ." }, "fix")).toEqual([
         { capability: "format", scriptName: "fmt:check" },
       ]);
@@ -4750,5 +4750,3 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
     });
   });
 });
-
-
