@@ -97,7 +97,7 @@ describe("CargoAdapter", () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: dir }, "check");
+      const tasks = await adapter.plan({ cwd: dir }, "fix");
       expect(tasks).toEqual([]);
     });
 
@@ -109,7 +109,7 @@ describe("CargoAdapter", () => {
       const tasks = await adapter.plan({ cwd: dir }, "fix");
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
-      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].args).toEqual(["fix", "--allow-dirty", "--allow-staged"]);
       expect(tasks[0].cwd).toBe(dir);
     });
 
@@ -121,14 +121,14 @@ describe("CargoAdapter", () => {
       expect(tasks).toEqual([]);
     });
 
-    it("runs cargo check rather than cargo update when Cargo.lock already exists", async () => {
+    it("runs cargo fix rather than cargo update when Cargo.lock already exists", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       writeFile(dir, "Cargo.lock", "");
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: dir }, "fix");
       expect(tasks).toHaveLength(1);
-      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].args).toEqual(["fix", "--allow-dirty", "--allow-staged"]);
     });
 
     it("does not run cargo generate-lockfile or cargo update", async () => {
@@ -161,11 +161,11 @@ describe("CargoAdapter", () => {
       );
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
-      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].args).toEqual(["fix", "--allow-dirty", "--allow-staged"]);
       expect(tasks[0].cwd).toBe(wsDir);
     });
 
-    it("runs cargo check from a nested project directory", async () => {
+    it("runs cargo fix from a nested project directory", async () => {
       const nestedDir = makeTempDir();
       const subDir = path.join(nestedDir, "backend");
       fs.mkdirSync(subDir, { recursive: true });
@@ -176,6 +176,7 @@ describe("CargoAdapter", () => {
       const tasks = await adapter.plan(makeContext(subDir), "fix");
       expect(tasks).toHaveLength(1);
       expect(tasks[0].cwd).toBe(subDir);
+      expect(tasks[0].args).toEqual(["fix", "--allow-dirty", "--allow-staged"]);
     });
 
     it("plans one cargo task per independent project via planExecution (monorepo)", async () => {
@@ -211,12 +212,12 @@ describe("CargoAdapter", () => {
       expect(cargoTasks).toHaveLength(2);
       expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([aDir, bDir]);
       expect(cargoTasks.map((t) => t.id).sort()).toEqual([
-        `cargo-check:${aDir}`,
-        `cargo-check:${bDir}`,
+        `cargo-fix:${aDir}`,
+        `cargo-fix:${bDir}`,
       ]);
       for (const task of cargoTasks) {
         expect(task.executable).toBe("cargo");
-        expect(task.args).toEqual(["check"]);
+        expect(task.args).toEqual(["fix", "--allow-dirty", "--allow-staged"]);
       }
     });
 
@@ -244,12 +245,12 @@ describe("CargoAdapter", () => {
       expect(cargoTasks).toHaveLength(2);
       expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([root, standaloneDir]);
       expect(cargoTasks.map((t) => t.id).sort()).toEqual([
-        `cargo-check:${root}`,
-        `cargo-check:${standaloneDir}`,
+        `cargo-fix:${root}`,
+        `cargo-fix:${standaloneDir}`,
       ]);
       for (const task of cargoTasks) {
         expect(task.executable).toBe("cargo");
-        expect(task.args).toEqual(["check"]);
+        expect(task.args).toEqual(["fix", "--allow-dirty", "--allow-staged"]);
       }
     });
   });
@@ -412,7 +413,7 @@ describe("RustLanguageProvider", () => {
           toolId: "cargo",
           capability: "autofix",
           executable: "cargo",
-          args: ["check"],
+          args: ["fix"],
           cwd: originalCwd,
           mode: "fix",
         },
@@ -436,7 +437,7 @@ describe("RustLanguageProvider", () => {
           toolId: "cargo",
           capability: "autofix",
           executable: "cargo",
-          args: ["check"],
+          args: ["fix"],
           cwd: originalCwd,
           mode: "fix",
         },
@@ -444,7 +445,7 @@ describe("RustLanguageProvider", () => {
       engine,
     );
     expect(errors).toHaveLength(1);
-    expect(exec.exec).toHaveBeenCalledWith("/usr/bin/cargo", ["check"], expect.anything());
+    expect(exec.exec).toHaveBeenCalledWith("/usr/bin/cargo", ["fix"], expect.anything());
   });
 
   it("reports success when cargo check exits zero", async () => {
@@ -459,7 +460,7 @@ describe("RustLanguageProvider", () => {
           toolId: "cargo",
           capability: "autofix",
           executable: "cargo",
-          args: ["check"],
+          args: ["fix"],
           cwd: originalCwd,
           mode: "fix",
         },
@@ -467,6 +468,8 @@ describe("RustLanguageProvider", () => {
       engine,
     );
     expect(errors).toEqual([]);
-    expect(exec.exec).toHaveBeenCalledWith("/usr/bin/cargo", ["check"], expect.anything());
+    expect(exec.exec).toHaveBeenCalledWith("/usr/bin/cargo", ["fix"], expect.anything());
   });
 });
+
+

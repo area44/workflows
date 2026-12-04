@@ -17,21 +17,21 @@ function cargoFormatFailure(displayCmd: string): string {
 
 function cargoTask(cwd: string): ExecutionTask {
   return {
-    id: `cargo-check:${cwd}`,
+    id: `cargo-fix:${cwd}`,
     toolId: "cargo",
     capability: "typecheck",
     executable: "cargo",
-    args: ["check"],
+    args: ["fix", "--allow-dirty", "--allow-staged"],
     cwd,
     mode: "fix",
-    description: "Cargo: check and synchronize dependencies",
+    description: "Cargo: fix and synchronize dependencies",
     resolution: "path",
     formatFailure: (_displayCmd: string): string => cargoFormatFailure(_displayCmd),
   };
 }
 
 /**
- * Synchronizes each project's Cargo.lock by running `cargo check` from its root. A task is only
+ * Synchronizes each project's Cargo.lock by running `cargo fix` from its root. A task is only
  * planned when a Cargo.lock already exists (Autofix never auto-creates one). Workspace members are
  * folded into their workspace root so the shared lockfile is reconciled exactly once.
  */
@@ -48,11 +48,7 @@ export class CargoAdapter implements ToolAdapter {
     return { detected: true, reason: "Cargo project detected" };
   }
 
-  public plan(context: ProjectContext, mode: ExecutionMode): ExecutionTask[] {
-    if (mode !== "fix") {
-      return [];
-    }
-
+  public plan(context: ProjectContext, _mode: ExecutionMode): ExecutionTask[] {
     const tasks: ExecutionTask[] = [];
     for (const root of collectRustProjectRoots(context)) {
       const projectCtx = inspectRustProject(root);

@@ -71,7 +71,7 @@ describe("ExecutionEngine failure-path reliability", () => {
       toolId: "tool",
       capability: "lint",
       executable: "tool",
-      args: ["check", "."],
+      args: ["fix", "."],
       cwd: tempDir,
       mode: "fix",
       resolution: "passthrough",
@@ -1191,3 +1191,5 @@ describe("JavaScript dependency installation lifecycle", () => {
     expect(exec.exec).not.toHaveBeenCalled();
   });
 });
+
+

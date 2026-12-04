@@ -66,3 +66,5 @@ describe("ESM URL round-trip (pathToFileURL / fileURLToPath)", () => {
     expect(isMain(metaUrl)).toBe(true);
   });
 });
+
+

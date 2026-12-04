@@ -126,7 +126,6 @@ export interface AdapterConfig {
   configFiles: string[];
   pkgConfigKeys?: string[];
   fixTasks: TaskDefinition[];
-  checkTasks: TaskDefinition[];
   customDetect?: (
     context: ProjectContext,
   ) => Promise<AdapterDetectionResult> | AdapterDetectionResult;
@@ -167,12 +166,12 @@ export abstract class BaseToolAdapter implements ToolAdapter {
     });
   }
 
-  public async plan(context: ProjectContext, mode: ExecutionMode): Promise<ExecutionTask[]> {
+  public async plan(context: ProjectContext, _mode: ExecutionMode): Promise<ExecutionTask[]> {
     if (this.config.customPlan) {
-      return this.config.customPlan(context, mode);
+      return this.config.customPlan(context, "fix");
     }
 
-    const tasks = mode === "fix" ? this.config.fixTasks : this.config.checkTasks;
+    const tasks = this.config.fixTasks;
 
     return tasks.map((task) => ({
       id: task.id,
@@ -183,7 +182,7 @@ export abstract class BaseToolAdapter implements ToolAdapter {
       executable: task.executable,
       args: task.args,
       cwd: context.cwd,
-      mode,
+      mode: "fix",
       description: task.description,
     }));
   }

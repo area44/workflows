@@ -8,7 +8,7 @@ export type Capability = "lint" | "format" | "typecheck" | "assist" | "autofix" 
 
 export type ExecutableResolution = "project-binary" | "passthrough" | "path";
 
-export type ExecutionMode = "fix" | "check";
+export type ExecutionMode = "fix";
 
 /**
  * Status of a single Autofix capability (dependency maintenance, formatting, or linting).
