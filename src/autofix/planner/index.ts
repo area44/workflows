@@ -81,8 +81,9 @@ export class Planner {
 
     // Resolve Vite+ state once per plan execution so detect() and plan() share the same
     // result instead of each re-inspecting the filesystem or re-resolving the `vp` binary.
+    // Resolve when there's a package.json OR when there's JS/TS source (for source-only projects).
     let vitePlusState = context.javascript?.vitePlusState;
-    if (!vitePlusState && resolvedJsEnv.hasPackageJson) {
+    if (!vitePlusState && (resolvedJsEnv.hasPackageJson || jsHasSource)) {
       vitePlusState = await resolveVitePlusState({
         cwd: context.cwd,
         javascript: { env: resolvedJsEnv },

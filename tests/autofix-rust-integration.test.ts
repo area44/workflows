@@ -35,9 +35,9 @@ function readLockfile(dir: string): string | null {
   return fs.existsSync(lockPath) ? fs.readFileSync(lockPath, "utf8") : null;
 }
 
-function cargoCheckSync(dir: string): { ok: boolean; error: string | null } {
+function cargoFetchSync(dir: string): { ok: boolean; error: string | null } {
   try {
-    execSync("cargo check", { cwd: dir, stdio: "pipe", windowsHide: true });
+    execSync("cargo fetch", { cwd: dir, stdio: "pipe", windowsHide: true });
     return { ok: true, error: null };
   } catch (error) {
     return { ok: false, error: String((error as Error).message) };
@@ -63,7 +63,7 @@ function cargoAvailableSync(): boolean {
 
 const CARGO_AVAILABLE = cargoAvailableSync();
 
-describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () => {
+describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo fetch`)", () => {
   it("does not synchronize when Cargo.lock is missing (no auto-creation)", async () => {
     const dir = makeTempDir();
     try {
@@ -82,7 +82,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
     }
   });
 
-  it("creates Cargo.lock via a direct `cargo check`, then Autofix reconciles it", async () => {
+  it("creates Cargo.lock via a direct `cargo fetch`, then Autofix reconciles it", async () => {
     const dir = makeTempDir();
     try {
       fs.mkdirSync(path.join(dir, "src"), { recursive: true });
@@ -93,7 +93,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n',
       );
       // The test harness creates the lockfile directly; Autofix itself does not auto-create.
-      expect(cargoCheckSync(dir).ok).toBe(true);
+      expect(cargoFetchSync(dir).ok).toBe(true);
       expect(readLockfile(dir)).not.toBeNull();
 
       const { errors, lockfile } = await runCargoTasks(dir);
@@ -113,7 +113,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
       const base =
         '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n\n[dependencies]\n';
       fs.writeFileSync(path.join(dir, "Cargo.toml"), base, "utf8");
-      expect(cargoCheckSync(dir).ok).toBe(true);
+      expect(cargoFetchSync(dir).ok).toBe(true);
       const lockBase = readLockfile(dir);
       expect(lockBase).not.toBeNull();
 
@@ -157,16 +157,16 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         "Cargo.toml",
         '[package]\nname = "backend-b"\nversion = "0.1.0"\nedition = "2021"\n',
       );
-      expect(cargoCheckSync(aDir).ok).toBe(true);
-      expect(cargoCheckSync(bDir).ok).toBe(true);
+      expect(cargoFetchSync(aDir).ok).toBe(true);
+      expect(cargoFetchSync(bDir).ok).toBe(true);
 
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: root }, "fix");
       expect(tasks.map((t) => t.cwd).sort()).toEqual([aDir, bDir]);
       // Unique task ids: the planner must not dedupe the two projects into one.
-      expect(tasks.map((t) => t.id).sort()).toEqual([`cargo-check:${aDir}`, `cargo-check:${bDir}`]);
+      expect(tasks.map((t) => t.id).sort()).toEqual([`cargo-fetch:${aDir}`, `cargo-fetch:${bDir}`]);
       for (const task of tasks) {
-        expect(task.args).toEqual(["check"]);
+        expect(task.args).toEqual(["fetch"]);
         expect(task.args).not.toContain("update");
       }
     } finally {
@@ -192,18 +192,18 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         "Cargo.toml",
         '[package]\nname = "tools-pkg"\nversion = "0.1.0"\nedition = "2021"\n',
       );
-      expect(cargoCheckSync(root).ok).toBe(true);
-      expect(cargoCheckSync(path.join(root, "tools")).ok).toBe(true);
+      expect(cargoFetchSync(root).ok).toBe(true);
+      expect(cargoFetchSync(path.join(root, "tools")).ok).toBe(true);
 
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: root }, "fix");
       expect(tasks.map((t) => t.cwd).sort()).toEqual([path.join(root, "tools"), root].sort());
       expect(tasks.map((t) => t.id).sort()).toEqual([
-        `cargo-check:${root}`,
-        `cargo-check:${path.join(root, "tools")}`,
+        `cargo-fetch:${root}`,
+        `cargo-fetch:${path.join(root, "tools")}`,
       ]);
       for (const task of tasks) {
-        expect(task.args).toEqual(["check"]);
+        expect(task.args).toEqual(["fetch"]);
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -232,18 +232,18 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         "Cargo.toml",
         '[package]\nname = "standalone"\nversion = "0.1.0"\nedition = "2021"\n\n[workspace]\n',
       );
-      expect(cargoCheckSync(root).ok).toBe(true);
-      expect(cargoCheckSync(standaloneDir).ok).toBe(true);
+      expect(cargoFetchSync(root).ok).toBe(true);
+      expect(cargoFetchSync(standaloneDir).ok).toBe(true);
 
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: root }, "fix");
       expect(tasks.map((t) => t.cwd).sort()).toEqual([root, standaloneDir]);
       expect(tasks.map((t) => t.id).sort()).toEqual([
-        `cargo-check:${root}`,
-        `cargo-check:${standaloneDir}`,
+        `cargo-fetch:${root}`,
+        `cargo-fetch:${standaloneDir}`,
       ]);
       for (const task of tasks) {
-        expect(task.args).toEqual(["check"]);
+        expect(task.args).toEqual(["fetch"]);
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -263,13 +263,13 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         "Cargo.toml",
         '[package]\nname = "member-a"\nversion = "0.1.0"\nedition = "2021"\n',
       );
-      expect(cargoCheckSync(wsDir).ok).toBe(true);
+      expect(cargoFetchSync(wsDir).ok).toBe(true);
 
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: memberDir }, "fix");
       expect(tasks).toHaveLength(1);
       expect(tasks[0].cwd).toBe(wsDir);
-      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].args).toEqual(["fetch"]);
     } finally {
       fs.rmSync(wsDir, { recursive: true, force: true });
     }
@@ -285,7 +285,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         "Cargo.toml",
         '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n',
       );
-      expect(cargoCheckSync(dir).ok).toBe(true);
+      expect(cargoFetchSync(dir).ok).toBe(true);
       expect(readLockfile(dir)).not.toBeNull();
       // Break the manifest; lockfile still exists so Autofix still plans a task.
       fs.writeFileSync(path.join(dir, "Cargo.toml"), "[[invalid toml\n", "utf8");
@@ -310,7 +310,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         "Cargo.toml",
         '[package]\nname = "integ-demo"\nversion = "0.1.0"\nedition = "2021"\n',
       );
-      expect(cargoCheckSync(dir).ok).toBe(true);
+      expect(cargoFetchSync(dir).ok).toBe(true);
       expect(readLockfile(dir)).not.toBeNull();
 
       const { lockfile: _lockGood } = await runCargoTasks(dir);
@@ -336,7 +336,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         "Cargo.toml",
         '[package]\nname = "outer"\nversion = "0.1.0"\nedition = "2021"\n',
       );
-      expect(cargoCheckSync(root).ok).toBe(true);
+      expect(cargoFetchSync(root).ok).toBe(true);
       expect(readLockfile(root)).not.toBeNull();
 
       // Nested workspace without Cargo.lock. Must not synchronize even though

@@ -1122,7 +1122,7 @@ describe("JavaScript dependency installation lifecycle", () => {
     }
   });
 
-  it("installs dependencies even when the provider has no autofix tasks", async () => {
+  it("skips dependency installation when the provider has no autofix tasks", async () => {
     const context = {
       cwd: tempDir,
       javascript: {
@@ -1140,14 +1140,11 @@ describe("JavaScript dependency installation lifecycle", () => {
     const errors = await provider.run(context, [], engine);
 
     expect(errors).toEqual([]);
-    expect(exec.exec).toHaveBeenCalledWith(
-      "npm",
-      ["install"],
-      expect.objectContaining({ cwd: tempDir }),
-    );
+    // No autofix tasks → no dependency installation.
+    expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
   });
 
-  it("reports installation failure when no tasks exist", async () => {
+  it("does not report installation failure when no tasks exist", async () => {
     vi.mocked(exec.exec).mockResolvedValue(1);
     const context = {
       cwd: tempDir,
@@ -1165,8 +1162,8 @@ describe("JavaScript dependency installation lifecycle", () => {
 
     const errors = await provider.run(context, [], engine);
 
-    expect(errors).toHaveLength(1);
-    expect(errors[0].message).toContain("JS dependency installation failed");
+    // No autofix tasks → no dependency installation → no installation failure.
+    expect(errors).toEqual([]);
   });
 
   it("does not install when package.json is missing", async () => {

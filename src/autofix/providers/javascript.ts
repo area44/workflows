@@ -114,9 +114,9 @@ export async function installAndExecuteJsTasks(
  * JavaScript provider lifecycle: gates on JS setup outcomes, installs dependencies,
  * and executes the provider's tasks. Returns aggregated errors (empty on success).
  *
- * Dependency installation runs whenever a valid package.json is present, independent of
- * whether lint/format adapters produced autofix tasks. Tasks are executed only when they
- * exist; an empty task set still reports a successful install as a no-tasks result.
+ * Dependency installation runs only when there are autofix tasks that need it.
+ * If no tasks are planned (e.g., no explicit toolchain, no Vite+, no scripts),
+ * we skip installation to avoid unnecessary lockfile changes and CI time.
  */
 async function runJsProvider(
   context: ProjectContext,
@@ -127,9 +127,15 @@ async function runJsProvider(
     return [new Error("JavaScript runtime or package manager setup failed.")];
   }
 
+  // No tasks = no need to install dependencies.
+  if (tasks.length === 0) {
+    core.info("No autofix tasks planned for JavaScript. Skipping dependency installation.");
+    return [];
+  }
+
   const jsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
 
-  // Dependency installation requires a manifest; format/lint tasks can run source-only.
+  // Dependency installation requires a manifest.
   if (jsEnv.hasPackageJson) {
     if (jsEnv.packageJsonError) {
       return [new Error(jsEnv.packageJsonError)];
@@ -144,12 +150,6 @@ async function runJsProvider(
     }
   } else {
     core.info("No package.json found. Skipping dependency installation.");
-  }
-
-  // Execute autofix tasks only when they exist (format/lint may run source-only).
-  if (tasks.length === 0) {
-    core.info("No matching scripts (fix, format, lint, check, etc.) found in package.json.");
-    return [];
   }
 
   const results = await engine.executeTasks(tasks);

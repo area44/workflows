@@ -464,7 +464,7 @@ describe("autofix", () => {
       );
     });
 
-    it("installs JS dependencies even when package.json has no applicable scripts", async () => {
+    it("skips JS dependency installation when package.json has no applicable autofix scripts", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({ scripts: { build: "tsc" } }),
@@ -473,17 +473,13 @@ describe("autofix", () => {
 
       await run(tempDir);
 
-      expect(core.info).toHaveBeenCalledWith("Executing: npm install");
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
+      // No autofix tasks planned → no dependency installation.
+      expect(core.info).toHaveBeenCalledWith(
+        "No autofix tasks planned for JavaScript. Skipping dependency installation.",
       );
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       // No autofix scripts → no `npm run` invocation for the build script.
       expect(exec.exec).not.toHaveBeenCalledWith("npm", ["run", "build"], expect.anything());
-      expect(core.info).toHaveBeenCalledWith(
-        "No matching scripts (fix, format, lint, check, etc.) found in package.json.",
-      );
     });
 
     it("should set workflow failed when JS dependency installation fails", async () => {
@@ -1252,7 +1248,7 @@ describe("autofix", () => {
       expect(exec.exec).toHaveBeenCalledTimes(2);
     });
 
-    it("installs JS dependencies and logs info when scripts are empty or no matched script exists", async () => {
+    it("skips JS dependency installation when no autofix scripts exist", async () => {
       vi.spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) =>
         String(p).endsWith("package.json"),
       );
@@ -1266,17 +1262,14 @@ describe("autofix", () => {
 
       await run();
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: originalCwd }),
-      );
+      // No autofix tasks planned → no dependency installation.
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       expect(core.info).toHaveBeenCalledWith(
-        "No matching scripts (fix, format, lint, check, etc.) found in package.json.",
+        "No autofix tasks planned for JavaScript. Skipping dependency installation.",
       );
     });
 
-    it("installs JS dependencies when scripts block is missing entirely in package.json", async () => {
+    it("skips JS dependency installation when scripts block is missing entirely in package.json", async () => {
       vi.spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) =>
         String(p).endsWith("package.json"),
       );
@@ -1284,13 +1277,10 @@ describe("autofix", () => {
 
       await run();
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: originalCwd }),
-      );
+      // No autofix tasks planned → no dependency installation.
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       expect(core.info).toHaveBeenCalledWith(
-        "No matching scripts (fix, format, lint, check, etc.) found in package.json.",
+        "No autofix tasks planned for JavaScript. Skipping dependency installation.",
       );
     });
   });
@@ -1367,11 +1357,13 @@ describe("autofix", () => {
   });
 
   describe("error and exception handling", () => {
-    it("should set failed when package.json contains malformed JSON syntax", async () => {
+    it("should set failed when package.json contains malformed JSON syntax with autofix scripts", async () => {
       vi.spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) =>
         String(p).endsWith("package.json"),
       );
-      vi.spyOn(fs, "readFileSync").mockReturnValue("{ invalid json syntax }" as any);
+      vi.spyOn(fs, "readFileSync").mockReturnValue(
+        '{ "scripts": { "fix": "echo fix" }, invalid json }' as any,
+      );
 
       await run();
 
@@ -1381,7 +1373,7 @@ describe("autofix", () => {
       expect(exec.exec).not.toHaveBeenCalled();
     });
 
-    it("should set failed when package.json encounters a read/file access error", async () => {
+    it("should set failed when package.json encounters a read/file access error with autofix scripts", async () => {
       vi.spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) =>
         String(p).endsWith("package.json"),
       );
@@ -1680,7 +1672,7 @@ describe("autofix", () => {
       );
     });
 
-    it("installs JS dependencies and still runs Python/Ruff when package.json has no supported autofix script", async () => {
+    it("skips JS dependency installation and runs Python/Ruff when package.json has no supported autofix script", async () => {
       vi.spyOn(io, "which").mockImplementation(async (bin) => `/usr/bin/${bin}`);
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
@@ -1690,11 +1682,8 @@ describe("autofix", () => {
 
       await run(tempDir);
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
-      );
+      // No JS autofix tasks → no npm install.
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       expect(exec.exec).toHaveBeenCalledWith(
         "ruff",
         ["check", "--fix", "."],

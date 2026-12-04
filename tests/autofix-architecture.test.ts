@@ -201,7 +201,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       );
     });
 
-    it("installs JS dependencies even when no autofix scripts exist, and does NOT execute check/test/typecheck/lint/lint:check as autofix commands in fix mode", async () => {
+    it("skips JS dependency installation when no autofix scripts exist, and does NOT execute check/test/typecheck/lint/lint:check as autofix commands in fix mode", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({
@@ -217,15 +217,12 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       await run(tempDir);
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
-      );
+      // No autofix tasks → no dependency installation.
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       // None of check/test/typecheck/lint/lint:check are autofix scripts, so no `npm run` for them.
       expect(exec.exec).not.toHaveBeenCalledWith("npm", ["run", "fix"], expect.anything());
       expect(core.info).toHaveBeenCalledWith(
-        "No matching scripts (fix, format, lint, check, etc.) found in package.json.",
+        "No autofix tasks planned for JavaScript. Skipping dependency installation.",
       );
     });
 

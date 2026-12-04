@@ -327,6 +327,12 @@ export async function run(cwd: string = process.cwd(), options: RunOptions = {})
 
   const context = await buildProjectContext(cwd);
 
+  // If package.json exists but couldn't be read/parsed, fail fast.
+  if (context.javascript?.env.hasPackageJson && context.javascript.env.packageJsonError) {
+    failRun(`Failed to run scripts: ${context.javascript.env.packageJsonError}`);
+    return;
+  }
+
   // Informational: surface when the project has no JavaScript component, since the JS
   // provider's lifecycle (which previously emitted this) only runs when it is detected.
   if (!context.javascript?.env.hasPackageJson) {
