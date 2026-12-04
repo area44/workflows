@@ -25,23 +25,21 @@ export class JavaScriptScriptAdapter implements ToolAdapter {
     }
 
     const fixTasks = resolveScriptTasks(scripts, "fix");
-    const checkTasks = resolveScriptTasks(scripts, "check");
-    const allTasks = [...fixTasks, ...checkTasks];
 
-    if (allTasks.length > 0) {
-      const uniqueNames = Array.from(new Set(allTasks.map((t) => `"${t.scriptName}"`))).join(", ");
+    if (fixTasks.length > 0) {
+      const uniqueNames = Array.from(new Set(fixTasks.map((t) => `"${t.scriptName}"`))).join(", ");
       return { detected: true, reason: `found supported scripts: ${uniqueNames}` };
     }
 
     return {
       detected: false,
-      reason: "no supported autofix or check scripts found in package.json",
+      reason: "no supported autofix scripts found in package.json",
     };
   }
 
-  public plan(context: ProjectContext, mode: ExecutionMode): ExecutionTask[] {
+  public plan(context: ProjectContext, _mode: ExecutionMode): ExecutionTask[] {
     const scripts = context.javascript?.env.packageJson?.scripts || {};
-    const scriptMappings = resolveScriptTasks(scripts, mode);
+    const scriptMappings = resolveScriptTasks(scripts, "fix");
 
     const pm = sanitizePackageManager(context.javascript?.packageManager || "npm");
     return scriptMappings.map((mapping) => {
@@ -54,7 +52,7 @@ export class JavaScriptScriptAdapter implements ToolAdapter {
         executable: pm,
         args: ["run", scriptName],
         cwd: context.cwd,
-        mode,
+        mode: "fix",
         description: `package.json script: ${pm} run ${scriptName}`,
         resolution: "passthrough",
         formatFailure: (displayCmd: string) =>

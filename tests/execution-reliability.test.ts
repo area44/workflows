@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import type { ExecutionTask, LanguageProvider } from "@/autofix/types";
 
+import { disabledCapabilities } from "@/autofix/capabilities";
 import { ExecutionEngine } from "@/autofix/engine";
 import {
   collectErrors,
@@ -70,7 +71,7 @@ describe("ExecutionEngine failure-path reliability", () => {
       toolId: "tool",
       capability: "lint",
       executable: "tool",
-      args: ["check", "."],
+      args: ["fix", "."],
       cwd: tempDir,
       mode: "fix",
       resolution: "passthrough",
@@ -790,7 +791,14 @@ process.exit(0);
       const engine = new ExecutionEngine("linux", { signal: controller.signal });
       const context = {
         cwd: tempDir,
-        javascript: { env: inspectJsProjectEnvironment(tempDir), packageManager: "npm" as const },
+        javascript: {
+          env: inspectJsProjectEnvironment(tempDir),
+          packageManager: "npm" as const,
+          hasSource: false,
+          hasManifest: false,
+          hasWorkspace: false,
+          capabilities: disabledCapabilities(),
+        },
       };
 
       const errors = await installAndExecuteJsTasks(context, [], engine);
@@ -1114,12 +1122,16 @@ describe("JavaScript dependency installation lifecycle", () => {
     }
   });
 
-  it("installs dependencies even when the provider has no autofix tasks", async () => {
+  it("skips dependency installation when the provider has no autofix tasks", async () => {
     const context = {
       cwd: tempDir,
       javascript: {
         env: inspectJsProjectEnvironment(tempDir),
         packageManager: "npm" as const,
+        hasSource: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        capabilities: disabledCapabilities(),
       },
     };
     const provider = new JavaScriptLanguageProvider();
@@ -1128,20 +1140,21 @@ describe("JavaScript dependency installation lifecycle", () => {
     const errors = await provider.run(context, [], engine);
 
     expect(errors).toEqual([]);
-    expect(exec.exec).toHaveBeenCalledWith(
-      "npm",
-      ["install"],
-      expect.objectContaining({ cwd: tempDir }),
-    );
+    // No autofix tasks → no dependency installation.
+    expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
   });
 
-  it("reports installation failure when no tasks exist", async () => {
+  it("does not report installation failure when no tasks exist", async () => {
     vi.mocked(exec.exec).mockResolvedValue(1);
     const context = {
       cwd: tempDir,
       javascript: {
         env: inspectJsProjectEnvironment(tempDir),
         packageManager: "npm" as const,
+        hasSource: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        capabilities: disabledCapabilities(),
       },
     };
     const provider = new JavaScriptLanguageProvider();
@@ -1149,15 +1162,22 @@ describe("JavaScript dependency installation lifecycle", () => {
 
     const errors = await provider.run(context, [], engine);
 
-    expect(errors).toHaveLength(1);
-    expect(errors[0].message).toContain("JS dependency installation failed");
+    // No autofix tasks → no dependency installation → no installation failure.
+    expect(errors).toEqual([]);
   });
 
   it("does not install when package.json is missing", async () => {
     fs.rmSync(path.join(tempDir, "package.json"));
     const context = {
       cwd: tempDir,
-      javascript: { env: inspectJsProjectEnvironment(tempDir), packageManager: "npm" as const },
+      javascript: {
+        env: inspectJsProjectEnvironment(tempDir),
+        packageManager: "npm" as const,
+        hasSource: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        capabilities: disabledCapabilities(),
+      },
     };
     const provider = new JavaScriptLanguageProvider();
     const engine = new ExecutionEngine();

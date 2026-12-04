@@ -17,6 +17,9 @@ import { installPythonDependencies } from "@/autofix/providers/python";
 import { defaultRegistry } from "@/autofix/registry";
 import {
   inspectJsProjectEnvironment,
+  hasJsSource,
+  hasJsWorkspace,
+  DEFAULT_NO_PROJECT_SCAN_DIRS as JS_NO_PROJECT_SCAN_DIRS,
   sanitizePackageManager,
   type SupportedPackageManager,
 } from "@/javascript-env";
@@ -24,6 +27,7 @@ import {
   findPythonProjectContext,
   hasPythonProject,
   hasPythonSource,
+  detectPythonPackageManagerFromContext,
   type PythonPackageManagerInfo,
 } from "@/python-env";
 import {
@@ -33,6 +37,13 @@ import {
 import { hasRustProject, inspectRustProject } from "@/rust-env";
 import { isMain } from "@/utils/is-main";
 
+import {
+  computeJsCapabilities,
+  computePythonCapabilities,
+  computeRustCapabilities,
+  isUvWorkspaceConfig,
+} from "./capabilities";
+
 export { sanitizePackageManager };
 
 /**
@@ -40,21 +51,45 @@ export { sanitizePackageManager };
  * and source, best-effort resolves the JavaScript package manager, and resolves Vite+ state
  * exactly once. All downstream planning and execution reuse this context so environment
  * inspection never runs twice within a single `run()`.
+ *
+ * The scan limit is selected *before* any source traversal, and each language's raw detection
+ * flags (`hasSource`, `hasManifest`, `hasWorkspace`, `hasProject`) plus independent
+ * capabilities (`dependency`, `format`, `lint`) are computed once and attached to the context.
  */
 async function buildProjectContext(cwd: string): Promise<ProjectContext> {
   const jsEnv = inspectJsProjectEnvironment(cwd);
+  const jsHasManifest = jsEnv.hasPackageJson;
+  const jsHasWorkspace = hasJsWorkspace(jsEnv.packageJson);
+  // Select the scan limit BEFORE source traversal: low limit for non-project directories,
+  // generous limit when a JavaScript project manifest exists.
+  const jsScanLimit = jsHasManifest ? DEFAULT_MAX_SCAN_DIRS : JS_NO_PROJECT_SCAN_DIRS;
+  const jsSource = hasJsSource(cwd, undefined, jsScanLimit);
+  const jsHasSource = jsSource.found;
+
   const ctx = findPythonProjectContext(cwd);
-  const hasProject = hasPythonProject(cwd, { ctx });
-  const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-  const hasSource = hasPythonSource(cwd, undefined, maxScanDirs);
+  const hasManifest = Boolean(
+    ctx.pyprojectDir ||
+    ctx.hasRequirementsTxt ||
+    ctx.hasSetupPy ||
+    ctx.hasSetupCfg ||
+    ctx.hasUvLock,
+  );
+  // Select the scan limit BEFORE source traversal: low limit for non-project directories,
+  // generous limit when a project manifest exists.
+  const maxScanDirs = hasManifest ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+  const pySource = hasPythonSource(cwd, undefined, maxScanDirs);
+  const hasSource = pySource.found;
+  const hasProject = hasPythonProject(cwd, { ctx, hasSource });
 
   const rustCtx = inspectRustProject(cwd);
   const hasRustProjectFlag = hasRustProject(cwd, { ctx: rustCtx });
+  const rustHasManifest = Boolean(rustCtx.cargoTomlDir);
+  const rustHasWorkspace = Boolean(rustCtx.isWorkspace);
 
   let jsPm: SupportedPackageManager | undefined;
   if (jsEnv.hasPackageJson) {
     try {
-      jsPm = resolveJsPm({ cwd, javascript: { env: jsEnv }, python: { hasSource: hasSource } });
+      jsPm = resolveJsPm({ javascript: { env: jsEnv } });
     } catch {
       // Package manager resolution failed; the JavaScript provider surfaces the error.
       jsPm = undefined;
@@ -67,16 +102,86 @@ async function buildProjectContext(cwd: string): Promise<ProjectContext> {
     ? await resolveVitePlusState({ cwd, javascript: { env: jsEnv } })
     : undefined;
 
+  const pyHasWorkspace = Boolean(
+    ctx.workspaceRootDir &&
+    ctx.workspaceRootToml?.success === true &&
+    isUvWorkspaceConfig(ctx.workspaceRootToml.data),
+  );
+
   const context: ProjectContext = { cwd };
-  if (jsEnv) {
-    context.javascript = { env: jsEnv, packageManager: jsPm, vitePlusState };
-  }
-  context.python = { hasSource, hasProject, inspection: ctx };
+  context.javascript = {
+    env: jsEnv,
+    packageManager: jsPm,
+    vitePlusState,
+    hasSource: jsHasSource,
+    sourceScanResult: {
+      found: jsSource.found,
+      complete: jsSource.complete,
+      visited: jsSource.visited,
+    },
+    hasManifest: jsHasManifest,
+    hasWorkspace: jsHasWorkspace,
+    capabilities: computeJsCapabilities({
+      hasSource: jsHasSource,
+      hasManifest: jsHasManifest,
+      hasWorkspace: jsHasWorkspace,
+      sourceScanResult: {
+        found: jsSource.found,
+        complete: jsSource.complete,
+        visited: jsSource.visited,
+      },
+      packageManager: jsPm ?? null,
+      env: jsEnv,
+    }),
+  };
+  // Resolve Python package manager once from the inspected context so the dependency
+  // capability reflects the real install plan rather than always being disabled.
+  const pyPm =
+    hasManifest || hasProject
+      ? detectPythonPackageManagerFromContext(ctx, ctx.pyprojectToml ?? undefined)
+      : null;
+
+  context.python = {
+    hasSource,
+    sourceScanResult: {
+      found: pySource.found,
+      complete: pySource.complete,
+      visited: pySource.visited,
+    },
+    hasProject,
+    hasManifest,
+    hasWorkspace: pyHasWorkspace,
+    inspection: ctx,
+    packageManager: pyPm,
+    capabilities: computePythonCapabilities({
+      hasSource,
+      hasProject,
+      hasManifest,
+      hasWorkspace: pyHasWorkspace,
+      sourceScanResult: {
+        found: pySource.found,
+        complete: pySource.complete,
+        visited: pySource.visited,
+      },
+      packageManager: pyPm,
+    }),
+  };
   context.rust = {
     hasSource: rustCtx.hasSource,
+    sourceScanResult: rustCtx.sourceScanResult,
     hasProject: hasRustProjectFlag,
+    hasManifest: rustHasManifest,
+    hasWorkspace: rustHasWorkspace,
     isWorkspace: rustCtx.isWorkspace,
     inspection: rustCtx,
+    capabilities: computeRustCapabilities({
+      hasSource: rustCtx.hasSource,
+      hasProject: hasRustProjectFlag,
+      hasManifest: rustHasManifest,
+      hasWorkspace: rustHasWorkspace,
+      sourceScanResult: rustCtx.sourceScanResult,
+      hasCargoLock: rustCtx.hasCargoLock,
+    }),
   };
   return context;
 }
@@ -222,6 +327,12 @@ export async function run(cwd: string = process.cwd(), options: RunOptions = {})
 
   const context = await buildProjectContext(cwd);
 
+  // If package.json exists but couldn't be read/parsed, fail fast.
+  if (context.javascript?.env.hasPackageJson && context.javascript.env.packageJsonError) {
+    failRun(`Failed to run scripts: ${context.javascript.env.packageJsonError}`);
+    return;
+  }
+
   // Informational: surface when the project has no JavaScript component, since the JS
   // provider's lifecycle (which previously emitted this) only runs when it is detected.
   if (!context.javascript?.env.hasPackageJson) {
@@ -284,7 +395,7 @@ export async function executeJsWorkflow(cwd: string = process.cwd()): Promise<vo
   let jsPm: SupportedPackageManager | undefined;
   if (jsEnv.hasPackageJson) {
     try {
-      jsPm = resolveJsPm({ cwd, javascript: { env: jsEnv }, python: { hasSource: false } });
+      jsPm = resolveJsPm({ javascript: { env: jsEnv } });
     } catch {
       // Package manager resolution failed; installAndExecuteJsTasks re-resolves and surfaces the error.
       jsPm = undefined;
@@ -293,10 +404,37 @@ export async function executeJsWorkflow(cwd: string = process.cwd()): Promise<vo
 
   const vitePlusState = await resolveVitePlusState({ cwd, javascript: { env: jsEnv } });
 
+  const jsSource = hasJsSource(cwd);
   const context: ProjectContext = {
     cwd,
-    javascript: { env: jsEnv, packageManager: jsPm, vitePlusState },
-    python: { hasSource: false },
+    javascript: {
+      env: jsEnv,
+      packageManager: jsPm,
+      vitePlusState,
+      hasSource: jsSource.found,
+      hasManifest: true,
+      hasWorkspace: hasJsWorkspace(jsEnv.packageJson),
+      capabilities: computeJsCapabilities({
+        hasSource: jsSource.found,
+        hasManifest: true,
+        hasWorkspace: hasJsWorkspace(jsEnv.packageJson),
+        packageManager: jsPm ?? null,
+        env: jsEnv,
+      }),
+    },
+    python: {
+      hasSource: false,
+      hasProject: false,
+      hasManifest: false,
+      hasWorkspace: false,
+      capabilities: computePythonCapabilities({
+        hasSource: false,
+        hasProject: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        packageManager: null,
+      }),
+    },
   };
   const plan = await planExecution(defaultRegistry, context, "fix");
   // JavaScript-owned tasks only; other providers' tasks are not routed through the JS lifecycle.
@@ -343,7 +481,7 @@ export async function executeRuffAutofix(
       const ctx = findPythonProjectContext(cwd);
       const hasProject = hasPythonProject(cwd, { ctx });
       const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-      return hasPythonSource(cwd, undefined, maxScanDirs);
+      return hasPythonSource(cwd, undefined, maxScanDirs).found;
     })();
   if (!hasSourceCode) {
     return;
@@ -357,7 +495,37 @@ export async function executeRuffAutofix(
     if (!hasRuff) {
       throw new Error("Required Python binary 'ruff' is not available in PATH.");
     }
-    const context: ProjectContext = { cwd, python: { hasSource: true } };
+    // Resolve Python project context once so capabilities are based on real inspection.
+    const pyCtx = findPythonProjectContext(cwd);
+    const hasPyProject = hasPythonProject(cwd, { ctx: pyCtx });
+    const hasPyManifest = Boolean(
+      pyCtx.pyprojectDir ||
+      pyCtx.hasRequirementsTxt ||
+      pyCtx.hasSetupPy ||
+      pyCtx.hasSetupCfg ||
+      pyCtx.hasUvLock,
+    );
+    const pyHasWorkspace = Boolean(
+      pyCtx.workspaceRootDir &&
+      pyCtx.workspaceRootToml?.success === true &&
+      isUvWorkspaceConfig(pyCtx.workspaceRootToml.data),
+    );
+    const context: ProjectContext = {
+      cwd,
+      python: {
+        hasSource: true,
+        hasProject: hasPyProject,
+        hasManifest: hasPyManifest,
+        hasWorkspace: pyHasWorkspace,
+        capabilities: computePythonCapabilities({
+          hasSource: true,
+          hasProject: hasPyProject,
+          hasManifest: hasPyManifest,
+          hasWorkspace: pyHasWorkspace,
+          packageManager: null,
+        }),
+      },
+    };
     const ruffPlan = await planExecution(defaultRegistry, context, "fix");
     tasks = ruffPlan.tasks.filter((t) => t.providerId === "python");
   }

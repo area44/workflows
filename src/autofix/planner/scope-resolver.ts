@@ -3,6 +3,7 @@ import type {
   Capability,
   ExecutionMode,
   ExecutionTask,
+  LanguageCapabilities,
   ProjectContext,
   ToolAdapter,
 } from "@/autofix/types";
@@ -51,7 +52,7 @@ export function filterCandidateTasks(
   return { kept, skipped };
 }
 
-function getOrCreateScopeCapabilities(
+export function getOrCreateScopeCapabilities(
   coveredCapabilitiesByScope: Map<string, Set<Capability>>,
   scope: string,
 ): Set<Capability> {
@@ -61,6 +62,79 @@ function getOrCreateScopeCapabilities(
     coveredCapabilitiesByScope.set(scope, caps);
   }
   return caps;
+}
+
+function getLanguageCapabilities(
+  providerId: string | undefined,
+  scope: string | undefined,
+  context: ProjectContext,
+): LanguageCapabilities | undefined {
+  const id = providerId ?? scope;
+  if (!id) return undefined;
+  if (id.startsWith("standalone:")) return undefined;
+  switch (id) {
+    case "javascript":
+      return context.javascript?.capabilities;
+    case "python":
+      return context.python?.capabilities;
+    case "rust":
+      return context.rust?.capabilities;
+    default:
+      // Explicit custom scope (not a known provider and not "standalone:*"):
+      // Allow all capabilities by returning an "all enabled" status.
+      return {
+        dependency: { enabled: true, reason: "custom scope enabled" },
+        format: { enabled: true, reason: "custom scope enabled" },
+        lint: { enabled: true, reason: "custom scope enabled" },
+      };
+  }
+}
+
+function capabilityEnabled(cap: Capability, langCaps: LanguageCapabilities | undefined): boolean {
+  if (!langCaps) return false;
+  switch (cap) {
+    case "dependency":
+      return langCaps.dependency.enabled;
+    case "format":
+      return langCaps.format.enabled;
+    case "lint":
+      return langCaps.lint.enabled;
+    default:
+      return true;
+  }
+}
+
+function allTaskCapabilitiesEnabled(
+  task: ExecutionTask,
+  langCaps: LanguageCapabilities | undefined,
+): boolean {
+  if (!langCaps) return true;
+  const caps = task.capabilities ? [...task.capabilities, task.capability] : [task.capability];
+  return caps.every((cap) => capabilityEnabled(cap, langCaps));
+}
+
+function filterTasksByCapability(
+  tasks: ExecutionTask[],
+  langCaps: LanguageCapabilities | undefined,
+): { kept: ExecutionTask[]; skipped: ExecutionTask[] } {
+  const kept: ExecutionTask[] = [];
+  const skipped: ExecutionTask[] = [];
+  for (const task of tasks) {
+    if (allTaskCapabilitiesEnabled(task, langCaps)) {
+      kept.push(task);
+    } else {
+      skipped.push(task);
+    }
+  }
+  return { kept, skipped };
+}
+
+function adapterCapabilitiesEnabled(
+  adapter: ToolAdapter,
+  langCaps: LanguageCapabilities | undefined,
+): boolean {
+  if (!langCaps) return true;
+  return adapter.capabilities.some((cap) => capabilityEnabled(cap, langCaps));
 }
 
 export async function processCandidateTools(
@@ -74,6 +148,24 @@ export async function processCandidateTools(
 ): Promise<void> {
   for (const candidate of candidateTools) {
     const adapter = candidate.adapter;
+    const langCaps = getLanguageCapabilities(candidate.providerId, candidate.scope, context);
+    if (!adapterCapabilitiesEnabled(adapter, langCaps)) {
+      const disabledCaps = adapter.capabilities
+        .map((cap) => {
+          const enabled = capabilityEnabled(cap, langCaps);
+          return enabled ? undefined : cap;
+        })
+        .filter(Boolean)
+        .join(", ");
+      skippedTools.push({
+        id: adapter.id,
+        name: adapter.name,
+        reason: `capability ${disabledCaps} disabled`,
+        providerId: candidate.providerId,
+      });
+      continue;
+    }
+
     const scopeCapabilities = getOrCreateScopeCapabilities(
       coveredCapabilitiesByScope,
       candidate.scope,
@@ -81,16 +173,32 @@ export async function processCandidateTools(
     const plannedTasks = await adapter.plan(context, mode);
 
     if (plannedTasks.length === 0) {
-      continue;
-    }
-
-    const { kept, skipped } = filterCandidateTasks(plannedTasks, scopeCapabilities);
-
-    if (kept.length === 0) {
+      // Adapter detected and eligible but produced no tasks.
+      // This can happen for source-only projects with missing configuration (e.g., rustfmt without edition).
       skippedTools.push({
         id: adapter.id,
         name: adapter.name,
-        reason: "all capabilities already covered by higher priority tool",
+        reason: "detected but produced no tasks (check configuration)",
+        providerId: candidate.providerId,
+      });
+      continue;
+    }
+
+    const { kept: capabilityKept, skipped: capabilitySkipped } = filterTasksByCapability(
+      plannedTasks,
+      langCaps,
+    );
+
+    const { kept, skipped } = filterCandidateTasks(capabilityKept, scopeCapabilities);
+
+    if (kept.length === 0) {
+      const skippedReasons = capabilitySkipped
+        .map((t) => `capability ${t.capability} disabled`)
+        .concat(skipped.map((t) => `capability ${t.capability} covered by higher priority tool`));
+      skippedTools.push({
+        id: adapter.id,
+        name: adapter.name,
+        reason: skippedReasons.join("; "),
         providerId: candidate.providerId,
       });
       continue;
@@ -116,12 +224,20 @@ export async function processCandidateTools(
       ),
     );
 
-    if (skipped.length > 0) {
-      const skippedCaps = Array.from(new Set(skipped.map((t) => t.capability))).join(", ");
+    if (skipped.length > 0 || capabilitySkipped.length > 0) {
+      const skippedReasons: string[] = [];
+      if (capabilitySkipped.length > 0) {
+        const caps = Array.from(new Set(capabilitySkipped.map((t) => t.capability))).join(", ");
+        skippedReasons.push(`capability ${caps} disabled`);
+      }
+      if (skipped.length > 0) {
+        const skippedCaps = Array.from(new Set(skipped.map((t) => t.capability))).join(", ");
+        skippedReasons.push(`partially skipped (${skippedCaps} covered by higher priority tool)`);
+      }
       skippedTools.push({
         id: adapter.id,
         name: adapter.name,
-        reason: `partially skipped (${skippedCaps} covered by higher priority tool)`,
+        reason: skippedReasons.join("; "),
         providerId: candidate.providerId,
       });
     }

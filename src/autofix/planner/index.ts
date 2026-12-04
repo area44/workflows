@@ -9,14 +9,28 @@ import type {
 } from "@/autofix/types";
 
 import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
-import { inspectJsProjectEnvironment } from "@/javascript-env";
-import { hasPythonSource, findPythonProjectContext, hasPythonProject } from "@/python-env";
+import {
+  computeJsCapabilities,
+  computePythonCapabilities,
+  computeRustCapabilities,
+} from "@/autofix/capabilities";
+import {
+  inspectJsProjectEnvironment,
+  hasJsSource,
+  hasJsWorkspace,
+  DEFAULT_NO_PROJECT_SCAN_DIRS as JS_NO_PROJECT_SCAN_DIRS,
+} from "@/javascript-env";
+import { hasPythonSource, findPythonProjectContext } from "@/python-env";
 import {
   DEFAULT_MAX_SCAN_DIRS,
   DEFAULT_NO_PROJECT_SCAN_DIRS,
 } from "@/python-env/project-inspector";
 
-import { processCandidateTools, processStandaloneAdapters } from "./scope-resolver";
+import {
+  processCandidateTools,
+  processStandaloneAdapters,
+  getOrCreateScopeCapabilities,
+} from "./scope-resolver";
 import { formatExecutionPlanSummary } from "./summary-maker";
 
 type ToolRecord = { id: string; name: string; reason?: string; providerId?: string };
@@ -37,20 +51,39 @@ export class Planner {
   constructor(private readonly registry: AutofixRegistry) {}
 
   async plan(context: ProjectContext, mode: ExecutionMode = "fix"): Promise<PlannedExecution> {
-    const resolvedHasPythonSource =
-      context.python?.hasSource ??
+    const pythonSourceScan =
+      context.python?.sourceScanResult ??
       (() => {
         const ctx = findPythonProjectContext(context.cwd);
-        const hasProject = hasPythonProject(context.cwd, { ctx });
-        const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
+        const hasManifest = Boolean(
+          ctx.pyprojectDir ||
+          ctx.hasRequirementsTxt ||
+          ctx.hasSetupPy ||
+          ctx.hasSetupCfg ||
+          ctx.hasUvLock,
+        );
+        const maxScanDirs = hasManifest ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
         return hasPythonSource(context.cwd, undefined, maxScanDirs);
       })();
+    const resolvedHasPythonSource = context.python?.hasSource ?? pythonSourceScan.found;
     const resolvedJsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
+
+    // Compute JS source/manifest from the environment when not precomputed on the context.
+    const jsScanLimit = resolvedJsEnv.hasPackageJson
+      ? DEFAULT_MAX_SCAN_DIRS
+      : JS_NO_PROJECT_SCAN_DIRS;
+    const jsSourceScan =
+      context.javascript?.sourceScanResult ?? hasJsSource(context.cwd, undefined, jsScanLimit);
+    const jsHasSource = jsSourceScan.found;
+    const jsHasManifest = context.javascript?.hasManifest ?? resolvedJsEnv.hasPackageJson;
+    const jsHasWorkspace =
+      context.javascript?.hasWorkspace ?? hasJsWorkspace(resolvedJsEnv.packageJson);
 
     // Resolve Vite+ state once per plan execution so detect() and plan() share the same
     // result instead of each re-inspecting the filesystem or re-resolving the `vp` binary.
+    // Resolve when there's a package.json OR when there's JS/TS source (for source-only projects).
     let vitePlusState = context.javascript?.vitePlusState;
-    if (!vitePlusState && resolvedJsEnv.hasPackageJson) {
+    if (!vitePlusState && (resolvedJsEnv.hasPackageJson || jsHasSource)) {
       vitePlusState = await resolveVitePlusState({
         cwd: context.cwd,
         javascript: { env: resolvedJsEnv },
@@ -64,12 +97,54 @@ export class Planner {
         env: resolvedJsEnv,
         packageManager: context.javascript?.packageManager,
         vitePlusState,
+        hasSource: jsHasSource,
+        sourceScanResult: jsSourceScan,
+        hasManifest: jsHasManifest,
+        hasWorkspace: jsHasWorkspace,
+        capabilities: computeJsCapabilities({
+          hasSource: jsHasSource,
+          hasManifest: jsHasManifest,
+          hasWorkspace: jsHasWorkspace,
+          sourceScanResult: jsSourceScan,
+          packageManager: context.javascript?.packageManager ?? null,
+          env: resolvedJsEnv,
+        }),
       },
       python: {
         hasSource: resolvedHasPythonSource,
-        hasProject: context.python?.hasProject,
+        sourceScanResult: pythonSourceScan,
+        hasProject: context.python?.hasProject ?? false,
+        hasManifest: context.python?.hasManifest ?? false,
+        hasWorkspace: context.python?.hasWorkspace ?? false,
+        capabilities: computePythonCapabilities({
+          hasSource: resolvedHasPythonSource,
+          hasProject: context.python?.hasProject ?? false,
+          hasManifest: context.python?.hasManifest ?? false,
+          hasWorkspace: context.python?.hasWorkspace ?? false,
+          sourceScanResult: pythonSourceScan,
+          packageManager: context.python?.packageManager ?? null,
+        }),
+        inspection: context.python?.inspection,
+        packageManager: context.python?.packageManager ?? null,
       },
-      rust: context.rust,
+      rust: context.rust
+        ? {
+            ...context.rust,
+            hasSource: context.rust.hasSource ?? false,
+            sourceScanResult: context.rust.sourceScanResult,
+            hasProject: context.rust.hasProject ?? false,
+            hasManifest: context.rust.hasManifest ?? false,
+            hasWorkspace: context.rust.hasWorkspace ?? false,
+            capabilities: computeRustCapabilities({
+              hasSource: context.rust.hasSource ?? false,
+              hasProject: context.rust.hasProject ?? false,
+              hasManifest: context.rust.hasManifest ?? false,
+              hasWorkspace: context.rust.hasWorkspace ?? false,
+              sourceScanResult: context.rust.sourceScanResult,
+              hasCargoLock: context.rust.inspection?.hasCargoLock ?? false,
+            }),
+          }
+        : undefined,
     };
 
     const selectedTools: ToolRecord[] = [];
@@ -98,7 +173,25 @@ export class Planner {
         const result = await adapter.detect(effectiveContext);
         const scope = adapter.scope ?? provider.id;
         if (result.detected) {
-          candidateTools.push({ adapter, reason: result.reason, scope, providerId: provider.id });
+          if (result.isEligible === false) {
+            // Toolchain explicitly configured but not eligible (no executable, no dependency).
+            // Reserve its capabilities to prevent fallback to default tools (e.g., Vite+).
+            const scopeCapabilities = getOrCreateScopeCapabilities(
+              coveredCapabilitiesByScope,
+              scope,
+            );
+            for (const cap of adapter.capabilities) {
+              scopeCapabilities.add(cap);
+            }
+            skippedTools.push({
+              id: adapter.id,
+              name: adapter.name,
+              reason: result.reason ?? "not eligible",
+              providerId: provider.id,
+            });
+          } else {
+            candidateTools.push({ adapter, reason: result.reason, scope, providerId: provider.id });
+          }
         } else if (result.reason && !result.reason.startsWith("no ")) {
           skippedTools.push({ id: adapter.id, name: adapter.name, reason: result.reason });
         }
