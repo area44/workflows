@@ -222,7 +222,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       // None of check/test/typecheck/lint/lint:check are autofix scripts, so no `npm run` for them.
       expect(exec.exec).not.toHaveBeenCalledWith("npm", ["run", "fix"], expect.anything());
       expect(core.info).toHaveBeenCalledWith(
-        "No autofix tasks planned for JavaScript. Skipping dependency installation.",
+        "No autofix tasks planned for JavaScript. Skipping tool provisioning and dependency installation.",
       );
     });
 

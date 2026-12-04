@@ -133,7 +133,7 @@ function adapterCapabilitiesEnabled(
   adapter: ToolAdapter,
   langCaps: LanguageCapabilities | undefined,
 ): boolean {
-  if (!langCaps) return false;
+  if (!langCaps) return true;
   return adapter.capabilities.some((cap) => capabilityEnabled(cap, langCaps));
 }
 

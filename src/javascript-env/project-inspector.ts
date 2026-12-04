@@ -13,9 +13,6 @@ import type { JsPackageManifest } from "./types";
 export const DEFAULT_NO_PROJECT_SCAN_DIRS = 5_000;
 
 function resolveFilePath(filename: string, cwd: string): string {
-  if (cwd === process.cwd()) {
-    return filename;
-  }
   return path.join(cwd, filename);
 }
 

@@ -22,6 +22,12 @@ import {
   type SupportedPackageManager,
   type JsProjectEnvironment,
 } from "@/javascript-env";
+import {
+  provisionTool,
+  collectProvisioningRequirements,
+  logProvisioningPlan,
+  requiresProjectDependencies,
+} from "@/autofix/tool-provisioning";
 
 const JS_SETUP_OUTCOME_VARS = [
   "JS_SETUP_OUTCOME",
@@ -111,12 +117,14 @@ export async function installAndExecuteJsTasks(
 }
 
 /**
- * JavaScript provider lifecycle: gates on JS setup outcomes, installs dependencies,
+ * JavaScript provider lifecycle: gates on JS setup outcomes, provisions tools,
  * and executes the provider's tasks. Returns aggregated errors (empty on success).
  *
- * Dependency installation runs only when there are autofix tasks that need it.
- * If no tasks are planned (e.g., no explicit toolchain, no Vite+, no scripts),
- * we skip installation to avoid unnecessary lockfile changes and CI time.
+ * Tool provisioning is driven by the execution plan:
+ * - Project-local binaries are preferred
+ * - Project dependencies are installed only when a task requires them
+ * - Missing tools are provisioned via pinned npx when applicable
+ * - Vite+ is handled separately via Action setup
  */
 async function runJsProvider(
   context: ProjectContext,
@@ -127,20 +135,46 @@ async function runJsProvider(
     return [new Error("JavaScript runtime or package manager setup failed.")];
   }
 
-  // No tasks = no need to install dependencies.
+  // No tasks = no need to provision tools or install dependencies.
   if (tasks.length === 0) {
-    core.info("No autofix tasks planned for JavaScript. Skipping dependency installation.");
+    core.info("No autofix tasks planned for JavaScript. Skipping tool provisioning and dependency installation.");
     return [];
   }
 
+  // Collect and log provisioning requirements for observability
+  const requirements = collectProvisioningRequirements(tasks);
+  logProvisioningPlan(requirements);
+
   const jsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
 
-  // Dependency installation requires a manifest.
-  if (jsEnv.hasPackageJson) {
-    if (jsEnv.packageJsonError) {
-      return [new Error(jsEnv.packageJsonError)];
-    }
+  // Check for package.json errors early
+  if (jsEnv.hasPackageJson && jsEnv.packageJsonError) {
+    return [new Error(jsEnv.packageJsonError)];
+  }
 
+  // Resolve tools for each task, handling provisioning
+  const resolvedTasks: ExecutionTask[] = [];
+  let projectInstallRequired = false;
+
+  for (const task of tasks) {
+    try {
+      const resolved = await provisionTool(context.cwd, task, context);
+      resolvedTasks.push({
+        ...task,
+        executable: resolved.executable,
+        args: resolved.args,
+        resolution: resolved.source === "npx" ? "passthrough" : task.resolution,
+      });
+      if (resolved.requiresProjectInstall) {
+        projectInstallRequired = true;
+      }
+    } catch (error) {
+      return [error instanceof Error ? error : new Error(String(error))];
+    }
+  }
+
+  // Install project dependencies only if at least one task requires them
+  if (projectInstallRequired && jsEnv.hasPackageJson) {
     const jsCtx = { ...context, javascript: { ...context.javascript, env: jsEnv } };
     const pm = resolveJsPm(jsCtx);
     try {
@@ -148,11 +182,11 @@ async function runJsProvider(
     } catch (error) {
       return [toError(error)];
     }
-  } else {
+  } else if (!jsEnv.hasPackageJson) {
     core.info("No package.json found. Skipping dependency installation.");
   }
 
-  const results = await engine.executeTasks(tasks);
+  const results = await engine.executeTasks(resolvedTasks);
   return collectErrors(results);
 }
 
