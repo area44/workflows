@@ -29,16 +29,22 @@ function rustfmtTask(cwd: string): ExecutionTask {
   };
 }
 
-function rustfmtSourceFilesTask(cwd: string, sourceFiles: string[]): ExecutionTask {
+function rustfmtSourceFilesTask(cwd: string, sourceFiles: string[], edition?: string): ExecutionTask {
+  const args = [...sourceFiles, "--emit", "files"];
+  if (edition) {
+    args.push("--edition", edition);
+  }
   return {
     id: `rustfmt:source:${cwd}`,
     toolId: "rustfmt",
     capability: "format",
     executable: "rustfmt",
-    args: [...sourceFiles, "--emit", "files"],
+    args,
     cwd,
     mode: "fix",
-    description: "Rustfmt: format source files",
+    description: edition
+      ? `Rustfmt: format source files (edition ${edition})`
+      : "Rustfmt: format source files",
     resolution: "path",
     formatFailure: rustfmtFormatFailure,
   };
@@ -51,6 +57,8 @@ function rustfmtSourceFilesTask(cwd: string, sourceFiles: string[]): ExecutionTa
  *
  * For source-only directories (no Cargo.toml), runs `rustfmt` directly on `.rs` files already
  * discovered during inspection, so the repository is not walked a second time.
+ * Requires explicit edition configuration via rust-toolchain.toml / rust-toolchain when no
+ * Cargo.toml is present; otherwise skips to avoid incorrect formatting.
  */
 export class RustfmtAdapter implements ToolAdapter {
   public readonly id = "rustfmt";
@@ -83,6 +91,30 @@ export class RustfmtAdapter implements ToolAdapter {
     if (sourceFiles.length === 0) {
       return [];
     }
-    return [rustfmtSourceFilesTask(context.cwd, sourceFiles)];
+
+    // Determine edition from rust-toolchain.toml / rust-toolchain when no Cargo.toml is present.
+    // Cargo.toml projects use `cargo fmt` which reads edition from Cargo.toml automatically.
+    // For source-only, we require explicit edition configuration to avoid incorrect formatting.
+    const toolchain = ctx.toolchain;
+    const edition = toolchain?.channel;
+
+    if (!edition) {
+      return [
+        {
+          id: `rustfmt:source:skip:${context.cwd}`,
+          toolId: "rustfmt",
+          capability: "format",
+          executable: "rustfmt",
+          args: ["--version"],
+          cwd: context.cwd,
+          mode: "fix",
+          description: "Rustfmt: skipped - no edition configuration for source-only directory",
+          resolution: "path",
+          formatFailure: rustfmtFormatFailure,
+        },
+      ];
+    }
+
+    return [rustfmtSourceFilesTask(context.cwd, sourceFiles, edition)];
   }
 }

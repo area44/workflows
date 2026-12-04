@@ -450,7 +450,7 @@ import { parseCommandInvocationsDetailed } from "./shell-parser";
 export type ScriptClassification = "read-only" | "write-capable" | "unknown";
 
 export function resolveFormatFixCandidate(scripts: Record<string, string>): string | undefined {
-  const candidates = ["format:write", "format:fix", "format:check", "format", "fmt"];
+  const candidates = ["format:write", "format:fix", "format", "fmt"];
   for (const name of candidates) {
     if (scripts[name] && hasVerifiedFormattingCommand(scripts[name], scripts)) {
       return name;
@@ -486,9 +486,6 @@ export function resolveLintScript(
   if (mode === "fix") {
     if (scripts["lint:fix"]) return "lint:fix";
     if (scripts["lint:write"]) return "lint:write";
-    if (scripts["lint:check"] && hasVerifiedLintingCommand(scripts["lint:check"], scripts)) {
-      return "lint:check";
-    }
     return undefined;
   }
   if (scripts["lint:check"] && classifyScript(scripts["lint:check"], scripts) === "read-only") {

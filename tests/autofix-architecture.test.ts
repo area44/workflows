@@ -38,6 +38,8 @@ import { JavaScriptLanguageProvider } from "@/autofix/providers/javascript";
 import { PythonLanguageProvider } from "@/autofix/providers/python";
 import { AutofixRegistry, createDefaultRegistry, defaultRegistry } from "@/autofix/registry";
 import { inspectJsProjectEnvironment } from "@/javascript-env";
+import { inspectRustProject } from "@/rust-env";
+import { computeRustCapabilities } from "@/autofix/capabilities";
 
 vi.mock("@actions/exec");
 vi.mock("@actions/core");
@@ -836,7 +838,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         path.join(tempDir, "package.json"),
         JSON.stringify({
           scripts: {
-            format: "prettier --write .",
+            "format:write": "prettier --write .",
             fmt: "prettier --write .",
           },
         }),
@@ -852,13 +854,13 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         JSON.stringify({
           scripts: {
             "format:check": "prettier --check .",
-            format: "prettier --write .",
+            "format:write": "prettier --write .",
           },
         }),
       );
 
       const planExplicitCheck = await planExecution(registry, { cwd: tempDir }, "fix");
-      // format is write-capable, so it's selected
+      // format:write is write-capable, so it's selected
       expect(planExplicitCheck.tasks.map((t) => t.id)).toEqual(["script-format:write"]);
     });
 
@@ -876,35 +878,21 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
     it("distinguishes fix mode and check mode for lint scripts", () => {
       expect(resolveScriptTasks({ "lint:check": "eslint ." }, "fix")).toEqual([]);
       expect(resolveScriptTasks({ lint: "eslint ." }, "fix")).toEqual([]);
-      // After removing check mode, both "fix" and "fix" modes behave the same
-      expect(resolveScriptTasks({ "lint:check": "eslint ." }, "fix")).toEqual([]);
-      expect(resolveScriptTasks({ lint: "eslint ." }, "fix")).toEqual([]);
+      // Check mode scripts are NOT selected in fix mode, regardless of their content
+      expect(resolveScriptTasks({ "lint:check": "eslint . --fix" }, "fix")).toEqual([]);
+      expect(resolveScriptTasks({ "lint:check": "eslint . --fix=somewhere" }, "fix")).toEqual([]);
+      // Only explicitly named fix scripts are selected
       expect(resolveScriptTasks({ "lint:fix": "eslint --fix ." }, "fix")).toEqual([
         { capability: "lint", scriptName: "lint:fix" },
       ]);
       expect(resolveScriptTasks({ "lint:write": "eslint --fix ." }, "fix")).toEqual([
         { capability: "lint", scriptName: "lint:write" },
       ]);
-      // Write-capable lint:check IS selected in fix mode
-      expect(resolveScriptTasks({ "lint:check": "eslint . --fix" }, "fix")).toEqual([
-        { capability: "lint", scriptName: "lint:check" },
-      ]);
-      expect(resolveScriptTasks({ "lint:check": "eslint . --fix=somewhere" }, "fix")).toEqual([
-        { capability: "lint", scriptName: "lint:check" },
-      ]);
-      // Write-capable format:check IS selected in fix mode
-      expect(resolveScriptTasks({ "format:check": "prettier --write ." }, "fix")).toEqual([
-        { capability: "format", scriptName: "format:check" },
-      ]);
-      expect(resolveScriptTasks({ "format:check": "prettier -w ." }, "fix")).toEqual([
-        { capability: "format", scriptName: "format:check" },
-      ]);
-      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." }, "fix")).toEqual(
-        [{ capability: "format", scriptName: "format:check" }],
-      );
-      expect(resolveScriptTasks({ "fmt:check": "prettier --write ." }, "fix")).toEqual([
-        { capability: "format", scriptName: "fmt:check" },
-      ]);
+      // Check scripts are NOT selected in fix mode
+      expect(resolveScriptTasks({ "format:check": "prettier --write ." }, "fix")).toEqual([]);
+      expect(resolveScriptTasks({ "format:check": "prettier -w ." }, "fix")).toEqual([]);
+      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." }, "fix")).toEqual([]);
+      expect(resolveScriptTasks({ "fmt:check": "prettier --write ." }, "fix")).toEqual([]);
       expect(resolveScriptTasks({ "fmt:check": "prettier -w ." }, "fix")).toEqual([]);
       expect(resolveScriptTasks({ lint: "eslint . --fix" }, "fix")).toEqual([]); // Not a recognized fix alias
       expect(resolveScriptTasks({ "lint:fix": "eslint . --fix" }, "fix")).toEqual([
@@ -1289,7 +1277,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       vi.mocked(exec.exec).mockImplementation(async (cmd, args) => {
         if (cmd === "npm" && args?.[0] === "run") return 1;
-        if (cmd === "ruff" && args?.[0] === "fix") return 1;
+        if (cmd === "ruff" && args?.[0] === "check") return 1;
         return 0;
       });
 
@@ -1356,28 +1344,26 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       ).toBe("unknown");
     });
 
-    it("rejects read-only commands in fix mode", () => {
-      const readOnlyScripts = {
+    it("rejects check scripts in fix mode regardless of their content", () => {
+      const checkScripts = {
         "format:check": "prettier --check .",
         "fmt:check": "vp fmt --check",
         "lint:check": "oxlint",
         lint: "eslint .",
       };
-      const fixTasks = resolveScriptTasks(readOnlyScripts, "fix");
-      // In fix mode, read-only commands (format:check, fmt:check, lint:check) are rejected
+      const fixTasks = resolveScriptTasks(checkScripts, "fix");
+      // In fix mode, check scripts (format:check, fmt:check, lint:check) are rejected
       expect(fixTasks).toEqual([]);
 
-      const writeCapableScripts = {
+      const writeCapableCheckScripts = {
         "format:check": "prettier --write .",
         "fmt:check": "oxfmt --write .",
         "lint:check": "eslint --fix .",
         lint: "oxlint --fix",
       };
-      const writeTasks = resolveScriptTasks(writeCapableScripts, "fix");
-      // Write-capable check scripts ARE selected in fix mode
-      expect(writeTasks.length).toBeGreaterThan(0);
-      expect(writeTasks.some((t) => t.capability === "format")).toBe(true);
-      expect(writeTasks.some((t) => t.capability === "lint")).toBe(true);
+      const writeTasks = resolveScriptTasks(writeCapableCheckScripts, "fix");
+      // Check scripts are NOT selected in fix mode, even if they contain write-capable commands
+      expect(writeTasks).toEqual([]);
     });
 
     it("verifies formatter detection rejects echo, read-only commands, and unknown behavior in fix mode", () => {
@@ -1645,7 +1631,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       expect(classifyScript("eslint . $.")).toBe("read-only");
     });
 
-    it("does not fall back to fmt:check in fix mode", () => {
+    it("does not select check scripts in fix mode", () => {
       // Unknown format:check with valid fmt:check -> does NOT select fmt:check in fix mode
       const unknownFormatWithValidFmt = {
         "format:check": "node scripts/custom-format.js",
@@ -1653,16 +1639,14 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       };
       expect(resolveScriptTasks(unknownFormatWithValidFmt, "fix")).toEqual([]);
 
-      // Write-capable format:check with valid fmt:check -> selects format:check (write-capable)
+      // Write-capable format:check with valid fmt:check -> does NOT select format:check in fix mode
       const writeFormatWithValidFmt = {
         "format:check": "prettier --write .",
         "fmt:check": "prettier --check .",
       };
-      expect(resolveScriptTasks(writeFormatWithValidFmt, "fix")).toEqual([
-        { capability: "format", scriptName: "format:check" },
-      ]);
+      expect(resolveScriptTasks(writeFormatWithValidFmt, "fix")).toEqual([]);
 
-      // Read-only format:check is NOT selected in fix mode (check mode removed)
+      // Read-only format:check is NOT selected in fix mode
       const bothReadOnly = {
         "format:check": "prettier --check .",
         "fmt:check": "vp fmt --check",
@@ -1676,20 +1660,16 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       };
       expect(resolveScriptTasks(bothUnknown, "fix")).toEqual([]);
 
-      // Both candidates write-capable -> none selected
+      // Both candidates write-capable -> none selected (check scripts not allowed in fix mode)
       const bothWriteCapable = {
         "format:check": "prettier --write .",
         "fmt:check": "vp fmt",
       };
       expect(resolveScriptTasks(bothWriteCapable, "fix")).toEqual([]);
 
-      // Only one valid candidate exists
-      expect(resolveScriptTasks({ "fmt:check": "prettier --check ." }, "fix")).toEqual([
-        { capability: "format", scriptName: "fmt:check" },
-      ]);
-      expect(resolveScriptTasks({ "format:check": "prettier --check ." }, "fix")).toEqual([
-        { capability: "format", scriptName: "format:check" },
-      ]);
+      // Only check scripts exist -> none selected in fix mode
+      expect(resolveScriptTasks({ "fmt:check": "prettier --check ." }, "fix")).toEqual([]);
+      expect(resolveScriptTasks({ "format:check": "prettier --check ." }, "fix")).toEqual([]);
     });
   });
 
@@ -1947,10 +1927,8 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       const registry = createDefaultRegistry();
       const plan = await planExecution(registry, { cwd: tempDir }, "fix");
-      // Vite+ is the default toolchain, so it will be selected
-      expect(plan.selectedTools.map((t) => t.id)).toContain("vite-plus");
-      expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-fmt");
-      expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
+      // No vp executable available and no Vite+ dependency -> not detected
+      expect(plan.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
     });
 
     it("prevents false positive when 'vp ' only appears in a comment", async () => {
@@ -1966,8 +1944,8 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       const registry = createDefaultRegistry();
       const plan = await planExecution(registry, { cwd: tempDir }, "fix");
-      // Vite+ is the default toolchain, so it will be selected
-      expect(plan.selectedTools.map((t) => t.id)).toContain("vite-plus");
+      // No vp executable available and no Vite+ dependency -> not detected
+      expect(plan.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
     });
 
     it("prevents false positive when 'vp' appears as an argument to an unrelated command", async () => {
@@ -1983,8 +1961,8 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       const registry = createDefaultRegistry();
       const plan = await planExecution(registry, { cwd: tempDir }, "fix");
-      // Vite+ is the default toolchain, so it will be selected
-      expect(plan.selectedTools.map((t) => t.id)).toContain("vite-plus");
+      // No vp executable available and no Vite+ dependency -> not detected
+      expect(plan.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
     });
 
     it("prevents false positive when project has vite.config.ts but scripts do not invoke vp", async () => {
@@ -2001,8 +1979,8 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       const registry = createDefaultRegistry();
       const plan = await planExecution(registry, { cwd: tempDir }, "fix");
-      // Vite+ is the default toolchain, so it will be selected
-      expect(plan.selectedTools.map((t) => t.id)).toContain("vite-plus");
+      // No vp executable available and no Vite+ dependency -> not detected
+      expect(plan.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
     });
 
     it("rejects malformed commands with confirmed shell syntax errors during Vite+ detection", async () => {
@@ -2257,6 +2235,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         id = "standalone-typecheck";
         name = "Standalone Typechecker";
         capabilities: ["typecheck"] = ["typecheck"];
+        scope = "custom-typecheck-scope";
         detect() {
           return { detected: true, reason: "typecheck config detected" };
         }
@@ -2360,6 +2339,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         id = "adapter-1";
         name = "Adapter 1";
         capabilities: ["typecheck"] = ["typecheck"];
+        scope = "custom-dedup-scope";
         detect() {
           return { detected: true, reason: "adapter 1 detected" };
         }
@@ -2382,6 +2362,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         id = "adapter-2";
         name = "Adapter 2";
         capabilities: ["assist"] = ["assist"];
+        scope = "custom-dedup-scope";
         detect() {
           return { detected: true, reason: "adapter 2 detected" };
         }
@@ -2409,14 +2390,15 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       expect(plan.tasks[0].executable).toBe("check-1");
     });
 
-    it("ensures standalone adapters without explicit scope do not conflict with each other or provider adapters", async () => {
+    it("ensures standalone adapters with explicit scopes do not conflict with each other or provider adapters", async () => {
       const customRegistry = new AutofixRegistry();
 
-      // Standalone format adapter with default scope
+      // Standalone format adapter with explicit scope
       class StandaloneDefault1 implements ToolAdapter {
         id = "default-standalone-1";
         name = "Default Standalone 1";
         capabilities: ["format"] = ["format"];
+        scope = "custom-format-scope-1";
         detect() {
           return { detected: true, reason: "default standalone 1 detected" };
         }
@@ -2435,11 +2417,12 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         }
       }
 
-      // Standalone format adapter with default scope
+      // Standalone format adapter with explicit scope
       class StandaloneDefault2 implements ToolAdapter {
         id = "default-standalone-2";
         name = "Default Standalone 2";
         capabilities: ["format"] = ["format"];
+        scope = "custom-format-scope-2";
         detect() {
           return { detected: true, reason: "default standalone 2 detected" };
         }
@@ -2462,8 +2445,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       customRegistry.registerAdapter(new StandaloneDefault2());
 
       const plan = await planExecution(customRegistry, { cwd: tempDir }, "fix");
-      // Both default standalone adapters have independent default scopes (standalone:default-standalone-1 and standalone:default-standalone-2),
-      // so neither suppresses the other!
+      // Both adapters have independent explicit scopes, so neither suppresses the other!
       expect(plan.tasks.map((t) => t.id)).toEqual([
         "default-standalone-1-fmt",
         "default-standalone-2-fmt",
@@ -2644,7 +2626,36 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       registry.registerProvider(new MockRustProvider());
 
-      const plan = await planExecution(registry, { cwd: tempDir }, "fix");
+      // Create a minimal Rust project for context
+      fs.writeFileSync(
+        path.join(tempDir, "Cargo.toml"),
+        '[package]\nname = "demo"\nversion = "0.1.0"\n',
+      );
+      fs.mkdirSync(path.join(tempDir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(tempDir, "src/main.rs"), "fn main() {}");
+
+      const ctx = inspectRustProject(tempDir);
+      const plan = await planExecution(
+        registry,
+        {
+          cwd: tempDir,
+          rust: {
+            hasSource: true,
+            hasProject: true,
+            hasManifest: true,
+            hasWorkspace: false,
+            inspection: ctx,
+            capabilities: computeRustCapabilities({
+              hasSource: true,
+              hasProject: true,
+              hasManifest: true,
+              hasWorkspace: false,
+              hasCargoLock: ctx.hasCargoLock,
+            }),
+          },
+        },
+        "fix",
+      );
       expect(plan.selectedTools[0].id).toBe("rustfmt");
       expect(plan.tasks[0].executable).toBe("cargo");
       expect(plan.tasks[0].args).toEqual(["fmt"]);
@@ -4299,7 +4310,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         });
         expect(result.detected).toBe(false);
         expect(result.isEligible).toBe(false);
-        expect(result.reason).toBe("no Vite+ dependency or configuration");
+        expect(result.reason).toBe("no Vite+ dependency, configuration, or executable available");
       });
     });
 

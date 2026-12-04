@@ -359,14 +359,14 @@ describe("Consumer Project Module Integration Suite", async () => {
       }
     });
 
-    it("runs the native resolver (cargo fix) when Cargo.lock already exists", async () => {
+    it("runs the native resolver (cargo check) when Cargo.lock already exists", async () => {
       const fixtureDir = createRustFixture({ withLockfile: true });
       try {
         const adapter = new CargoAdapter();
         const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
         expect(tasks).toHaveLength(1);
         expect(tasks[0].executable).toBe("cargo");
-        expect(tasks[0].args).toEqual(["fix", "--allow-dirty", "--allow-staged"]);
+        expect(tasks[0].args).toEqual(["check"]);
         expect(tasks[0].args).not.toContain("update");
         expect(tasks[0].args).not.toContain("generate-lockfile");
       } finally {
@@ -375,7 +375,7 @@ describe("Consumer Project Module Integration Suite", async () => {
       }
     });
 
-    it("runs cargo fix from the workspace root for a workspace member", async () => {
+    it("runs cargo check from the workspace root for a workspace member", async () => {
       const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_cargo_ws_"));
       const memberDir = path.join(wsDir, "member-a");
       fs.mkdirSync(memberDir, { recursive: true });
@@ -413,7 +413,7 @@ describe("Consumer Project Module Integration Suite", async () => {
         );
         expect(tasks).toHaveLength(1);
         expect(tasks[0].executable).toBe("cargo");
-        expect(tasks[0].args).toEqual(["fix", "--allow-dirty", "--allow-staged"]);
+        expect(tasks[0].args).toEqual(["check"]);
         expect(tasks[0].cwd).toBe(wsDir);
       } finally {
         process.chdir(originalCwd);
@@ -421,7 +421,7 @@ describe("Consumer Project Module Integration Suite", async () => {
       }
     });
 
-    it("runs cargo fix from a nested project directory", async () => {
+    it("runs cargo check from a nested project directory", async () => {
       const nestedDir = fs.mkdtempSync(path.join(os.tmpdir(), "consumer_cargo_nested_"));
       const subDir = path.join(nestedDir, "backend");
       fs.mkdirSync(subDir, { recursive: true });
@@ -436,7 +436,7 @@ describe("Consumer Project Module Integration Suite", async () => {
         const tasks = await adapter.plan({ cwd: subDir }, "fix");
         expect(tasks).toHaveLength(1);
         expect(tasks[0].executable).toBe("cargo");
-        expect(tasks[0].args).toEqual(["fix", "--allow-dirty", "--allow-staged"]);
+        expect(tasks[0].args).toEqual(["check"]);
         expect(tasks[0].cwd).toBe(subDir);
       } finally {
         process.chdir(originalCwd);

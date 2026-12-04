@@ -174,22 +174,19 @@ export class JavaScriptLanguageProvider implements LanguageProvider {
     return Boolean(js?.env.hasPackageJson || js?.hasSource);
   }
 
-  public getAdapters(context: ProjectContext): ToolAdapter[] {
-    const js = context.javascript;
-    const hasPkg = Boolean(js?.env?.hasPackageJson);
-
-    // Vite+ is the default formatter/linter for JavaScript/TypeScript.
-    // Other toolchains (Biome, Prettier, ESLint, Oxlint, Oxfmt) remain available
-    // as fallbacks for projects that explicitly declare them.
-    // The capability gate in the planner will skip tools that aren't applicable.
+  public getAdapters(_context: ProjectContext): ToolAdapter[] {
+    // Explicit toolchains (Biome, Prettier, ESLint, Oxlint, Oxfmt) take priority
+    // when the project has explicitly configured them. Vite+ serves as the default
+    // formatter/linter for JavaScript/TypeScript only when no explicit toolchain is detected.
+    // The capability gate in the planner will skip tools whose capabilities are already covered.
     return [
       this.scriptAdapter,
-      this.vitePlusAdapter,
       this.biomeAdapter,
       this.oxfmtAdapter,
       this.prettierAdapter,
       this.oxlintAdapter,
       this.eslintAdapter,
+      this.vitePlusAdapter,
     ];
   }
 

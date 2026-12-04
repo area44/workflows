@@ -73,22 +73,21 @@ function vitePlusDetect(state: VitePlusState, context: ProjectContext): AdapterD
     };
   }
 
-  // Source-only: Vite+ can be installed in isolation as the default toolchain
-  if (hasSource) {
+  if (hasSource && hasExec) {
     return {
       detected: true,
-      reason: "JavaScript/TypeScript source detected; Vite+ available as default toolchain",
+      reason: "JavaScript/TypeScript source detected and Vite+ executable available in environment",
       hasConfig: false,
       hasDependency: false,
-      isExecutableAvailable: hasExec,
+      isExecutableAvailable: true,
       isEligible: true,
     };
   }
 
   return {
     detected: false,
-    reason: "no Vite+ dependency or configuration",
-    hasConfig,
+    reason: "no Vite+ dependency, configuration, or executable available",
+    hasConfig: false,
     hasDependency: false,
     isExecutableAvailable: false,
     isEligible: false,

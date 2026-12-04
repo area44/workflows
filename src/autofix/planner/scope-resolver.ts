@@ -80,12 +80,18 @@ function getLanguageCapabilities(
     case "rust":
       return context.rust?.capabilities;
     default:
-      return undefined;
+      // Explicit custom scope (not a known provider and not "standalone:*"):
+      // Allow all capabilities by returning an "all enabled" status.
+      return {
+        dependency: { enabled: true, reason: "custom scope enabled" },
+        format: { enabled: true, reason: "custom scope enabled" },
+        lint: { enabled: true, reason: "custom scope enabled" },
+      };
   }
 }
 
 function capabilityEnabled(cap: Capability, langCaps: LanguageCapabilities | undefined): boolean {
-  if (!langCaps) return true;
+  if (!langCaps) return false;
   switch (cap) {
     case "dependency":
       return langCaps.dependency.enabled;
@@ -127,7 +133,7 @@ function adapterCapabilitiesEnabled(
   adapter: ToolAdapter,
   langCaps: LanguageCapabilities | undefined,
 ): boolean {
-  if (!langCaps) return true;
+  if (!langCaps) return false;
   return adapter.capabilities.some((cap) => capabilityEnabled(cap, langCaps));
 }
 
