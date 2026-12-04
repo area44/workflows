@@ -29,6 +29,7 @@ import {
   detectToolAvailability,
 } from "@/autofix/adapters/javascript/tools";
 import { disabledCapabilities } from "@/autofix/capabilities";
+import { computeRustCapabilities } from "@/autofix/capabilities";
 import { ExecutionEngine } from "@/autofix/engine";
 import { formatCommand } from "@/autofix/exec";
 import { isExecutableBinary, resolveProjectBinary } from "@/autofix/executable-resolver";
@@ -39,7 +40,6 @@ import { PythonLanguageProvider } from "@/autofix/providers/python";
 import { AutofixRegistry, createDefaultRegistry, defaultRegistry } from "@/autofix/registry";
 import { inspectJsProjectEnvironment } from "@/javascript-env";
 import { inspectRustProject } from "@/rust-env";
-import { computeRustCapabilities } from "@/autofix/capabilities";
 
 vi.mock("@actions/exec");
 vi.mock("@actions/core");
@@ -891,7 +891,9 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       // Check scripts are NOT selected in fix mode
       expect(resolveScriptTasks({ "format:check": "prettier --write ." }, "fix")).toEqual([]);
       expect(resolveScriptTasks({ "format:check": "prettier -w ." }, "fix")).toEqual([]);
-      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." }, "fix")).toEqual([]);
+      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." }, "fix")).toEqual(
+        [],
+      );
       expect(resolveScriptTasks({ "fmt:check": "prettier --write ." }, "fix")).toEqual([]);
       expect(resolveScriptTasks({ "fmt:check": "prettier -w ." }, "fix")).toEqual([]);
       expect(resolveScriptTasks({ lint: "eslint . --fix" }, "fix")).toEqual([]); // Not a recognized fix alias
@@ -3810,7 +3812,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
             capabilities: disabledCapabilities(),
           },
         });
-        expect(detection.detected).toBe(false);
+        expect(detection.detected).toBe(true);
         expect(detection.hasConfig).toBe(true);
         expect(detection.hasDependency).toBe(false);
         expect(detection.isExecutableAvailable).toBe(false);
@@ -3857,7 +3859,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
             capabilities: disabledCapabilities(),
           },
         });
-        expect(detection.detected).toBe(false);
+        expect(detection.detected).toBe(true);
         expect(detection.hasConfig).toBe(true);
         expect(detection.hasDependency).toBe(false);
         expect(detection.isExecutableAvailable).toBe(false);
@@ -3896,7 +3898,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
             capabilities: disabledCapabilities(),
           },
         });
-        expect(detection.detected).toBe(false);
+        expect(detection.detected).toBe(true);
         expect(detection.hasConfig).toBe(true);
         expect(detection.hasDependency).toBe(false);
         expect(detection.isExecutableAvailable).toBe(false);
@@ -3935,7 +3937,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
             capabilities: disabledCapabilities(),
           },
         });
-        expect(detection.detected).toBe(false);
+        expect(detection.detected).toBe(true);
         expect(detection.hasConfig).toBe(true);
         expect(detection.hasDependency).toBe(false);
         expect(detection.isExecutableAvailable).toBe(false);
@@ -3974,7 +3976,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
             capabilities: disabledCapabilities(),
           },
         });
-        expect(detection.detected).toBe(false);
+        expect(detection.detected).toBe(true);
         expect(detection.hasConfig).toBe(true);
         expect(detection.hasDependency).toBe(false);
         expect(detection.isExecutableAvailable).toBe(false);
@@ -4346,7 +4348,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         expect(state1.hasDependency).toBe(true);
         expect(state1.isEligible).toBe(true);
 
-        // State 2: Config true, Dep false, Exec false -> not eligible
+        // State 2: Config true, Dep false, Exec false -> detected (claims capability), but not eligible
         fs.writeFileSync(path.join(tempDir, "package.json"), JSON.stringify({ name: "no-dep" }));
         const noDepContext: ProjectContext = {
           cwd: tempDir,
@@ -4365,7 +4367,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
           requiredPackage: "custom-tool",
           hasConfig: true,
         });
-        expect(state2.detected).toBe(false);
+        expect(state2.detected).toBe(true);
         expect(state2.hasConfig).toBe(true);
         expect(state2.hasDependency).toBe(false);
         expect(state2.isExecutableAvailable).toBe(false);

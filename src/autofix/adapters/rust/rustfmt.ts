@@ -8,6 +8,7 @@ import type {
 } from "@/autofix/types";
 
 import { inspectRustProject } from "@/rust-env";
+import { parseTomlFile } from "@/utils/toml";
 
 import { collectRustProjectRoots } from "./roots";
 
@@ -29,7 +30,11 @@ function rustfmtTask(cwd: string): ExecutionTask {
   };
 }
 
-function rustfmtSourceFilesTask(cwd: string, sourceFiles: string[], edition?: string): ExecutionTask {
+function rustfmtSourceFilesTask(
+  cwd: string,
+  sourceFiles: string[],
+  edition?: string,
+): ExecutionTask {
   const args = [...sourceFiles, "--emit", "files"];
   if (edition) {
     args.push("--edition", edition);
@@ -50,6 +55,23 @@ function rustfmtSourceFilesTask(cwd: string, sourceFiles: string[], edition?: st
   };
 }
 
+function extractEditionFromRustfmtConfig(cwd: string): string | undefined {
+  const configFiles = ["rustfmt.toml", ".rustfmt.toml"];
+  for (const configFile of configFiles) {
+    const configPath = path.join(cwd, configFile);
+    const parsed = parseTomlFile(configPath);
+    if (parsed?.success === true) {
+      const edition = parsed.data.edition;
+      if (typeof edition === "string" && edition.length > 0) {
+        return edition;
+      }
+    }
+  }
+  return undefined;
+}
+
+import path from "node:path";
+
 /**
  * Formats Rust source with `cargo fmt --all`, honoring the project's rustfmt.toml / .rustfmt.toml
  * (read automatically by cargo fmt). Runs once per workspace root (covering every member) plus
@@ -57,7 +79,7 @@ function rustfmtSourceFilesTask(cwd: string, sourceFiles: string[], edition?: st
  *
  * For source-only directories (no Cargo.toml), runs `rustfmt` directly on `.rs` files already
  * discovered during inspection, so the repository is not walked a second time.
- * Requires explicit edition configuration via rust-toolchain.toml / rust-toolchain when no
+ * Requires explicit edition configuration in rustfmt.toml / .rustfmt.toml when no
  * Cargo.toml is present; otherwise skips to avoid incorrect formatting.
  */
 export class RustfmtAdapter implements ToolAdapter {
@@ -92,27 +114,15 @@ export class RustfmtAdapter implements ToolAdapter {
       return [];
     }
 
-    // Determine edition from rust-toolchain.toml / rust-toolchain when no Cargo.toml is present.
-    // Cargo.toml projects use `cargo fmt` which reads edition from Cargo.toml automatically.
-    // For source-only, we require explicit edition configuration to avoid incorrect formatting.
-    const toolchain = ctx.toolchain;
-    const edition = toolchain?.channel;
+    // For source-only, edition MUST come from rustfmt.toml / .rustfmt.toml.
+    // toolchain.channel (e.g., "stable") is NOT an edition.
+    const edition = extractEditionFromRustfmtConfig(context.cwd);
 
     if (!edition) {
-      return [
-        {
-          id: `rustfmt:source:skip:${context.cwd}`,
-          toolId: "rustfmt",
-          capability: "format",
-          executable: "rustfmt",
-          args: ["--version"],
-          cwd: context.cwd,
-          mode: "fix",
-          description: "Rustfmt: skipped - no edition configuration for source-only directory",
-          resolution: "path",
-          formatFailure: rustfmtFormatFailure,
-        },
-      ];
+      // No edition configured: skip without emitting a task.
+      // The detection result already indicates source was detected,
+      // planner will report this capability as skipped with reason.
+      return [];
     }
 
     return [rustfmtSourceFilesTask(context.cwd, sourceFiles, edition)];

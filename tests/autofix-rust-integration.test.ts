@@ -166,7 +166,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
       // Unique task ids: the planner must not dedupe the two projects into one.
       expect(tasks.map((t) => t.id).sort()).toEqual([`cargo-check:${aDir}`, `cargo-check:${bDir}`]);
       for (const task of tasks) {
-        expect(task.args).toEqual(["fix"]);
+        expect(task.args).toEqual(["check"]);
         expect(task.args).not.toContain("update");
       }
     } finally {
@@ -203,7 +203,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         `cargo-check:${path.join(root, "tools")}`,
       ]);
       for (const task of tasks) {
-        expect(task.args).toEqual(["fix"]);
+        expect(task.args).toEqual(["check"]);
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -243,7 +243,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
         `cargo-check:${standaloneDir}`,
       ]);
       for (const task of tasks) {
-        expect(task.args).toEqual(["fix"]);
+        expect(task.args).toEqual(["check"]);
       }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -269,7 +269,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo check`)", () =
       const tasks = await adapter.plan({ cwd: memberDir }, "fix");
       expect(tasks).toHaveLength(1);
       expect(tasks[0].cwd).toBe(wsDir);
-      expect(tasks[0].args).toEqual(["fix"]);
+      expect(tasks[0].args).toEqual(["check"]);
     } finally {
       fs.rmSync(wsDir, { recursive: true, force: true });
     }

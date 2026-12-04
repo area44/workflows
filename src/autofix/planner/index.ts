@@ -168,7 +168,18 @@ export class Planner {
         const result = await adapter.detect(effectiveContext);
         const scope = adapter.scope ?? provider.id;
         if (result.detected) {
-          candidateTools.push({ adapter, reason: result.reason, scope, providerId: provider.id });
+          if (result.isEligible === false) {
+            // Toolchain explicitly configured but not eligible (no executable, no dependency).
+            // Skip with clear reason instead of falling back to another tool.
+            skippedTools.push({
+              id: adapter.id,
+              name: adapter.name,
+              reason: result.reason ?? "not eligible",
+              providerId: provider.id,
+            });
+          } else {
+            candidateTools.push({ adapter, reason: result.reason, scope, providerId: provider.id });
+          }
         } else if (result.reason && !result.reason.startsWith("no ")) {
           skippedTools.push({ id: adapter.id, name: adapter.name, reason: result.reason });
         }
