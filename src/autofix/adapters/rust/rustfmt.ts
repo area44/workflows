@@ -29,7 +29,11 @@ function rustfmtTask(cwd: string): ExecutionTask {
   };
 }
 
-function rustfmtSourceFilesTask(cwd: string, sourceFiles: string[], edition?: string): ExecutionTask {
+function rustfmtSourceFilesTask(
+  cwd: string,
+  sourceFiles: string[],
+  edition?: string,
+): ExecutionTask {
   const args = [...sourceFiles, "--emit", "files"];
   if (edition) {
     args.push("--edition", edition);

@@ -29,6 +29,7 @@ import {
   detectToolAvailability,
 } from "@/autofix/adapters/javascript/tools";
 import { disabledCapabilities } from "@/autofix/capabilities";
+import { computeRustCapabilities } from "@/autofix/capabilities";
 import { ExecutionEngine } from "@/autofix/engine";
 import { formatCommand } from "@/autofix/exec";
 import { isExecutableBinary, resolveProjectBinary } from "@/autofix/executable-resolver";
@@ -39,7 +40,6 @@ import { PythonLanguageProvider } from "@/autofix/providers/python";
 import { AutofixRegistry, createDefaultRegistry, defaultRegistry } from "@/autofix/registry";
 import { inspectJsProjectEnvironment } from "@/javascript-env";
 import { inspectRustProject } from "@/rust-env";
-import { computeRustCapabilities } from "@/autofix/capabilities";
 
 vi.mock("@actions/exec");
 vi.mock("@actions/core");
@@ -891,7 +891,9 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       // Check scripts are NOT selected in fix mode
       expect(resolveScriptTasks({ "format:check": "prettier --write ." }, "fix")).toEqual([]);
       expect(resolveScriptTasks({ "format:check": "prettier -w ." }, "fix")).toEqual([]);
-      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." }, "fix")).toEqual([]);
+      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." }, "fix")).toEqual(
+        [],
+      );
       expect(resolveScriptTasks({ "fmt:check": "prettier --write ." }, "fix")).toEqual([]);
       expect(resolveScriptTasks({ "fmt:check": "prettier -w ." }, "fix")).toEqual([]);
       expect(resolveScriptTasks({ lint: "eslint . --fix" }, "fix")).toEqual([]); // Not a recognized fix alias
