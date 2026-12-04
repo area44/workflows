@@ -52,7 +52,7 @@ export function filterCandidateTasks(
   return { kept, skipped };
 }
 
-function getOrCreateScopeCapabilities(
+export function getOrCreateScopeCapabilities(
   coveredCapabilitiesByScope: Map<string, Set<Capability>>,
   scope: string,
 ): Set<Capability> {
@@ -173,6 +173,14 @@ export async function processCandidateTools(
     const plannedTasks = await adapter.plan(context, mode);
 
     if (plannedTasks.length === 0) {
+      // Adapter detected and eligible but produced no tasks.
+      // This can happen for source-only projects with missing configuration (e.g., rustfmt without edition).
+      skippedTools.push({
+        id: adapter.id,
+        name: adapter.name,
+        reason: "detected but produced no tasks (check configuration)",
+        providerId: candidate.providerId,
+      });
       continue;
     }
 

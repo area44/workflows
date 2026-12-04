@@ -26,7 +26,11 @@ import {
   DEFAULT_NO_PROJECT_SCAN_DIRS,
 } from "@/python-env/project-inspector";
 
-import { processCandidateTools, processStandaloneAdapters } from "./scope-resolver";
+import {
+  processCandidateTools,
+  processStandaloneAdapters,
+  getOrCreateScopeCapabilities,
+} from "./scope-resolver";
 import { formatExecutionPlanSummary } from "./summary-maker";
 
 type ToolRecord = { id: string; name: string; reason?: string; providerId?: string };
@@ -170,7 +174,14 @@ export class Planner {
         if (result.detected) {
           if (result.isEligible === false) {
             // Toolchain explicitly configured but not eligible (no executable, no dependency).
-            // Skip with clear reason instead of falling back to another tool.
+            // Reserve its capabilities to prevent fallback to default tools (e.g., Vite+).
+            const scopeCapabilities = getOrCreateScopeCapabilities(
+              coveredCapabilitiesByScope,
+              scope,
+            );
+            for (const cap of adapter.capabilities) {
+              scopeCapabilities.add(cap);
+            }
             skippedTools.push({
               id: adapter.id,
               name: adapter.name,

@@ -101,7 +101,7 @@ describe("CargoAdapter", () => {
       expect(tasks).toEqual([]);
     });
 
-    it("plans a single cargo check task for a root Cargo project", async () => {
+    it("plans a single cargo fetch task for a root Cargo project", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       writeFile(dir, "Cargo.lock", "");
@@ -109,7 +109,7 @@ describe("CargoAdapter", () => {
       const tasks = await adapter.plan({ cwd: dir }, "fix");
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
-      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].args).toEqual(["fetch"]);
       expect(tasks[0].cwd).toBe(dir);
     });
 
@@ -121,14 +121,14 @@ describe("CargoAdapter", () => {
       expect(tasks).toEqual([]);
     });
 
-    it("runs cargo check rather than cargo update when Cargo.lock already exists", async () => {
+    it("runs cargo fetch rather than cargo update when Cargo.lock already exists", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       writeFile(dir, "Cargo.lock", "");
       const adapter = new CargoAdapter();
       const tasks = await adapter.plan({ cwd: dir }, "fix");
       expect(tasks).toHaveLength(1);
-      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].args).toEqual(["fetch"]);
     });
 
     it("does not run cargo generate-lockfile or cargo update", async () => {
@@ -142,7 +142,7 @@ describe("CargoAdapter", () => {
       expect(tasks[0].args).not.toContain("generate-lockfile");
     });
 
-    it("runs cargo check from the workspace root for a workspace member", async () => {
+    it("runs cargo fetch from the workspace root for a workspace member", async () => {
       const wsDir = makeTempDir();
       const memberDir = path.join(wsDir, "member-a");
       fs.mkdirSync(memberDir, { recursive: true });
@@ -161,11 +161,11 @@ describe("CargoAdapter", () => {
       );
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
-      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].args).toEqual(["fetch"]);
       expect(tasks[0].cwd).toBe(wsDir);
     });
 
-    it("runs cargo check from a nested project directory", async () => {
+    it("runs cargo fetch from a nested project directory", async () => {
       const nestedDir = makeTempDir();
       const subDir = path.join(nestedDir, "backend");
       fs.mkdirSync(subDir, { recursive: true });
@@ -176,7 +176,7 @@ describe("CargoAdapter", () => {
       const tasks = await adapter.plan(makeContext(subDir), "fix");
       expect(tasks).toHaveLength(1);
       expect(tasks[0].cwd).toBe(subDir);
-      expect(tasks[0].args).toEqual(["check"]);
+      expect(tasks[0].args).toEqual(["fetch"]);
     });
 
     it("plans one cargo task per independent project via planExecution (monorepo)", async () => {
@@ -212,12 +212,12 @@ describe("CargoAdapter", () => {
       expect(cargoTasks).toHaveLength(2);
       expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([aDir, bDir]);
       expect(cargoTasks.map((t) => t.id).sort()).toEqual([
-        `cargo-check:${aDir}`,
-        `cargo-check:${bDir}`,
+        `cargo-fetch:${aDir}`,
+        `cargo-fetch:${bDir}`,
       ]);
       for (const task of cargoTasks) {
         expect(task.executable).toBe("cargo");
-        expect(task.args).toEqual(["check"]);
+        expect(task.args).toEqual(["fetch"]);
       }
     });
 
@@ -245,12 +245,12 @@ describe("CargoAdapter", () => {
       expect(cargoTasks).toHaveLength(2);
       expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([root, standaloneDir]);
       expect(cargoTasks.map((t) => t.id).sort()).toEqual([
-        `cargo-check:${root}`,
-        `cargo-check:${standaloneDir}`,
+        `cargo-fetch:${root}`,
+        `cargo-fetch:${standaloneDir}`,
       ]);
       for (const task of cargoTasks) {
         expect(task.executable).toBe("cargo");
-        expect(task.args).toEqual(["check"]);
+        expect(task.args).toEqual(["fetch"]);
       }
     });
   });
