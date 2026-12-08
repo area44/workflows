@@ -785,7 +785,47 @@ process.exit(0);
   });
 
   describe("provider setup cancellation", () => {
-    it("cancels a JavaScript dependency install before it spawns", async () => {
+    it("cancels a JavaScript dependency install before it spawns when tasks require it", async () => {
+      const controller = new AbortController();
+      controller.abort();
+      const engine = new ExecutionEngine("linux", { signal: controller.signal });
+      const context = {
+        cwd: tempDir,
+        javascript: {
+          env: inspectJsProjectEnvironment(tempDir),
+          packageManager: "npm" as const,
+          hasSource: false,
+          hasManifest: true,
+          hasWorkspace: false,
+          capabilities: {
+            dependency: { enabled: true, reason: "test" },
+            format: { enabled: true, reason: "test" },
+            lint: { enabled: true, reason: "test" },
+          },
+        },
+      };
+      const task: ExecutionTask = {
+        id: "test-task",
+        toolId: "prettier",
+        capability: "format",
+        executable: "prettier",
+        args: ["--write", "."],
+        cwd: tempDir,
+        mode: "fix",
+        toolName: "Prettier",
+        requiredPackage: "prettier",
+      };
+
+      const errors = await installAndExecuteJsTasks(context, [task], engine);
+
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toBeInstanceOf(TaskCancelledError);
+      // Pre-aborted: the install never resolves, logs, or spawns.
+      expect(exec.exec).not.toHaveBeenCalled();
+      expect(core.info).not.toHaveBeenCalledWith(expect.stringContaining("Executing:"));
+    });
+
+    it("returns empty errors when no tasks and signal pre-aborted (no setup to cancel)", async () => {
       const controller = new AbortController();
       controller.abort();
       const engine = new ExecutionEngine("linux", { signal: controller.signal });
@@ -803,11 +843,8 @@ process.exit(0);
 
       const errors = await installAndExecuteJsTasks(context, [], engine);
 
-      expect(errors).toHaveLength(1);
-      expect(errors[0]).toBeInstanceOf(TaskCancelledError);
-      // Pre-aborted: the install never resolves, logs, or spawns.
+      expect(errors).toHaveLength(0);
       expect(exec.exec).not.toHaveBeenCalled();
-      expect(core.info).not.toHaveBeenCalledWith(expect.stringContaining("Executing:"));
     });
 
     it("cancels a Python dependency install before it spawns", async () => {

@@ -1,14 +1,10 @@
 import * as core from "@actions/core";
 import * as io from "@actions/io";
-import fs from "node:fs";
 import path from "node:path";
 
-import type {
-  ExecutionTask,
-  ProjectContext,
-} from "@/autofix/types";
+import type { ExecutionTask, ProjectContext, ExecutableResolution } from "@/autofix/types";
 
-import { resolveProjectBinary, isExecutableBinary } from "@/autofix/executable-resolver";
+import { resolveProjectBinary } from "@/autofix/executable-resolver";
 
 export type ToolProvisioningSource =
   | "project-binary"
@@ -26,7 +22,8 @@ export interface ToolProvisioningRequirement {
   version?: string;
   packageName?: string;
   requiresProjectDependencies?: boolean;
-  resolution?: "project-binary" | "passthrough" | "path";
+  resolution?: ExecutableResolution;
+  provisioningSource?: ToolProvisioningSource;
 }
 
 export interface ResolvedTool {
@@ -64,13 +61,54 @@ export function getPackageName(toolId: string): string | undefined {
   return PACKAGE_NAMES[toolId];
 }
 
-export function getNpxCommand(toolId: string, args: string[]): string {
-  const pkg = getPackageName(toolId);
-  const version = getPinnedVersion(toolId);
-  if (!pkg || !version) {
-    throw new Error(`No pinned version or package name for tool: ${toolId}`);
+function hasProjectDependency(
+  pkg: import("@/javascript-env").JsPackageManifest | undefined,
+  depName: string,
+): boolean {
+  if (!pkg) return false;
+  return Boolean(
+    pkg.dependencies?.[depName] ||
+    pkg.devDependencies?.[depName] ||
+    pkg.peerDependencies?.[depName] ||
+    pkg.optionalDependencies?.[depName],
+  );
+}
+
+export function requiresProjectDependencies(
+  toolId: string,
+  task: ExecutionTask,
+  context: ProjectContext,
+  resolvedSource: ToolProvisioningSource,
+): boolean {
+  if (toolId === "vite-plus") {
+    return false;
   }
-  return `npx --yes ${pkg}@${version} ${args.join(" ")}`;
+  if (toolId === "npm-scripts") {
+    return false;
+  }
+  if (toolId === "cargo" || toolId === "rustfmt" || toolId === "clippy") {
+    return false;
+  }
+  if (toolId === "ruff") {
+    return false;
+  }
+  if (resolvedSource === "project-binary" || resolvedSource === "path") {
+    return false;
+  }
+  if (
+    resolvedSource === "npx" ||
+    resolvedSource === "action-setup" ||
+    resolvedSource === "runtime-component"
+  ) {
+    return false;
+  }
+  // resolvedSource is "project-dependency" here
+  const pkg = context.javascript?.env.packageJson;
+  const pkgName = getPackageName(toolId) ?? task.requiredPackage;
+  if (pkgName && hasProjectDependency(pkg, pkgName)) {
+    return true;
+  }
+  return false;
 }
 
 export async function resolveToolExecutable(
@@ -96,39 +134,13 @@ export async function resolveToolExecutable(
       }
       return { path: pathBin, source: "path" };
     }
-  } catch {
-    // Not on PATH
-  }
+  } catch {}
 
   return { path: undefined, source: "path" };
 }
 
-export function requiresProjectDependencies(
-  toolId: string,
-  task: ExecutionTask,
-  resolvedSource?: ToolProvisioningSource,
-): boolean {
-  const source = task.resolution ?? "project-binary";
-  if (source === "npx") {
-    return false;
-  }
-  if (toolId === "vite-plus") {
-    return false;
-  }
-  if (toolId === "npm-scripts") {
-    return false;
-  }
-  if (toolId === "cargo" || toolId === "rustfmt" || toolId === "clippy") {
-    return false;
-  }
-  if (toolId === "ruff") {
-    return false;
-  }
-  // If the tool was resolved and found locally (project-binary or path), no install needed
-  if (resolvedSource === "project-binary" || resolvedSource === "path") {
-    return false;
-  }
-  return true;
+function buildNpxArgs(pkg: string, version: string, args: string[]): string[] {
+  return ["--yes", pkg + "@" + version, ...args];
 }
 
 export async function provisionTool(
@@ -141,8 +153,6 @@ export async function provisionTool(
   const args = task.args;
   const requiredPackage = task.requiredPackage;
 
-  // Script adapter tasks (npm-scripts) run package manager commands directly.
-  // They don't need tool provisioning - the package manager is already set up by the Action.
   if (toolId === "npm-scripts") {
     return {
       toolId,
@@ -154,74 +164,58 @@ export async function provisionTool(
     };
   }
 
-  const source = task.resolution ?? "project-binary";
+  const resolution = task.resolution ?? "project-binary";
 
-  if (source === "npx") {
-    const pkg = getPackageName(toolId);
-    const version = getPinnedVersion(toolId);
-    if (!pkg || !version) {
-      throw new Error(`No npx provisioning config for tool: ${toolId}`);
+  if (resolution === "passthrough") {
+    const { path: resolvedPath, source: resolvedSource } = await resolveToolExecutable(
+      cwd,
+      toolId,
+      executable,
+    );
+    if (resolvedPath) {
+      const requiresDeps = requiresProjectDependencies(toolId, task, context, resolvedSource);
+      return {
+        toolId,
+        toolName: task.toolName ?? toolId,
+        executable: resolvedPath,
+        args,
+        source: resolvedSource,
+        requiresProjectInstall: requiresDeps,
+      };
     }
-    const npxArgs = [pkg + "@" + version, ...args];
-    core.info(`Provisioning ${task.toolName} via npx: ${pkg}@${version}`);
+    throw new Error(
+      `Required tool '${task.toolName}' (${executable}) is not available in PATH or project. ` +
+        `Ensure it is installed or declared as a project dependency.`,
+    );
+  }
+
+  const { path: resolvedPath, source: resolvedSource } = await resolveToolExecutable(
+    cwd,
+    toolId,
+    executable,
+  );
+
+  if (resolvedPath) {
+    const requiresDeps = requiresProjectDependencies(toolId, task, context, resolvedSource);
     return {
       toolId,
       toolName: task.toolName ?? toolId,
-      executable: "npx",
-      args: npxArgs,
-      source: "npx",
-      version,
-      requiresProjectInstall: false,
-      provisioningCommand: `npx --yes ${pkg}@${version} ${args.join(" ")}`,
+      executable: resolvedPath,
+      args,
+      source: resolvedSource,
+      requiresProjectInstall: requiresDeps,
     };
   }
 
-  const { path: resolvedPath, source: resolvedSource } = await resolveToolExecutable(cwd, toolId, executable);
+  // Check if tool is declared in project dependencies
+  const pkgName = getPackageName(toolId) ?? requiredPackage;
+  const pkg = context.javascript?.env.packageJson;
+  const declaredInProject = pkgName && hasProjectDependency(pkg, pkgName);
 
-  if (resolvedPath) {
-    if (resolvedSource === "project-binary") {
-      core.info(`Using project-local ${task.toolName}: ${resolvedPath}`);
-      return {
-        toolId,
-        toolName: task.toolName ?? toolId,
-        executable: resolvedPath,
-        args,
-        source: "project-binary",
-        requiresProjectInstall: requiresProjectDependencies(toolId, task, "project-binary"),
-      };
-    } else {
-      core.info(`Using ${task.toolName} from PATH: ${resolvedPath}`);
-      return {
-        toolId,
-        toolName: task.toolName ?? toolId,
-        executable: resolvedPath,
-        args,
-        source: "path",
-        requiresProjectInstall: requiresProjectDependencies(toolId, task, "path"),
-      };
-    }
-  }
-
-  if (source === "project-binary" || source === "project-dependency") {
-    if (requiredPackage) {
-      const pkg = getPackageName(toolId) ?? requiredPackage;
-      const version = getPinnedVersion(toolId);
-      if (version) {
-        core.info(`Project dependency for ${task.toolName} not found; provisioning via npx: ${pkg}@${version}`);
-        const npxArgs = [pkg + "@" + version, ...args];
-        return {
-          toolId,
-          toolName: task.toolName ?? toolId,
-          executable: "npx",
-          args: npxArgs,
-          source: "npx",
-          version,
-          requiresProjectInstall: false,
-          provisioningCommand: `npx --yes ${pkg}@${version} ${args.join(" ")}`,
-        };
-      }
-    }
-    core.info(`${task.toolName} not available; project dependency installation required`);
+  if (declaredInProject) {
+    core.info(
+      `${task.toolName} declared in project but not installed; project dependency installation required`,
+    );
     return {
       toolId,
       toolName: task.toolName ?? toolId,
@@ -232,6 +226,26 @@ export async function provisionTool(
     };
   }
 
+  // Tool not declared in project - check if we can provision via npx
+  const version = getPinnedVersion(toolId);
+  if (pkgName && version) {
+    const npxArgs = buildNpxArgs(pkgName, version, args);
+    core.info(
+      `Tool ${task.toolName} not declared in project; provisioning via npx: ${pkgName}@${version}`,
+    );
+    return {
+      toolId,
+      toolName: task.toolName ?? toolId,
+      executable: "npx",
+      args: npxArgs,
+      source: "npx",
+      version,
+      requiresProjectInstall: false,
+      provisioningCommand: `npx ${npxArgs.join(" ")}`,
+    };
+  }
+
+  // Special handling for tools that don't use npx
   if (toolId === "vite-plus") {
     return {
       toolId,
@@ -267,12 +281,13 @@ export async function provisionTool(
 
   throw new Error(
     `Required tool '${task.toolName}' (${executable}) is not available in PATH, project, or via npx. ` +
-    `Ensure it is installed or declared as a project dependency.`,
+      `Ensure it is installed or declared as a project dependency.`,
   );
 }
 
 export function collectProvisioningRequirements(
   tasks: ExecutionTask[],
+  context: ProjectContext,
 ): ToolProvisioningRequirement[] {
   const seen = new Set<string>();
   const requirements: ToolProvisioningRequirement[] = [];
@@ -282,7 +297,28 @@ export function collectProvisioningRequirements(
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const requiresDeps = requiresProjectDependencies(task.toolId, task);
+    const resolution = task.resolution ?? "project-binary";
+    let provisioningSource: ToolProvisioningSource | undefined;
+    let requiresDeps = false;
+
+    if (resolution === "passthrough") {
+      provisioningSource = "npx";
+    } else if (task.toolId === "vite-plus") {
+      provisioningSource = "action-setup";
+    } else if (task.toolId === "cargo" || task.toolId === "rustfmt" || task.toolId === "clippy") {
+      provisioningSource = "runtime-component";
+    } else if (task.toolId === "ruff") {
+      provisioningSource = "action-setup";
+    } else if (task.toolId === "npm-scripts") {
+      provisioningSource = "path";
+    }
+
+    if (provisioningSource === undefined) {
+      requiresDeps = requiresProjectDependencies(task.toolId, task, context, "project-dependency");
+    } else {
+      requiresDeps = requiresProjectDependencies(task.toolId, task, context, provisioningSource);
+    }
+
     requirements.push({
       toolId: task.toolId,
       toolName: task.toolName ?? task.toolId,
@@ -292,6 +328,7 @@ export function collectProvisioningRequirements(
       packageName: getPackageName(task.toolId) ?? task.requiredPackage,
       requiresProjectDependencies: requiresDeps,
       resolution: task.resolution,
+      provisioningSource,
     });
   }
 
@@ -300,10 +337,10 @@ export function collectProvisioningRequirements(
 
 export function logProvisioningPlan(requirements: ToolProvisioningRequirement[]): void {
   for (const req of requirements) {
-    const source = req.resolution ?? "project-binary";
     let msg = `Tool: ${req.toolName} (${req.toolId})`;
     msg += ` | Required: ${req.required}`;
-    msg += ` | Resolution: ${source}`;
+    if (req.resolution) msg += ` | Resolution: ${req.resolution}`;
+    if (req.provisioningSource) msg += ` | Provisioning: ${req.provisioningSource}`;
     if (req.version) msg += ` | Pinned version: ${req.version}`;
     if (req.packageName) msg += ` | Package: ${req.packageName}`;
     msg += ` | Needs project deps: ${req.requiresProjectDependencies}`;

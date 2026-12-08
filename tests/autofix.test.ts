@@ -270,7 +270,11 @@ describe("autofix", () => {
       await run(tempDir);
 
       // pnpm scripts use package manager already set up by Action - no install needed
-      expect(exec.exec).not.toHaveBeenCalledWith("pnpm", ["install", "--no-frozen-lockfile"], expect.anything());
+      expect(exec.exec).not.toHaveBeenCalledWith(
+        "pnpm",
+        ["install", "--no-frozen-lockfile"],
+        expect.anything(),
+      );
       expect(exec.exec).toHaveBeenCalledWith(
         "pnpm",
         ["run", "fix"],
@@ -300,9 +304,7 @@ describe("autofix", () => {
         expect.objectContaining({ cwd: tempDir }),
       );
       // Lockfile should not be modified
-      expect(fs.readFileSync(path.join(tempDir, "bun.lock"), "utf8")).toBe(
-        "old bun lock content",
-      );
+      expect(fs.readFileSync(path.join(tempDir, "bun.lock"), "utf8")).toBe("old bun lock content");
       expect(core.setFailed).not.toHaveBeenCalled();
     });
 
@@ -915,11 +917,8 @@ describe("autofix", () => {
 
         await run(tempDir);
 
-        expect(exec.exec).toHaveBeenCalledWith(
-          "npm",
-          ["install"],
-          expect.objectContaining({ cwd: tempDir }),
-        );
+        // npm scripts use package manager already set up by Action - no install needed
+        expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
         expect(exec.exec).toHaveBeenCalledWith(
           "npm",
           ["run", "fix"],

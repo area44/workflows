@@ -15,6 +15,11 @@ import {
 } from "@/autofix/adapters/javascript/tools";
 import { collectErrors, formatCommand, runLoggedCommand } from "@/autofix/exec";
 import {
+  provisionTool,
+  collectProvisioningRequirements,
+  logProvisioningPlan,
+} from "@/autofix/tool-provisioning";
+import {
   getJsInstallationPlan,
   inspectJsProjectEnvironment,
   resolveJsPackageManager,
@@ -22,12 +27,6 @@ import {
   type SupportedPackageManager,
   type JsProjectEnvironment,
 } from "@/javascript-env";
-import {
-  provisionTool,
-  collectProvisioningRequirements,
-  logProvisioningPlan,
-  requiresProjectDependencies,
-} from "@/autofix/tool-provisioning";
 
 const JS_SETUP_OUTCOME_VARS = [
   "JS_SETUP_OUTCOME",
@@ -99,21 +98,14 @@ async function installJsDependencies(
 /**
  * Installs JavaScript dependencies then executes the given tasks.
  * Returns aggregated errors (empty on success). Does not gate on setup outcomes.
+ * Uses the same provisioning logic as runJsProvider.
  */
 export async function installAndExecuteJsTasks(
   context: ProjectContext,
   tasks: ExecutionTask[],
   engine: ExecutionEngine,
 ): Promise<Error[]> {
-  try {
-    const pm = resolveJsPm(context);
-    await installJsDependencies(context.cwd, pm, engine.getSignal());
-  } catch (error) {
-    return [toError(error)];
-  }
-
-  const results = await engine.executeTasks(tasks);
-  return collectErrors(results);
+  return runJsProvider(context, tasks, engine);
 }
 
 /**
@@ -125,6 +117,7 @@ export async function installAndExecuteJsTasks(
  * - Project dependencies are installed only when a task requires them
  * - Missing tools are provisioned via pinned npx when applicable
  * - Vite+ is handled separately via Action setup
+ * - Provisioning failures for one tool don't block independent tools
  */
 async function runJsProvider(
   context: ProjectContext,
@@ -137,12 +130,14 @@ async function runJsProvider(
 
   // No tasks = no need to provision tools or install dependencies.
   if (tasks.length === 0) {
-    core.info("No autofix tasks planned for JavaScript. Skipping tool provisioning and dependency installation.");
+    core.info(
+      "No autofix tasks planned for JavaScript. Skipping tool provisioning and dependency installation.",
+    );
     return [];
   }
 
   // Collect and log provisioning requirements for observability
-  const requirements = collectProvisioningRequirements(tasks);
+  const requirements = collectProvisioningRequirements(tasks, context);
   logProvisioningPlan(requirements);
 
   const jsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
@@ -152,8 +147,9 @@ async function runJsProvider(
     return [new Error(jsEnv.packageJsonError)];
   }
 
-  // Resolve tools for each task, handling provisioning
+  // Resolve tools for each task, handling provisioning per task
   const resolvedTasks: ExecutionTask[] = [];
+  const provisioningErrors: Error[] = [];
   let projectInstallRequired = false;
 
   for (const task of tasks) {
@@ -169,8 +165,13 @@ async function runJsProvider(
         projectInstallRequired = true;
       }
     } catch (error) {
-      return [error instanceof Error ? error : new Error(String(error))];
+      provisioningErrors.push(error instanceof Error ? error : new Error(String(error)));
     }
+  }
+
+  // If all tasks failed provisioning, return errors
+  if (resolvedTasks.length === 0) {
+    return provisioningErrors;
   }
 
   // Install project dependencies only if at least one task requires them
@@ -180,14 +181,14 @@ async function runJsProvider(
     try {
       await installJsDependencies(context.cwd, pm, engine.getSignal());
     } catch (error) {
-      return [toError(error)];
+      return provisioningErrors.concat(toError(error));
     }
   } else if (!jsEnv.hasPackageJson) {
     core.info("No package.json found. Skipping dependency installation.");
   }
 
   const results = await engine.executeTasks(resolvedTasks);
-  return collectErrors(results);
+  return provisioningErrors.concat(collectErrors(results));
 }
 
 export class JavaScriptLanguageProvider implements LanguageProvider {
