@@ -1,12 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { scanDirectory, type ScanResult } from "@/utils/scan";
+
 import type { JsPackageManifest } from "./types";
 
+/**
+ * Low upper bound on directories scanned for source-only detection when NO JavaScript project
+ * manifest (package.json) is found. Keeps the cost of running detection on non-JavaScript
+ * repositories low while still detecting JavaScript source in typical trees.
+ */
+export const DEFAULT_NO_PROJECT_SCAN_DIRS = 5_000;
+
 function resolveFilePath(filename: string, cwd: string): string {
-  if (cwd === process.cwd()) {
-    return filename;
-  }
   return path.join(cwd, filename);
 }
 
@@ -97,3 +103,68 @@ export function inspectJsProjectEnvironment(
 }
 
 export { resolveFilePath };
+
+/** JavaScript/TypeScript source file extensions recognized for source detection. */
+export const JS_SOURCE_EXTENSIONS: readonly string[] = [
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+  ".ts",
+  ".mts",
+  ".cts",
+  ".tsx",
+] as const;
+
+function isJsSourceFile(name: string): boolean {
+  return JS_SOURCE_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
+
+/**
+ * Detects whether `cwd` contains supported JavaScript/TypeScript source files.
+ * The walk is bounded by `maxDirs` and skips dependency, build, cache, and VCS directories.
+ * Returns a `ScanResult` so callers can distinguish a complete negative from an incomplete scan.
+ */
+export function hasJsSource(
+  cwd: string = process.cwd(),
+  excludedDirs: readonly string[] = [
+    "node_modules",
+    ".git",
+    "dist",
+    "build",
+    "out",
+    ".next",
+    ".astro",
+    ".venv",
+    "venv",
+    "env",
+    "site-packages",
+    "__pycache__",
+    "target",
+    "vendor",
+    ".yarn",
+  ],
+  maxDirs: number = 200_000,
+): ScanResult {
+  return scanDirectory(cwd, {
+    excludedDirs,
+    maxDirs,
+    match: (entries) =>
+      entries.some((entry) => entry.isFile() && isJsSourceFile(entry.name)) as boolean | "prune",
+    shouldDescend: (entry) => !excludedDirs.includes(entry.name),
+  });
+}
+
+/**
+ * Whether a package.json declares a `workspaces` field (npm/yarn workspaces).
+ */
+export function hasJsWorkspace(pkg: JsPackageManifest | undefined): boolean {
+  if (!pkg) return false;
+  const workspaces = pkg.workspaces;
+  if (Array.isArray(workspaces) && workspaces.length > 0) return true;
+  if (workspaces && typeof workspaces === "object" && !Array.isArray(workspaces)) {
+    const w = workspaces as { packages?: string[] };
+    return Array.isArray(w.packages) && w.packages.length > 0;
+  }
+  return false;
+}

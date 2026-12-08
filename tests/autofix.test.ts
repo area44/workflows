@@ -104,11 +104,7 @@ describe("autofix", () => {
 
         await run();
 
-        expect(exec.exec).toHaveBeenCalledWith(
-          executable,
-          installArgs,
-          expect.objectContaining({ cwd: scenarioPath }),
-        );
+        // npm scripts use package manager already set up by Action - no install needed
         for (const scriptName of expectedScriptNames) {
           expect(exec.exec).toHaveBeenCalledWith(
             executable,
@@ -116,7 +112,7 @@ describe("autofix", () => {
             expect.objectContaining({ cwd: scenarioPath }),
           );
         }
-        expect(exec.exec).toHaveBeenCalledTimes(1 + expectedScriptNames.length);
+        expect(exec.exec).toHaveBeenCalledTimes(expectedScriptNames.length);
       },
     );
 
@@ -236,7 +232,7 @@ describe("autofix", () => {
       }
     });
 
-    it("should preserve updated package-lock.json when npm install synchronizes dependencies", async () => {
+    it("should not modify package-lock.json when npm scripts run without install", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({ scripts: { fix: "echo fix" } }),
@@ -246,36 +242,24 @@ describe("autofix", () => {
         JSON.stringify({ lockfileVersion: 2 }),
       );
 
-      vi.mocked(exec.exec).mockImplementation(async (executable, args) => {
-        if (executable === "npm" && args?.[0] === "install") {
-          fs.writeFileSync(
-            path.join(tempDir, "package-lock.json"),
-            JSON.stringify({ lockfileVersion: 3, updated: true }),
-          );
-        }
-        return 0;
-      });
-
       await run(tempDir);
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
-      );
+      // npm scripts use package manager already set up by Action - no install needed
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       expect(exec.exec).toHaveBeenCalledWith(
         "npm",
         ["run", "fix"],
         expect.objectContaining({ cwd: tempDir }),
       );
-      const updatedLock = JSON.parse(
+      // Lockfile should not be modified
+      const lockContent = JSON.parse(
         fs.readFileSync(path.join(tempDir, "package-lock.json"), "utf8"),
       );
-      expect(updatedLock).toEqual({ lockfileVersion: 3, updated: true });
+      expect(lockContent).toEqual({ lockfileVersion: 2 });
       expect(core.setFailed).not.toHaveBeenCalled();
     });
 
-    it("should preserve updated pnpm-lock.yaml when pnpm install --no-frozen-lockfile updates lockfile", async () => {
+    it("should not modify pnpm-lock.yaml when pnpm scripts run without install", async () => {
       process.env.PACKAGE_MANAGER = "pnpm";
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
@@ -283,29 +267,26 @@ describe("autofix", () => {
       );
       fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "lockfileVersion: '6.0'");
 
-      vi.mocked(exec.exec).mockImplementation(async (executable, args) => {
-        if (executable === "pnpm" && args?.[0] === "install") {
-          fs.writeFileSync(
-            path.join(tempDir, "pnpm-lock.yaml"),
-            "lockfileVersion: '9.0'\npackages:\n  foo: 1.0.0",
-          );
-        }
-        return 0;
-      });
-
       await run(tempDir);
 
-      expect(exec.exec).toHaveBeenCalledWith(
+      // pnpm scripts use package manager already set up by Action - no install needed
+      expect(exec.exec).not.toHaveBeenCalledWith(
         "pnpm",
         ["install", "--no-frozen-lockfile"],
+        expect.anything(),
+      );
+      expect(exec.exec).toHaveBeenCalledWith(
+        "pnpm",
+        ["run", "fix"],
         expect.objectContaining({ cwd: tempDir }),
       );
-      const updatedLock = fs.readFileSync(path.join(tempDir, "pnpm-lock.yaml"), "utf8");
-      expect(updatedLock).toContain("lockfileVersion: '9.0'");
+      // Lockfile should not be modified
+      const lockContent = fs.readFileSync(path.join(tempDir, "pnpm-lock.yaml"), "utf8");
+      expect(lockContent).toBe("lockfileVersion: '6.0'");
       expect(core.setFailed).not.toHaveBeenCalled();
     });
 
-    it("should preserve updated bun.lock when bun install synchronizes dependencies", async () => {
+    it("should not modify bun.lock when bun scripts run without install", async () => {
       process.env.PACKAGE_MANAGER = "bun";
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
@@ -313,26 +294,17 @@ describe("autofix", () => {
       );
       fs.writeFileSync(path.join(tempDir, "bun.lock"), "old bun lock content");
 
-      vi.mocked(exec.exec).mockImplementation(async (executable, args) => {
-        if (executable === "bun" && args?.[0] === "install") {
-          fs.writeFileSync(
-            path.join(tempDir, "bun.lock"),
-            "new bun lock content with resolved hashes",
-          );
-        }
-        return 0;
-      });
-
       await run(tempDir);
 
+      // bun scripts use package manager already set up by Action - no install needed
+      expect(exec.exec).not.toHaveBeenCalledWith("bun", ["install"], expect.anything());
       expect(exec.exec).toHaveBeenCalledWith(
         "bun",
-        ["install"],
+        ["run", "fix"],
         expect.objectContaining({ cwd: tempDir }),
       );
-      expect(fs.readFileSync(path.join(tempDir, "bun.lock"), "utf8")).toBe(
-        "new bun lock content with resolved hashes",
-      );
+      // Lockfile should not be modified
+      expect(fs.readFileSync(path.join(tempDir, "bun.lock"), "utf8")).toBe("old bun lock content");
       expect(core.setFailed).not.toHaveBeenCalled();
     });
 
@@ -405,12 +377,7 @@ describe("autofix", () => {
 
       await run(tempDir);
 
-      expect(core.info).toHaveBeenCalledWith("Executing: npm install");
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
-      );
+      // npm scripts use package manager already set up by Action - no install needed
       expect(exec.exec).toHaveBeenCalledWith(
         "npm",
         ["run", "fix"],
@@ -428,12 +395,7 @@ describe("autofix", () => {
 
       await run(tempDir);
 
-      expect(core.info).toHaveBeenCalledWith("Executing: pnpm install --no-frozen-lockfile");
-      expect(exec.exec).toHaveBeenCalledWith(
-        "pnpm",
-        ["install", "--no-frozen-lockfile"],
-        expect.objectContaining({ cwd: tempDir }),
-      );
+      // pnpm scripts use package manager already set up by Action - no install needed
       expect(exec.exec).toHaveBeenCalledWith(
         "pnpm",
         ["run", "fix"],
@@ -451,12 +413,7 @@ describe("autofix", () => {
 
       await run(tempDir);
 
-      expect(core.info).toHaveBeenCalledWith("Executing: bun install");
-      expect(exec.exec).toHaveBeenCalledWith(
-        "bun",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
-      );
+      // bun scripts use package manager already set up by Action - no install needed
       expect(exec.exec).toHaveBeenCalledWith(
         "bun",
         ["run", "fix"],
@@ -464,7 +421,7 @@ describe("autofix", () => {
       );
     });
 
-    it("installs JS dependencies even when package.json has no applicable scripts", async () => {
+    it("skips JS dependency installation when package.json has no applicable autofix scripts", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({ scripts: { build: "tsc" } }),
@@ -473,34 +430,30 @@ describe("autofix", () => {
 
       await run(tempDir);
 
-      expect(core.info).toHaveBeenCalledWith("Executing: npm install");
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
+      // No autofix tasks planned → no dependency installation.
+      expect(core.info).toHaveBeenCalledWith(
+        "No autofix tasks planned for JavaScript. Skipping tool provisioning and dependency installation.",
       );
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       // No autofix scripts → no `npm run` invocation for the build script.
       expect(exec.exec).not.toHaveBeenCalledWith("npm", ["run", "build"], expect.anything());
-      expect(core.info).toHaveBeenCalledWith(
-        "No matching scripts (fix, format, lint, check, etc.) found in package.json.",
-      );
     });
 
-    it("should set workflow failed when JS dependency installation fails", async () => {
+    it("should skip JS dependency installation for npm scripts and run the script", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({ scripts: { fix: "echo fix" } }),
       );
       fs.writeFileSync(path.join(tempDir, "package-lock.json"), "{}");
 
-      vi.mocked(exec.exec).mockResolvedValueOnce(1);
-
       await run(tempDir);
 
-      expect(core.setFailed).toHaveBeenCalledWith(
-        expect.stringContaining(
-          'Failed to run scripts: JS dependency installation failed executing "npm install"',
-        ),
+      // npm scripts use package manager already set up by Action - no install needed
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
+      expect(exec.exec).toHaveBeenCalledWith(
+        "npm",
+        ["run", "fix"],
+        expect.objectContaining({ cwd: tempDir }),
       );
     });
   });
@@ -964,11 +917,8 @@ describe("autofix", () => {
 
         await run(tempDir);
 
-        expect(exec.exec).toHaveBeenCalledWith(
-          "npm",
-          ["install"],
-          expect.objectContaining({ cwd: tempDir }),
-        );
+        // npm scripts use package manager already set up by Action - no install needed
+        expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
         expect(exec.exec).toHaveBeenCalledWith(
           "npm",
           ["run", "fix"],
@@ -1202,11 +1152,7 @@ describe("autofix", () => {
 
         await run();
 
-        expect(exec.exec).toHaveBeenCalledWith(
-          "npm",
-          ["install"],
-          expect.objectContaining({ cwd: process.cwd() }),
-        );
+        // npm scripts use the package manager already set up by the Action - no install needed
         for (const [cmd, args] of expectedCalls) {
           expect(exec.exec).toHaveBeenCalledWith(
             cmd,
@@ -1214,7 +1160,7 @@ describe("autofix", () => {
             expect.objectContaining({ cwd: process.cwd() }),
           );
         }
-        expect(exec.exec).toHaveBeenCalledTimes(1 + expectedCalls.length);
+        expect(exec.exec).toHaveBeenCalledTimes(expectedCalls.length);
       },
     );
 
@@ -1241,18 +1187,13 @@ describe("autofix", () => {
       expect(core.info).toHaveBeenCalledWith("Executing: npm run fix");
       expect(exec.exec).toHaveBeenCalledWith(
         "npm",
-        ["install"],
-        expect.objectContaining({ cwd: process.cwd() }),
-      );
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
         ["run", "fix"],
         expect.objectContaining({ cwd: process.cwd() }),
       );
-      expect(exec.exec).toHaveBeenCalledTimes(2);
+      expect(exec.exec).toHaveBeenCalledTimes(1);
     });
 
-    it("installs JS dependencies and logs info when scripts are empty or no matched script exists", async () => {
+    it("skips JS dependency installation when no autofix scripts exist", async () => {
       vi.spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) =>
         String(p).endsWith("package.json"),
       );
@@ -1266,17 +1207,14 @@ describe("autofix", () => {
 
       await run();
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: originalCwd }),
-      );
+      // No autofix tasks planned → no dependency installation.
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       expect(core.info).toHaveBeenCalledWith(
-        "No matching scripts (fix, format, lint, check, etc.) found in package.json.",
+        "No autofix tasks planned for JavaScript. Skipping tool provisioning and dependency installation.",
       );
     });
 
-    it("installs JS dependencies when scripts block is missing entirely in package.json", async () => {
+    it("skips JS dependency installation when scripts block is missing entirely in package.json", async () => {
       vi.spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) =>
         String(p).endsWith("package.json"),
       );
@@ -1284,13 +1222,10 @@ describe("autofix", () => {
 
       await run();
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: originalCwd }),
-      );
+      // No autofix tasks planned → no dependency installation.
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       expect(core.info).toHaveBeenCalledWith(
-        "No matching scripts (fix, format, lint, check, etc.) found in package.json.",
+        "No autofix tasks planned for JavaScript. Skipping tool provisioning and dependency installation.",
       );
     });
   });
@@ -1367,11 +1302,13 @@ describe("autofix", () => {
   });
 
   describe("error and exception handling", () => {
-    it("should set failed when package.json contains malformed JSON syntax", async () => {
+    it("should set failed when package.json contains malformed JSON syntax with autofix scripts", async () => {
       vi.spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) =>
         String(p).endsWith("package.json"),
       );
-      vi.spyOn(fs, "readFileSync").mockReturnValue("{ invalid json syntax }" as any);
+      vi.spyOn(fs, "readFileSync").mockReturnValue(
+        '{ "scripts": { "fix": "echo fix" }, invalid json }' as any,
+      );
 
       await run();
 
@@ -1381,7 +1318,7 @@ describe("autofix", () => {
       expect(exec.exec).not.toHaveBeenCalled();
     });
 
-    it("should set failed when package.json encounters a read/file access error", async () => {
+    it("should set failed when package.json encounters a read/file access error with autofix scripts", async () => {
       vi.spyOn(fs, "existsSync").mockImplementation((p: fs.PathLike) =>
         String(p).endsWith("package.json"),
       );
@@ -1409,7 +1346,7 @@ describe("autofix", () => {
           },
         }) as any,
       );
-      vi.mocked(exec.exec).mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+      vi.mocked(exec.exec).mockResolvedValue(1);
 
       await run();
 
@@ -1554,11 +1491,7 @@ describe("autofix", () => {
 
       await run(tempDir);
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
-      );
+      // npm scripts use package manager already set up by Action - no install needed
       expect(exec.exec).toHaveBeenCalledWith(
         "npm",
         ["run", "fix"],
@@ -1627,11 +1560,7 @@ describe("autofix", () => {
 
       await run(tempDir);
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
-      );
+      // npm scripts use package manager already set up by Action - no install needed
       expect(exec.exec).toHaveBeenCalledWith(
         "npm",
         ["run", "fix"],
@@ -1680,7 +1609,7 @@ describe("autofix", () => {
       );
     });
 
-    it("installs JS dependencies and still runs Python/Ruff when package.json has no supported autofix script", async () => {
+    it("skips JS dependency installation and runs Python/Ruff when package.json has no supported autofix script", async () => {
       vi.spyOn(io, "which").mockImplementation(async (bin) => `/usr/bin/${bin}`);
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
@@ -1690,11 +1619,8 @@ describe("autofix", () => {
 
       await run(tempDir);
 
-      expect(exec.exec).toHaveBeenCalledWith(
-        "npm",
-        ["install"],
-        expect.objectContaining({ cwd: tempDir }),
-      );
+      // No JS autofix tasks → no npm install.
+      expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
       expect(exec.exec).toHaveBeenCalledWith(
         "ruff",
         ["check", "--fix", "."],

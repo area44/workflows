@@ -755,7 +755,7 @@ dev = ["pytest"]
     it("should return true when .py file exists in directory", () => {
       const proj = createConsumerProjectInTmp({ type: "python-uv" });
       try {
-        expect(hasPythonSource(proj.dir)).toBe(true);
+        expect(hasPythonSource(proj.dir).found).toBe(true);
       } finally {
         proj.cleanup();
       }
@@ -766,7 +766,7 @@ dev = ["pytest"]
       fs.writeFileSync(path.join(tempDir, "types.pyi"), "# stubs\n");
 
       try {
-        expect(hasPythonSource(tempDir)).toBe(true);
+        expect(hasPythonSource(tempDir).found).toBe(true);
       } finally {
         fs.rmSync(tempDir, { recursive: true, force: true });
       }
@@ -775,7 +775,7 @@ dev = ["pytest"]
     it("should return false when directory has no python source files", () => {
       const proj = createConsumerProjectInTmp({ type: "python-none" });
       try {
-        expect(hasPythonSource(proj.dir)).toBe(false);
+        expect(hasPythonSource(proj.dir).found).toBe(false);
       } finally {
         proj.cleanup();
       }
@@ -914,7 +914,7 @@ describe("hasPythonSource() scan limits", () => {
     });
     try {
       // Should find source even with default high limit
-      expect(hasPythonSource(dir)).toBe(true);
+      expect(hasPythonSource(dir).found).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -926,7 +926,7 @@ describe("hasPythonSource() scan limits", () => {
     });
     try {
       // Should not find source (no .py files)
-      expect(hasPythonSource(dir)).toBe(false);
+      expect(hasPythonSource(dir).found).toBe(false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -943,7 +943,7 @@ describe("hasPythonSource() scan limits", () => {
       }
       // No .py files anywhere
       // With a very low limit, should return false without scanning all
-      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 10)).toBe(false);
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 10).found).toBe(false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -959,7 +959,7 @@ describe("hasPythonSource() scan limits", () => {
       fs.writeFileSync(path.join(dir, "src", "main.py"), "print('hello')\n");
       // node_modules is in DEFAULT_EXCLUDED_DIRS, so it shouldn't count toward the limit
       // Even with a low limit, we should still find the source in src/
-      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 5)).toBe(true);
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 5).found).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -971,15 +971,15 @@ describe("hasPythonSource() scan limits", () => {
     });
     try {
       // Source is at depth 3, should be found with limit >= 4 (root + 3 levels)
-      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 10)).toBe(true);
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 10).found).toBe(true);
       // With limit 3, we visit root, level1, level2 - then hit limit before level3
-      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 3)).toBe(false);
+      expect(hasPythonSource(dir, DEFAULT_EXCLUDED_DIRS, 3).found).toBe(false);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it("returns false for non-existent directory", () => {
-    expect(hasPythonSource("/non/existent/path")).toBe(false);
+    expect(hasPythonSource("/non/existent/path").found).toBe(false);
   });
 });

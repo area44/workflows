@@ -59,6 +59,16 @@ export interface RustProjectContext {
    * callers so the repository is not walked twice per run.
    */
   hasSource: boolean;
+  /**
+   * Absolute paths to discovered Rust source files (`.rs`), populated when source is detected.
+   * Used by format/lint adapters so the repository is not walked a second time.
+   */
+  sourceFiles: string[];
+  /**
+   * Result of the bounded source scan. `complete: false` means the scan hit the directory limit
+   * before exhausting the tree, so `hasSource: false` is best-effort, not definitive.
+   */
+  sourceScanResult: { found: boolean; complete: boolean; visited: number };
 }
 
 export interface ResolvedRustEnvironment {
