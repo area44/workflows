@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import type { ExecutionTask, LanguageProvider } from "@/autofix/types";
 
+import { disabledCapabilities } from "@/autofix/capabilities";
 import { ExecutionEngine } from "@/autofix/engine";
 import {
   collectErrors,
@@ -70,7 +71,7 @@ describe("ExecutionEngine failure-path reliability", () => {
       toolId: "tool",
       capability: "lint",
       executable: "tool",
-      args: ["check", "."],
+      args: ["fix", "."],
       cwd: tempDir,
       mode: "fix",
       resolution: "passthrough",
@@ -784,22 +785,66 @@ process.exit(0);
   });
 
   describe("provider setup cancellation", () => {
-    it("cancels a JavaScript dependency install before it spawns", async () => {
+    it("cancels a JavaScript dependency install before it spawns when tasks require it", async () => {
       const controller = new AbortController();
       controller.abort();
       const engine = new ExecutionEngine("linux", { signal: controller.signal });
       const context = {
         cwd: tempDir,
-        javascript: { env: inspectJsProjectEnvironment(tempDir), packageManager: "npm" as const },
+        javascript: {
+          env: inspectJsProjectEnvironment(tempDir),
+          packageManager: "npm" as const,
+          hasSource: false,
+          hasManifest: true,
+          hasWorkspace: false,
+          capabilities: {
+            dependency: { enabled: true, reason: "test" },
+            format: { enabled: true, reason: "test" },
+            lint: { enabled: true, reason: "test" },
+          },
+        },
+      };
+      const task: ExecutionTask = {
+        id: "test-task",
+        toolId: "prettier",
+        capability: "format",
+        executable: "prettier",
+        args: ["--write", "."],
+        cwd: tempDir,
+        mode: "fix",
+        toolName: "Prettier",
+        requiredPackage: "prettier",
       };
 
-      const errors = await installAndExecuteJsTasks(context, [], engine);
+      const errors = await installAndExecuteJsTasks(context, [task], engine);
 
       expect(errors).toHaveLength(1);
       expect(errors[0]).toBeInstanceOf(TaskCancelledError);
       // Pre-aborted: the install never resolves, logs, or spawns.
       expect(exec.exec).not.toHaveBeenCalled();
       expect(core.info).not.toHaveBeenCalledWith(expect.stringContaining("Executing:"));
+    });
+
+    it("returns empty errors when no tasks and signal pre-aborted (no setup to cancel)", async () => {
+      const controller = new AbortController();
+      controller.abort();
+      const engine = new ExecutionEngine("linux", { signal: controller.signal });
+      const context = {
+        cwd: tempDir,
+        javascript: {
+          env: inspectJsProjectEnvironment(tempDir),
+          packageManager: "npm" as const,
+          hasSource: false,
+          hasManifest: false,
+          hasWorkspace: false,
+          capabilities: disabledCapabilities(),
+        },
+      };
+
+      const errors = await installAndExecuteJsTasks(context, [], engine);
+
+      expect(errors).toHaveLength(0);
+      expect(exec.exec).not.toHaveBeenCalled();
     });
 
     it("cancels a Python dependency install before it spawns", async () => {
@@ -1114,12 +1159,16 @@ describe("JavaScript dependency installation lifecycle", () => {
     }
   });
 
-  it("installs dependencies even when the provider has no autofix tasks", async () => {
+  it("skips dependency installation when the provider has no autofix tasks", async () => {
     const context = {
       cwd: tempDir,
       javascript: {
         env: inspectJsProjectEnvironment(tempDir),
         packageManager: "npm" as const,
+        hasSource: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        capabilities: disabledCapabilities(),
       },
     };
     const provider = new JavaScriptLanguageProvider();
@@ -1128,20 +1177,21 @@ describe("JavaScript dependency installation lifecycle", () => {
     const errors = await provider.run(context, [], engine);
 
     expect(errors).toEqual([]);
-    expect(exec.exec).toHaveBeenCalledWith(
-      "npm",
-      ["install"],
-      expect.objectContaining({ cwd: tempDir }),
-    );
+    // No autofix tasks → no dependency installation.
+    expect(exec.exec).not.toHaveBeenCalledWith("npm", ["install"], expect.anything());
   });
 
-  it("reports installation failure when no tasks exist", async () => {
+  it("does not report installation failure when no tasks exist", async () => {
     vi.mocked(exec.exec).mockResolvedValue(1);
     const context = {
       cwd: tempDir,
       javascript: {
         env: inspectJsProjectEnvironment(tempDir),
         packageManager: "npm" as const,
+        hasSource: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        capabilities: disabledCapabilities(),
       },
     };
     const provider = new JavaScriptLanguageProvider();
@@ -1149,15 +1199,22 @@ describe("JavaScript dependency installation lifecycle", () => {
 
     const errors = await provider.run(context, [], engine);
 
-    expect(errors).toHaveLength(1);
-    expect(errors[0].message).toContain("JS dependency installation failed");
+    // No autofix tasks → no dependency installation → no installation failure.
+    expect(errors).toEqual([]);
   });
 
   it("does not install when package.json is missing", async () => {
     fs.rmSync(path.join(tempDir, "package.json"));
     const context = {
       cwd: tempDir,
-      javascript: { env: inspectJsProjectEnvironment(tempDir), packageManager: "npm" as const },
+      javascript: {
+        env: inspectJsProjectEnvironment(tempDir),
+        packageManager: "npm" as const,
+        hasSource: false,
+        hasManifest: false,
+        hasWorkspace: false,
+        capabilities: disabledCapabilities(),
+      },
     };
     const provider = new JavaScriptLanguageProvider();
     const engine = new ExecutionEngine();

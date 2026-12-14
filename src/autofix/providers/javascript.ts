@@ -15,11 +15,17 @@ import {
 } from "@/autofix/adapters/javascript/tools";
 import { collectErrors, formatCommand, runLoggedCommand } from "@/autofix/exec";
 import {
+  provisionTool,
+  collectProvisioningRequirements,
+  logProvisioningPlan,
+} from "@/autofix/tool-provisioning";
+import {
   getJsInstallationPlan,
   inspectJsProjectEnvironment,
   resolveJsPackageManager,
   sanitizePackageManager,
   type SupportedPackageManager,
+  type JsProjectEnvironment,
 } from "@/javascript-env";
 
 const JS_SETUP_OUTCOME_VARS = [
@@ -42,7 +48,9 @@ function anySetupFailed(vars: readonly string[]): boolean {
  * available. Falls back to resolving from the package manager env override or the project
  * environment, throwing an actionable error when resolution fails.
  */
-export function resolveJsPm(context: ProjectContext): SupportedPackageManager {
+export function resolveJsPm(context: {
+  javascript?: { env: JsProjectEnvironment; packageManager?: SupportedPackageManager };
+}): SupportedPackageManager {
   if (context.javascript?.packageManager) {
     return context.javascript.packageManager;
   }
@@ -90,30 +98,26 @@ async function installJsDependencies(
 /**
  * Installs JavaScript dependencies then executes the given tasks.
  * Returns aggregated errors (empty on success). Does not gate on setup outcomes.
+ * Uses the same provisioning logic as runJsProvider.
  */
 export async function installAndExecuteJsTasks(
   context: ProjectContext,
   tasks: ExecutionTask[],
   engine: ExecutionEngine,
 ): Promise<Error[]> {
-  try {
-    const pm = resolveJsPm(context);
-    await installJsDependencies(context.cwd, pm, engine.getSignal());
-  } catch (error) {
-    return [toError(error)];
-  }
-
-  const results = await engine.executeTasks(tasks);
-  return collectErrors(results);
+  return runJsProvider(context, tasks, engine);
 }
 
 /**
- * JavaScript provider lifecycle: gates on JS setup outcomes, installs dependencies,
+ * JavaScript provider lifecycle: gates on JS setup outcomes, provisions tools,
  * and executes the provider's tasks. Returns aggregated errors (empty on success).
  *
- * Dependency installation runs whenever a valid package.json is present, independent of
- * whether lint/format adapters produced autofix tasks. Tasks are executed only when they
- * exist; an empty task set still reports a successful install as a no-tasks result.
+ * Tool provisioning is driven by the execution plan:
+ * - Project-local binaries are preferred
+ * - Project dependencies are installed only when a task requires them
+ * - Missing tools are provisioned via pinned npx when applicable
+ * - Vite+ is handled separately via Action setup
+ * - Provisioning failures for one tool don't block independent tools
  */
 async function runJsProvider(
   context: ProjectContext,
@@ -124,32 +128,67 @@ async function runJsProvider(
     return [new Error("JavaScript runtime or package manager setup failed.")];
   }
 
-  const jsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
-  if (!jsEnv.hasPackageJson) {
-    core.info("No package.json found. Skipping scripts.");
+  // No tasks = no need to provision tools or install dependencies.
+  if (tasks.length === 0) {
+    core.info(
+      "No autofix tasks planned for JavaScript. Skipping tool provisioning and dependency installation.",
+    );
     return [];
   }
-  if (jsEnv.packageJsonError) {
+
+  // Collect and log provisioning requirements for observability
+  const requirements = collectProvisioningRequirements(tasks, context);
+  logProvisioningPlan(requirements);
+
+  const jsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
+
+  // Check for package.json errors early
+  if (jsEnv.hasPackageJson && jsEnv.packageJsonError) {
     return [new Error(jsEnv.packageJsonError)];
   }
 
-  // Install dependencies using the resolved package manager, independent of task presence.
-  const jsCtx = { ...context, javascript: { ...context.javascript, env: jsEnv } };
-  const pm = resolveJsPm(jsCtx);
-  try {
-    await installJsDependencies(context.cwd, pm, engine.getSignal());
-  } catch (error) {
-    return [toError(error)];
+  // Resolve tools for each task, handling provisioning per task
+  const resolvedTasks: ExecutionTask[] = [];
+  const provisioningErrors: Error[] = [];
+  let projectInstallRequired = false;
+
+  for (const task of tasks) {
+    try {
+      const resolved = await provisionTool(context.cwd, task, context);
+      resolvedTasks.push({
+        ...task,
+        executable: resolved.executable,
+        args: resolved.args,
+        resolution: resolved.source === "npx" ? "passthrough" : task.resolution,
+      });
+      if (resolved.requiresProjectInstall) {
+        projectInstallRequired = true;
+      }
+    } catch (error) {
+      provisioningErrors.push(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
-  // Execute autofix tasks only when they exist.
-  if (tasks.length === 0) {
-    core.info("No matching scripts (fix, format, lint, check, etc.) found in package.json.");
-    return [];
+  // If all tasks failed provisioning, return errors
+  if (resolvedTasks.length === 0) {
+    return provisioningErrors;
   }
 
-  const results = await engine.executeTasks(tasks);
-  return collectErrors(results);
+  // Install project dependencies only if at least one task requires them
+  if (projectInstallRequired && jsEnv.hasPackageJson) {
+    const jsCtx = { ...context, javascript: { ...context.javascript, env: jsEnv } };
+    const pm = resolveJsPm(jsCtx);
+    try {
+      await installJsDependencies(context.cwd, pm, engine.getSignal());
+    } catch (error) {
+      return provisioningErrors.concat(toError(error));
+    }
+  } else if (!jsEnv.hasPackageJson) {
+    core.info("No package.json found. Skipping dependency installation.");
+  }
+
+  const results = await engine.executeTasks(resolvedTasks);
+  return provisioningErrors.concat(collectErrors(results));
 }
 
 export class JavaScriptLanguageProvider implements LanguageProvider {
@@ -166,23 +205,23 @@ export class JavaScriptLanguageProvider implements LanguageProvider {
   private oxfmtAdapter = new OxfmtAdapter();
 
   public detect(context: ProjectContext): boolean {
-    return Boolean(context.javascript?.env.hasPackageJson);
+    const js = context.javascript;
+    return Boolean(js?.env.hasPackageJson || js?.hasSource);
   }
 
   public getAdapters(_context: ProjectContext): ToolAdapter[] {
-    // Return all candidate adapters in precedence order:
-    // 1. Explicit scripts
-    // 2. Vite+ (project-native toolchain)
-    // 3. Biome (unified tool)
-    // 4. Prettier / ESLint / Oxlint / Oxfmt (specialized tools)
+    // Explicit toolchains (Biome, Prettier, ESLint, Oxlint, Oxfmt) take priority
+    // when the project has explicitly configured them. Vite+ serves as the default
+    // formatter/linter for JavaScript/TypeScript only when no explicit toolchain is detected.
+    // The capability gate in the planner will skip tools whose capabilities are already covered.
     return [
       this.scriptAdapter,
-      this.vitePlusAdapter,
       this.biomeAdapter,
       this.oxfmtAdapter,
       this.prettierAdapter,
       this.oxlintAdapter,
       this.eslintAdapter,
+      this.vitePlusAdapter,
     ];
   }
 

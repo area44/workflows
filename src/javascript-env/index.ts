@@ -27,7 +27,13 @@ export { resolvePmFromLockfiles } from "./package-manager-resolver";
 export { hasVitePlusDependency } from "./toolchain-resolver";
 export { resolveToolchain } from "./toolchain-resolver";
 
-export { inspectJsProjectEnvironment } from "./project-inspector";
+export {
+  inspectJsProjectEnvironment,
+  hasJsSource,
+  hasJsWorkspace,
+  JS_SOURCE_EXTENSIONS,
+  DEFAULT_NO_PROJECT_SCAN_DIRS,
+} from "./project-inspector";
 
 export { sanitizePackageManager } from "./installation-plan";
 export { getJsInstallationPlan } from "./installation-plan";

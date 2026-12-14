@@ -123,7 +123,7 @@ async function runPythonProvider(
       const ctx = findPythonProjectContext(context.cwd);
       const hasProject = hasPythonProject(context.cwd, { ctx });
       const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-      return hasPythonSource(context.cwd, undefined, maxScanDirs);
+      return hasPythonSource(context.cwd, undefined, maxScanDirs).found;
     })();
   const isPythonProject = context.python?.hasProject ?? hasPythonProject(context.cwd);
 
@@ -176,7 +176,11 @@ export class PythonLanguageProvider implements LanguageProvider {
   private ruffAdapter = new RuffAdapter();
 
   public detect(context: ProjectContext): boolean {
-    return context.python?.hasProject ?? hasPythonProject(context.cwd);
+    const py = context.python;
+    if (py?.hasSource || py?.hasProject || py?.hasManifest) {
+      return true;
+    }
+    return hasPythonProject(context.cwd);
   }
 
   public getAdapters(_context: ProjectContext): ToolAdapter[] {

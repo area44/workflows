@@ -296,24 +296,82 @@ function findCargoLock(
 }
 
 /**
+ * Scans Rust source files under `root`, bounded by `maxDirs`. Returns the scan result plus the
+ * list of discovered `.rs` file paths. The scan skips excluded directories.
+ */
+function scanRustSourceFiles(
+  root: string,
+  excludedDirs: readonly string[],
+  maxDirs: number,
+): { found: boolean; complete: boolean; visited: number; files: string[] } {
+  const files: string[] = [];
+  const excluded = new Set(excludedDirs);
+  if (!fs.existsSync(root)) {
+    return { found: false, complete: true, visited: 0, files };
+  }
+
+  const stack: string[] = [root];
+  let visited = 0;
+
+  while (stack.length > 0 && visited < maxDirs) {
+    const currentDir = stack.pop()!;
+    visited++;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        if (!excluded.has(entry.name)) {
+          stack.push(fullPath);
+        }
+      } else if (entry.isFile() && entry.name.endsWith(".rs")) {
+        files.push(fullPath);
+      }
+    }
+  }
+
+  // Complete only when the stack was fully drained; hitting visited >= maxDirs means incomplete.
+  return {
+    found: files.length > 0,
+    complete: stack.length === 0,
+    visited,
+    files,
+  };
+}
+
+/**
  * Detects Rust source once. Scoped to the workspace/project root (generous bound) when a Cargo
  * manifest exists; an external member's directory is scanned too. With no Cargo manifest, a low
  * bound keeps JavaScript/Python repositories from paying for an expensive full-tree scan.
+ * Returns scan metadata plus discovered source file paths.
  */
 function detectRustSource(
   wsDir: string | undefined,
   cargoTomlDir: string | undefined,
   resolvedCwd: string,
   noCargoLimit: number,
-): boolean {
+): {
+  found: boolean;
+  complete: boolean;
+  visited: number;
+  files: string[];
+} {
   const isCargo = Boolean(wsDir) || Boolean(cargoTomlDir);
   const scanRoot = wsDir ?? cargoTomlDir ?? resolvedCwd;
   const limit = isCargo ? DEFAULT_MAX_SCAN_DIRS : noCargoLimit;
-  let hasSource = hasRustSource(scanRoot, DEFAULT_EXCLUDED_DIRS, limit);
-  if (!hasSource && wsDir && cargoTomlDir && !isWithin(wsDir, cargoTomlDir)) {
-    hasSource = hasRustSource(cargoTomlDir, DEFAULT_EXCLUDED_DIRS, DEFAULT_MAX_SCAN_DIRS);
+  let result = scanRustSourceFiles(scanRoot, DEFAULT_EXCLUDED_DIRS, limit);
+  if (!result.found && wsDir && cargoTomlDir && !isWithin(wsDir, cargoTomlDir)) {
+    const second = scanRustSourceFiles(cargoTomlDir, DEFAULT_EXCLUDED_DIRS, DEFAULT_MAX_SCAN_DIRS);
+    if (second.found) {
+      result = second;
+    }
   }
-  return hasSource;
+  return result;
 }
 
 /**
@@ -364,7 +422,7 @@ export function inspectRustProject(
   const rustfmtConfig = findConfigInDirs(configDirs, RUSTFMT_CONFIGS);
   const clippyConfig = findConfigInDirs(configDirs, CLIPPY_CONFIGS);
 
-  const hasSource = detectRustSource(ws.dir, manifest.cargoTomlDir, resolvedCwd, noCargoLimit);
+  const sourceScan = detectRustSource(ws.dir, manifest.cargoTomlDir, resolvedCwd, noCargoLimit);
 
   return {
     cwd: resolvedCwd,
@@ -382,7 +440,13 @@ export function inspectRustProject(
     clippyConfigDir: clippyConfig ? path.dirname(clippyConfig) : undefined,
     isWorkspace: ws.isWorkspace,
     workspaceMembers: ws.members,
-    hasSource,
+    hasSource: sourceScan.found,
+    sourceFiles: sourceScan.files,
+    sourceScanResult: {
+      found: sourceScan.found,
+      complete: sourceScan.complete,
+      visited: sourceScan.visited,
+    },
   };
 }
 
@@ -397,43 +461,7 @@ export function hasRustSource(
   excludedDirs: readonly string[] = DEFAULT_EXCLUDED_DIRS,
   maxDirs: number = DEFAULT_MAX_SCAN_DIRS,
 ): boolean {
-  if (!fs.existsSync(cwd)) {
-    return false;
-  }
-
-  const stack: string[] = [cwd];
-  let visited = 0;
-
-  while (stack.length > 0) {
-    if (visited >= maxDirs) {
-      return false;
-    }
-    const currentDir = stack.pop()!;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(currentDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    visited++;
-
-    for (const entry of entries) {
-      const name = entry.name;
-
-      if (entry.isDirectory()) {
-        if (excludedDirs.includes(name)) {
-          continue;
-        }
-        stack.push(path.join(currentDir, name));
-      } else if (entry.isFile()) {
-        if (name.endsWith(".rs")) {
-          return true;
-        }
-      }
-    }
-  }
-
-  return false;
+  return scanRustSourceFiles(cwd, excludedDirs, maxDirs).found;
 }
 
 /**

@@ -21,9 +21,6 @@ export function selectAutofixScripts(scripts?: Record<string, string>): string[]
   if (scripts.lint) {
     return ["lint"];
   }
-  if (scripts.check) {
-    return ["check"];
-  }
 
   return [];
 }

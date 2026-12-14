@@ -36,7 +36,11 @@ export class RustLanguageProvider implements LanguageProvider {
   private clippyAdapter = new ClippyAdapter();
 
   public detect(context: ProjectContext): boolean {
-    return context.rust?.hasProject ?? hasRustProject(context.cwd);
+    const rs = context.rust;
+    if (rs?.hasSource || rs?.hasProject) {
+      return true;
+    }
+    return hasRustProject(context.cwd);
   }
 
   public getAdapters(_context: ProjectContext): ToolAdapter[] {

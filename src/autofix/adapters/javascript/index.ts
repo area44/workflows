@@ -36,7 +36,6 @@ export {
 export {
   resolveScriptTasks,
   resolveFixScriptTasks,
-  resolveCheckScriptTasks,
   type ScriptMapping,
 } from "./script-task-resolver";
 

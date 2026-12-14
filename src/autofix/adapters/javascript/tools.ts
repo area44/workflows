@@ -10,7 +10,7 @@ import type {
 } from "@/autofix/types";
 
 import { resolveProjectBinary } from "@/autofix/executable-resolver";
-import { hasVitePlusDependency } from "@/javascript-env";
+import { hasVitePlusDependency, type JsProjectEnvironment } from "@/javascript-env";
 
 import {
   BaseToolAdapter,
@@ -22,7 +22,10 @@ import { hasVitePlusScript } from "./vite-plus-detector";
 
 export { detectToolAvailability, type DetectToolOptions };
 
-export async function resolveVitePlusState(context: ProjectContext): Promise<VitePlusState> {
+export async function resolveVitePlusState(context: {
+  cwd: string;
+  javascript?: { env: JsProjectEnvironment; vitePlusState?: VitePlusState };
+}): Promise<VitePlusState> {
   const pkg = context.javascript?.env.packageJson;
   const hasDep = hasVitePlusDependency(pkg);
   const hasConfig = vitePlusConfig.configFiles.some((f) =>
@@ -34,8 +37,9 @@ export async function resolveVitePlusState(context: ProjectContext): Promise<Vit
   return { hasDep, hasConfig, hasVpScript, hasExec };
 }
 
-function vitePlusDetect(state: VitePlusState): AdapterDetectionResult {
+function vitePlusDetect(state: VitePlusState, context: ProjectContext): AdapterDetectionResult {
   const { hasDep, hasConfig, hasVpScript, hasExec } = state;
+  const hasSource = Boolean(context.javascript?.hasSource);
 
   if (hasDep) {
     return {
@@ -69,10 +73,21 @@ function vitePlusDetect(state: VitePlusState): AdapterDetectionResult {
     };
   }
 
+  if (hasSource && hasExec) {
+    return {
+      detected: true,
+      reason: "JavaScript/TypeScript source detected and Vite+ executable available in environment",
+      hasConfig: false,
+      hasDependency: false,
+      isExecutableAvailable: true,
+      isEligible: true,
+    };
+  }
+
   return {
     detected: false,
-    reason: "no Vite+ dependency or configuration",
-    hasConfig,
+    reason: "no Vite+ dependency, configuration, or executable available",
+    hasConfig: false,
     hasDependency: false,
     isExecutableAvailable: false,
     isEligible: false,
@@ -82,7 +97,7 @@ function vitePlusDetect(state: VitePlusState): AdapterDetectionResult {
 function vitePlusPlan(
   state: VitePlusState,
   context: ProjectContext,
-  mode: ExecutionMode,
+  _mode: ExecutionMode,
 ): ExecutionTask[] {
   const { hasDep, hasConfig, hasVpScript, hasExec } = state;
 
@@ -90,59 +105,30 @@ function vitePlusPlan(
     return [];
   }
 
-  if (mode === "fix") {
-    return [
-      {
-        id: "vite-plus-fmt",
-        toolId: "vite-plus",
-        toolName: "Vite+",
-        requiredPackage: "vite-plus",
-        capability: "format",
-        executable: "vp",
-        args: ["fmt"],
-        cwd: context.cwd,
-        mode: "fix",
-        description: "Vite+: vp fmt",
-      },
-      {
-        id: "vite-plus-lint-fix",
-        toolId: "vite-plus",
-        toolName: "Vite+",
-        requiredPackage: "vite-plus",
-        capability: "lint",
-        executable: "vp",
-        args: ["lint", "--fix"],
-        cwd: context.cwd,
-        mode: "fix",
-        description: "Vite+: vp lint --fix",
-      },
-    ];
-  }
-
   return [
     {
-      id: "vite-plus-fmt-check",
+      id: "vite-plus-fmt",
       toolId: "vite-plus",
       toolName: "Vite+",
       requiredPackage: "vite-plus",
       capability: "format",
       executable: "vp",
-      args: ["fmt", "--check"],
+      args: ["fmt"],
       cwd: context.cwd,
-      mode: "check",
-      description: "Vite+: vp fmt --check",
+      mode: "fix",
+      description: "Vite+: vp fmt",
     },
     {
-      id: "vite-plus-lint",
+      id: "vite-plus-lint-fix",
       toolId: "vite-plus",
       toolName: "Vite+",
       requiredPackage: "vite-plus",
       capability: "lint",
       executable: "vp",
-      args: ["lint"],
+      args: ["lint", "--fix"],
       cwd: context.cwd,
-      mode: "check",
-      description: "Vite+: vp lint",
+      mode: "fix",
+      description: "Vite+: vp lint --fix",
     },
   ];
 }
@@ -170,22 +156,6 @@ const vitePlusConfig: AdapterConfig = {
       description: "Vite+: vp lint --fix",
     },
   ],
-  checkTasks: [
-    {
-      id: "vite-plus-fmt-check",
-      capability: "format",
-      executable: "vp",
-      args: ["fmt", "--check"],
-      description: "Vite+: vp fmt --check",
-    },
-    {
-      id: "vite-plus-lint",
-      capability: "lint",
-      executable: "vp",
-      args: ["lint"],
-      description: "Vite+: vp lint",
-    },
-  ],
 };
 
 export class VitePlusAdapter extends BaseToolAdapter {
@@ -195,7 +165,7 @@ export class VitePlusAdapter extends BaseToolAdapter {
 
   public async detect(context: ProjectContext): Promise<AdapterDetectionResult> {
     const state = context.javascript?.vitePlusState ?? (await resolveVitePlusState(context));
-    return vitePlusDetect(state);
+    return vitePlusDetect(state, context);
   }
 
   public async plan(context: ProjectContext, mode: ExecutionMode): Promise<ExecutionTask[]> {
@@ -235,29 +205,6 @@ const biomeConfig: AdapterConfig = {
       description: "Biome: safe assist actions (--write)",
     },
   ],
-  checkTasks: [
-    {
-      id: "biome-format-check",
-      capability: "format",
-      executable: "biome",
-      args: ["format", "."],
-      description: "Biome: format .",
-    },
-    {
-      id: "biome-lint-check",
-      capability: "lint",
-      executable: "biome",
-      args: ["lint", "."],
-      description: "Biome: lint .",
-    },
-    {
-      id: "biome-assist-check",
-      capability: "assist",
-      executable: "biome",
-      args: ["check", "--formatter-enabled=false", "--linter-enabled=false", "."],
-      description: "Biome: check assist actions",
-    },
-  ],
 };
 
 export class BiomeAdapter extends BaseToolAdapter {
@@ -293,15 +240,6 @@ const prettierConfig: AdapterConfig = {
       executable: "prettier",
       args: ["--write", "."],
       description: "Prettier: format",
-    },
-  ],
-  checkTasks: [
-    {
-      id: "prettier-check",
-      capability: "format",
-      executable: "prettier",
-      args: ["--check", "."],
-      description: "Prettier: format check",
     },
   ],
 };
@@ -340,15 +278,6 @@ const eslintConfig: AdapterConfig = {
       description: "ESLint: lint autofix",
     },
   ],
-  checkTasks: [
-    {
-      id: "eslint-lint-check",
-      capability: "lint",
-      executable: "eslint",
-      args: ["."],
-      description: "ESLint: lint check",
-    },
-  ],
 };
 
 export class EslintAdapter extends BaseToolAdapter {
@@ -373,15 +302,6 @@ const oxlintConfig: AdapterConfig = {
       description: "Oxlint: lint autofix",
     },
   ],
-  checkTasks: [
-    {
-      id: "oxlint-lint-check",
-      capability: "lint",
-      executable: "oxlint",
-      args: ["."],
-      description: "Oxlint: lint check",
-    },
-  ],
 };
 
 export class OxlintAdapter extends BaseToolAdapter {
@@ -404,15 +324,6 @@ const oxfmtConfig: AdapterConfig = {
       executable: "oxfmt",
       args: ["--write", "."],
       description: "Oxfmt: format",
-    },
-  ],
-  checkTasks: [
-    {
-      id: "oxfmt-check",
-      capability: "format",
-      executable: "oxfmt",
-      args: ["--check", "."],
-      description: "Oxfmt: format check",
     },
   ],
 };

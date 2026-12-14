@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { collectParentDirs } from "@/utils/directory";
+import { type ScanResult } from "@/utils/scan";
 
 import type { PythonProjectContext, ParsedToml } from "./types";
 
@@ -168,15 +169,16 @@ export function inspectPythonProject(cwd: string = process.cwd()): PythonProject
  * while skipping excluded dependency, cache, and build directories.
  * The walk is bounded by `maxDirs` directory reads so a very large non-Python
  * repository cannot trigger an unbounded full-tree scan; if the bound is
- * reached before any `.py`/`.pyi` is found, this returns false (best-effort).
+ * reached before any `.py`/`.pyi` is found, `complete` is false and the result
+ * is best-effort.
  */
 export function hasPythonSource(
   cwd: string = process.cwd(),
   excludedDirs: readonly string[] = DEFAULT_EXCLUDED_DIRS,
   maxDirs: number = DEFAULT_MAX_SCAN_DIRS,
-): boolean {
+): ScanResult {
   if (!fs.existsSync(cwd)) {
-    return false;
+    return { found: false, complete: true, visited: 0 };
   }
 
   const stack: string[] = [cwd];
@@ -184,7 +186,7 @@ export function hasPythonSource(
 
   while (stack.length > 0) {
     if (visited >= maxDirs) {
-      return false;
+      return { found: false, complete: false, visited };
     }
     const currentDir = stack.pop()!;
     let entries: fs.Dirent[];
@@ -205,13 +207,13 @@ export function hasPythonSource(
         stack.push(path.join(currentDir, name));
       } else if (entry.isFile()) {
         if (name.endsWith(".py") || name.endsWith(".pyi")) {
-          return true;
+          return { found: true, complete: true, visited };
         }
       }
     }
   }
 
-  return false;
+  return { found: false, complete: true, visited };
 }
 
 export function findPythonProjectContext(cwd: string = process.cwd()): PythonProjectContext {

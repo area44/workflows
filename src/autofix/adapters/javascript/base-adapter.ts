@@ -76,6 +76,10 @@ export async function detectToolAvailability(
   const resolvedBin = await resolveProjectBinary(context.cwd, executable, platform);
   const hasExec = Boolean(resolvedBin);
 
+  // Toolchain explicitly configured (hasConfig): always detected.
+  // isEligible = true only when executable is available or dependency is declared.
+  // If config exists but no exec and no dep, we still claim the capability but mark ineligible
+  // so planner skips with a clear reason instead of falling back to Vite+.
   if (hasDep) {
     return {
       detected: true,
@@ -98,8 +102,10 @@ export async function detectToolAvailability(
     };
   }
 
+  // Explicitly configured toolchain but no executable and no dependency declared.
+  // Return detected=true to claim the capability, isEligible=false so planner skips with reason.
   return {
-    detected: false,
+    detected: true,
     reason: `${toolName} configuration detected but executable is unavailable and dependency is not declared`,
     hasConfig: true,
     hasDependency: false,
@@ -126,7 +132,6 @@ export interface AdapterConfig {
   configFiles: string[];
   pkgConfigKeys?: string[];
   fixTasks: TaskDefinition[];
-  checkTasks: TaskDefinition[];
   customDetect?: (
     context: ProjectContext,
   ) => Promise<AdapterDetectionResult> | AdapterDetectionResult;
@@ -167,12 +172,12 @@ export abstract class BaseToolAdapter implements ToolAdapter {
     });
   }
 
-  public async plan(context: ProjectContext, mode: ExecutionMode): Promise<ExecutionTask[]> {
+  public async plan(context: ProjectContext, _mode: ExecutionMode): Promise<ExecutionTask[]> {
     if (this.config.customPlan) {
-      return this.config.customPlan(context, mode);
+      return this.config.customPlan(context, "fix");
     }
 
-    const tasks = mode === "fix" ? this.config.fixTasks : this.config.checkTasks;
+    const tasks = this.config.fixTasks;
 
     return tasks.map((task) => ({
       id: task.id,
@@ -183,7 +188,7 @@ export abstract class BaseToolAdapter implements ToolAdapter {
       executable: task.executable,
       args: task.args,
       cwd: context.cwd,
-      mode,
+      mode: "fix",
       description: task.description,
     }));
   }

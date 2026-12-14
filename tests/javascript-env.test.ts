@@ -601,9 +601,10 @@ describe("javascript-env", () => {
       expect(selectAutofixScripts(scripts)).toEqual(["lint"]);
     });
 
-    it("should select 'check' script as lowest priority fallback when fix/format/lint are missing", () => {
+    it("should not select 'check' script when fix/format/lint are missing", () => {
       const scripts = { check: "vp check" };
-      expect(selectAutofixScripts(scripts)).toEqual(["check"]);
+      // check mode removed, so check scripts are not selected
+      expect(selectAutofixScripts(scripts)).toEqual([]);
     });
 
     it("should return empty array when no matching scripts exist", () => {

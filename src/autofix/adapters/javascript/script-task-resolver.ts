@@ -131,24 +131,9 @@ export function resolveFixScriptTasks(scripts: Record<string, string>): ScriptMa
   return mappings;
 }
 
-export function resolveCheckScriptTasks(scripts: Record<string, string>): ScriptMapping[] {
-  const mappings: ScriptMapping[] = [];
-  const formatScript = resolveFormatScript(scripts, "check");
-  const lintScript = resolveLintScript(scripts, "check");
-
-  if (formatScript) {
-    mappings.push({ capability: "format", scriptName: formatScript });
-  }
-  if (lintScript) {
-    mappings.push({ capability: "lint", scriptName: lintScript });
-  }
-
-  return mappings;
-}
-
 export function resolveScriptTasks(
   scripts: Record<string, string>,
-  mode: ExecutionMode,
+  _mode: ExecutionMode,
 ): ScriptMapping[] {
-  return mode === "fix" ? resolveFixScriptTasks(scripts) : resolveCheckScriptTasks(scripts);
+  return resolveFixScriptTasks(scripts);
 }
