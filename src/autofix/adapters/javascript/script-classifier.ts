@@ -298,15 +298,12 @@ function classifyScriptInternal(
   if (commands.length === 0) return "unknown";
 
   let hasReadOnly = false;
+  let allWriteCapable = true;
 
   for (const cmd of commands) {
     const inspection = inspectAndTokenizeCommandLine(cmd);
     const tokens = getCommandInvocationTokens(inspection.tokens);
     const classification = classifyInvocation(tokens, scripts, activePath);
-
-    if (classification === "write-capable") {
-      return "write-capable";
-    }
 
     if (inspection.hasUnsupportedSyntax) {
       return "unknown";
@@ -317,9 +314,13 @@ function classifyScriptInternal(
     }
     if (classification === "read-only") {
       hasReadOnly = true;
+      allWriteCapable = false;
     }
   }
 
+  if (allWriteCapable) {
+    return "write-capable";
+  }
   return hasReadOnly ? "read-only" : "unknown";
 }
 
