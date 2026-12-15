@@ -118,8 +118,24 @@ function appendIndependentFixTasks(
   }
 }
 
+function resolveVerifiedFixScript(scripts: Record<string, string>): string | undefined {
+  const candidates = ["fix", "check:fix"];
+  for (const name of candidates) {
+    const body = scripts[name];
+    if (!body) continue;
+    if (
+      hasVerifiedFormattingCommand(body, scripts) ||
+      hasVerifiedLintingCommand(body, scripts) ||
+      hasVerifiedFullCheckCommand(body, scripts)
+    ) {
+      return name;
+    }
+  }
+  return undefined;
+}
+
 export function resolveFixScriptTasks(scripts: Record<string, string>): ScriptMapping[] {
-  const fixScript = scripts.fix ? "fix" : scripts["check:fix"] ? "check:fix" : undefined;
+  const fixScript = resolveVerifiedFixScript(scripts);
   const formatScript = resolveFormatScript(scripts);
   const lintScript = resolveLintScript(scripts);
 
