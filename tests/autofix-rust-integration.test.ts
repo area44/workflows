@@ -48,8 +48,7 @@ async function contextFor(dir: string) {
   return (
     contexts.find((c) => c.cwd === path.resolve(dir)) ??
     contexts.find((c) => c.rust?.hasManifest || c.rust?.hasProject) ??
-    contexts[0] ??
-    { cwd: dir }
+    contexts[0] ?? { cwd: dir }
   );
 }
 

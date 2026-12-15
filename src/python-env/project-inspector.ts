@@ -47,9 +47,7 @@ function hasValidUvProjectConfig(toml: ParsedToml | null | undefined): boolean {
   }
   if (!isObject(data.tool) || !isObject(data.tool.uv)) return false;
   const uv = data.tool.uv as Record<string, unknown>;
-  return (
-    isValidUvWorkspaceConfig(uv.workspace) || Array.isArray(uv["dev-dependencies"])
-  );
+  return isValidUvWorkspaceConfig(uv.workspace) || Array.isArray(uv["dev-dependencies"]);
 }
 
 function hasPipProjectConfig(toml: ParsedToml | null | undefined): boolean {
@@ -68,8 +66,7 @@ export const pythonProjectInspector: LanguageProjectInspector<PythonProjectConte
   inspectProject: (rootDir) => inspectPythonProject(rootDir),
   isWorkspaceRoot: (rootDir) => getWorkspaceConfigInDir(rootDir) !== null,
   isMemberOfWorkspace: (memberDir, memberInspection, workspaceRootDir) =>
-    memberDir !== workspaceRootDir &&
-    memberInspection.workspaceRootDir === workspaceRootDir,
+    memberDir !== workspaceRootDir && memberInspection.workspaceRootDir === workspaceRootDir,
   getWorkspaceRootDir: (_rootDir, inspection) => inspection.workspaceRootDir,
   classifyProject: ({ rootDir, inspection, hasSource }) => {
     if (hasSource) return true;

@@ -6,12 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type {
-  ExecutionTask,
-  LanguageProvider,
-  ProjectContext,
-  ToolAdapter,
-} from "@/autofix/types";
+import type { ExecutionTask, LanguageProvider, ProjectContext, ToolAdapter } from "@/autofix/types";
 
 import {
   classifyScript,
@@ -321,220 +316,178 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
     it("recognizes package manager delegations with single and double-quoted script arguments and executables", () => {
       // npm run "format:write"
       expect(
-        resolveScriptTasks(
-          {
-            fix: 'npm run "format:write"',
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: 'npm run "format:write"',
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // npm run 'format:write'
       expect(
-        resolveScriptTasks(
-          {
-            fix: "npm run 'format:write'",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "npm run 'format:write'",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // pnpm run "lint:fix"
       expect(
-        resolveScriptTasks(
-          {
-            fix: 'pnpm run "lint:fix"',
-            "lint:fix": "eslint --fix .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: 'pnpm run "lint:fix"',
+          "lint:fix": "eslint --fix .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // bun run 'format:write'
       expect(
-        resolveScriptTasks(
-          {
-            fix: "bun run 'format:write'",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "bun run 'format:write'",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // yarn run "lint:fix"
       expect(
-        resolveScriptTasks(
-          {
-            fix: 'yarn run "lint:fix"',
-            "lint:fix": "eslint --fix .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: 'yarn run "lint:fix"',
+          "lint:fix": "eslint --fix .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // Quoted executable name: "npm" run "format:write"
       expect(
-        resolveScriptTasks(
-          {
-            fix: '"npm" run "format:write"',
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: '"npm" run "format:write"',
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // Environment assignments with quoted script argument
       expect(
-        resolveScriptTasks(
-          {
-            fix: 'NODE_ENV=production npm run "format:write"',
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: 'NODE_ENV=production npm run "format:write"',
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // Multiple commands with quotes: npm run "format:write" && npm run "lint:fix"
       expect(
-        resolveScriptTasks(
-          {
-            fix: 'npm run "format:write" && npm run "lint:fix"',
-            "format:write": "prettier --write .",
-            "lint:fix": "eslint --fix .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: 'npm run "format:write" && npm run "lint:fix"',
+          "format:write": "prettier --write .",
+          "lint:fix": "eslint --fix .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
     });
 
     it("does not false-positive on quotes inside echo, printf, or malformed input", () => {
       // echo "npm run format:write"
       expect(
-        resolveScriptTasks(
-          {
-            fix: 'echo "npm run format:write"',
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: 'echo "npm run format:write"',
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix", "format:write"]);
 
       // echo 'npm run format:write'
       expect(
-        resolveScriptTasks(
-          {
-            fix: "echo 'npm run format:write'",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "echo 'npm run format:write'",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix", "format:write"]);
 
       // printf '%s' "npm run format:write"
       expect(
-        resolveScriptTasks(
-          {
-            fix: "printf '%s' \"npm run format:write\"",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "printf '%s' \"npm run format:write\"",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix", "format:write"]);
     });
 
     it("recognizes package manager delegations preceded by valid environment variable assignments", () => {
       // Single environment assignment before npm run
       expect(
-        resolveScriptTasks(
-          {
-            fix: "NODE_ENV=production npm run format:write",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "NODE_ENV=production npm run format:write",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // Multiple environment assignments before pnpm run
       expect(
-        resolveScriptTasks(
-          {
-            fix: "NODE_ENV=production CI=true pnpm run format:write",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "NODE_ENV=production CI=true pnpm run format:write",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // Environment assignments before bun run
       expect(
-        resolveScriptTasks(
-          {
-            fix: "DEBUG=1 bun run format:write",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "DEBUG=1 bun run format:write",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // Environment assignment before lint autofix script
       expect(
-        resolveScriptTasks(
-          {
-            fix: "CI=true npm run lint:fix",
-            "lint:fix": "eslint --fix .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "CI=true npm run lint:fix",
+          "lint:fix": "eslint --fix .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // Direct package-manager aliases with env assignments: pnpm format, bun format, yarn format
       expect(
-        resolveScriptTasks(
-          {
-            fix: "FOO=bar pnpm format:write",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "FOO=bar pnpm format:write",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
 
       // Chained commands where one has an environment assignment
       expect(
-        resolveScriptTasks(
-          {
-            fix: "NODE_ENV=production npm run format:write && npm run lint:fix",
-            "format:write": "prettier --write .",
-            "lint:fix": "eslint --fix .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "NODE_ENV=production npm run format:write && npm run lint:fix",
+          "format:write": "prettier --write .",
+          "lint:fix": "eslint --fix .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]);
     });
 
     it("does not false-positive on assignments after executable, echo arguments, or quoted commands", () => {
       // Assignment appearing after executable (an argument, not an assignment prefix)
       expect(
-        resolveScriptTasks(
-          {
-            fix: "npm run format:write NODE_ENV=production",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "npm run format:write NODE_ENV=production",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix"]); // Still delegates to format:write because npm run format:write is the prefix!
 
       // Assignment-looking text passed to echo
       expect(
-        resolveScriptTasks(
-          {
-            fix: "echo NODE_ENV=production",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "echo NODE_ENV=production",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix", "format:write"]);
 
       // Environment assignment preceding non-package-manager command with quoted command string
       expect(
-        resolveScriptTasks(
-          {
-            fix: 'NODE_ENV=production echo "npm run format:write"',
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: 'NODE_ENV=production echo "npm run format:write"',
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix", "format:write"]);
 
       // Environment assignment followed by an unrelated command
       expect(
-        resolveScriptTasks(
-          {
-            fix: "NODE_ENV=production run-custom-task",
-            "format:write": "prettier --write .",
-          },
-        ).map((t) => t.scriptName),
+        resolveScriptTasks({
+          fix: "NODE_ENV=production run-custom-task",
+          "format:write": "prettier --write .",
+        }).map((t) => t.scriptName),
       ).toEqual(["fix", "format:write"]);
     });
 
@@ -855,9 +808,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       // Check scripts are NOT selected
       expect(resolveScriptTasks({ "format:check": "prettier --write ." })).toEqual([]);
       expect(resolveScriptTasks({ "format:check": "prettier -w ." })).toEqual([]);
-      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." })).toEqual(
-        [],
-      );
+      expect(resolveScriptTasks({ "format:check": "prettier --write=somewhere ." })).toEqual([]);
       expect(resolveScriptTasks({ "fmt:check": "prettier --write ." })).toEqual([]);
       expect(resolveScriptTasks({ "fmt:check": "prettier -w ." })).toEqual([]);
       expect(resolveScriptTasks({ lint: "eslint . --fix" })).toEqual([]); // Not a recognized fix alias
@@ -1269,14 +1220,12 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       expect(classifyScript("zsh -c 'prettier --check .'")).toBe("unknown");
 
       // resolveScriptTasks rejects unknown commands for all fix conventions
-      const fixTasks = resolveScriptTasks(
-        {
-          "format:check": "node scripts/format.js",
-          "fmt:check": "make fmt",
-          "lint:check": "python -m lint",
-          lint: "make lint",
-        },
-      );
+      const fixTasks = resolveScriptTasks({
+        "format:check": "node scripts/format.js",
+        "fmt:check": "make fmt",
+        "lint:check": "python -m lint",
+        lint: "make lint",
+      });
       expect(fixTasks).toEqual([]);
     });
 
@@ -1338,47 +1287,37 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
     it("verifies formatter detection rejects echo, read-only commands, and unknown behavior", () => {
       // "format: 'echo formatting is disabled'" does not qualify as a formatter
       expect(
-        resolveScriptTasks(
-          {
-            format: "echo formatting is disabled",
-          },
-        ),
+        resolveScriptTasks({
+          format: "echo formatting is disabled",
+        }),
       ).toEqual([]);
 
       // Generic format delegating to a read-only script does not qualify
       expect(
-        resolveScriptTasks(
-          {
-            format: "npm run check-format",
-            "check-format": "prettier --check .",
-          },
-        ),
+        resolveScriptTasks({
+          format: "npm run check-format",
+          "check-format": "prettier --check .",
+        }),
       ).toEqual([]);
 
       // Generic format with unknown behavior does not qualify
       expect(
-        resolveScriptTasks(
-          {
-            format: "node scripts/run-format.js",
-          },
-        ),
+        resolveScriptTasks({
+          format: "node scripts/run-format.js",
+        }),
       ).toEqual([]);
 
       // Generic scripts with verified write-capable commands are selected
       expect(
-        resolveScriptTasks(
-          {
-            format: "prettier --write .",
-          },
-        ),
+        resolveScriptTasks({
+          format: "prettier --write .",
+        }),
       ).toEqual([{ capability: "format", scriptName: "format" }]);
 
       expect(
-        resolveScriptTasks(
-          {
-            fmt: "vp fmt",
-          },
-        ),
+        resolveScriptTasks({
+          fmt: "vp fmt",
+        }),
       ).toEqual([{ capability: "format", scriptName: "fmt" }]);
     });
 
@@ -1445,39 +1384,31 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       // Background execution: &
       expect(classifyScript("eslint . & touch marker.txt")).toBe("unknown");
       expect(
-        resolveScriptTasks(
-          {
-            "lint:check": "eslint . & touch marker.txt",
-          },
-        ),
+        resolveScriptTasks({
+          "lint:check": "eslint . & touch marker.txt",
+        }),
       ).toEqual([]);
 
       // Output redirection: >, >>, 2>, 2>>, &>
       expect(classifyScript("prettier --check . > package.json")).toBe("unknown");
       expect(
-        resolveScriptTasks(
-          {
-            "format:check": "prettier --check . > package.json",
-          },
-        ),
+        resolveScriptTasks({
+          "format:check": "prettier --check . > package.json",
+        }),
       ).toEqual([]);
 
       expect(classifyScript("eslint . >> output.log")).toBe("unknown");
       expect(
-        resolveScriptTasks(
-          {
-            "lint:check": "eslint . >> output.log",
-          },
-        ),
+        resolveScriptTasks({
+          "lint:check": "eslint . >> output.log",
+        }),
       ).toEqual([]);
 
       expect(classifyScript("eslint . 2> errors.log")).toBe("unknown");
       expect(
-        resolveScriptTasks(
-          {
-            "lint:check": "eslint . 2> errors.log",
-          },
-        ),
+        resolveScriptTasks({
+          "lint:check": "eslint . 2> errors.log",
+        }),
       ).toEqual([]);
 
       expect(classifyScript("eslint . 2>> errors.log")).toBe("unknown");
@@ -1486,30 +1417,24 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       // Command substitutions: $(...) and `...`
       expect(classifyScript('eslint "$(touch marker.txt)"')).toBe("unknown");
       expect(
-        resolveScriptTasks(
-          {
-            "lint:check": 'eslint "$(touch marker.txt)"',
-          },
-        ),
+        resolveScriptTasks({
+          "lint:check": 'eslint "$(touch marker.txt)"',
+        }),
       ).toEqual([]);
 
       expect(classifyScript("eslint `touch marker.txt`")).toBe("unknown");
       expect(
-        resolveScriptTasks(
-          {
-            "lint:check": "eslint `touch marker.txt`",
-          },
-        ),
+        resolveScriptTasks({
+          "lint:check": "eslint `touch marker.txt`",
+        }),
       ).toEqual([]);
 
       // Process substitutions: <(...) and >(...)
       expect(classifyScript("eslint <(touch marker.txt)")).toBe("unknown");
       expect(
-        resolveScriptTasks(
-          {
-            "lint:check": "eslint <(touch marker.txt)",
-          },
-        ),
+        resolveScriptTasks({
+          "lint:check": "eslint <(touch marker.txt)",
+        }),
       ).toEqual([]);
 
       expect(classifyScript("eslint >(touch marker.txt)")).toBe("unknown");
@@ -1556,12 +1481,10 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
 
       // Resolution selects no tasks for scripts containing unsupported parameter expansion
       expect(
-        resolveScriptTasks(
-          {
-            "lint:check": "eslint . $VAR",
-            "format:check": 'prettier --check . "${PRETTIER_ARGS}"',
-          },
-        ),
+        resolveScriptTasks({
+          "lint:check": "eslint . $VAR",
+          "format:check": 'prettier --check . "${PRETTIER_ARGS}"',
+        }),
       ).toEqual([]);
 
       // Environment variable injecting arguments into ESLint check script
@@ -2566,26 +2489,23 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       fs.writeFileSync(path.join(tempDir, "src/main.rs"), "fn main() {}");
 
       const ctx = inspectRustProject(tempDir);
-      const plan = await planExecution(
-        registry,
-        {
-          cwd: tempDir,
-          rust: {
+      const plan = await planExecution(registry, {
+        cwd: tempDir,
+        rust: {
+          hasSource: true,
+          hasProject: true,
+          hasManifest: true,
+          hasWorkspace: false,
+          inspection: ctx,
+          capabilities: computeRustCapabilities({
             hasSource: true,
             hasProject: true,
             hasManifest: true,
             hasWorkspace: false,
-            inspection: ctx,
-            capabilities: computeRustCapabilities({
-              hasSource: true,
-              hasProject: true,
-              hasManifest: true,
-              hasWorkspace: false,
-              hasCargoLock: ctx.hasCargoLock,
-            }),
-          },
+            hasCargoLock: ctx.hasCargoLock,
+          }),
         },
-      );
+      });
       expect(plan.selectedTools[0].id).toBe("rustfmt");
       expect(plan.tasks[0].executable).toBe("cargo");
       expect(plan.tasks[0].args).toEqual(["fmt"]);
@@ -3555,9 +3475,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       expect(resolveScriptTasks({ "lint:check": "eslint . -o report.json" })).toEqual([]);
       // --fix-dry-run is a dry-run, not a write, so it's rejected
       expect(resolveScriptTasks({ "lint:check": "eslint . --fix-dry-run" })).toEqual([]);
-      expect(resolveScriptTasks({ "lint:check": "eslint . --fix-dry-run --cache" })).toEqual(
-        [],
-      );
+      expect(resolveScriptTasks({ "lint:check": "eslint . --fix-dry-run --cache" })).toEqual([]);
     });
 
     it("classifies Prettier write, check, and cache behaviors correctly", () => {

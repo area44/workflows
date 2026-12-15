@@ -127,8 +127,15 @@ export function computeRustCapabilities(opts: {
   edition?: string;
   isWorkspaceMember?: boolean;
 }): LanguageCapabilities {
-  const { hasSource, hasProject, hasManifest, hasCargoLock, sourceScanResult, edition, isWorkspaceMember } =
-    opts;
+  const {
+    hasSource,
+    hasProject,
+    hasManifest,
+    hasCargoLock,
+    sourceScanResult,
+    edition,
+    isWorkspaceMember,
+  } = opts;
   const sourceUnknown = sourceScanResult && !sourceScanResult.found && !sourceScanResult.complete;
 
   if (isWorkspaceMember) {
@@ -146,9 +153,7 @@ export function computeRustCapabilities(opts: {
     : hasProject
       ? enabled("Rust source detected in Cargo project; cargo fmt resolved during planning.")
       : edition
-        ? enabled(
-            `Rust source detected with edition ${edition}; rustfmt resolved during planning.`,
-          )
+        ? enabled(`Rust source detected with edition ${edition}; rustfmt resolved during planning.`)
         : disabled(REASON_RUST_EDITION_UNAVAILABLE);
 
   const lint: CapabilityStatus = !hasSource
@@ -159,7 +164,9 @@ export function computeRustCapabilities(opts: {
       ? disabled("No Cargo project/workspace detected; Clippy linting unavailable.")
       : !hasCargoLock
         ? disabled("Cargo.lock is missing; Clippy linting skipped.")
-        : enabled("Cargo project with Cargo.lock detected; Clippy linting resolved during planning.");
+        : enabled(
+            "Cargo project with Cargo.lock detected; Clippy linting resolved during planning.",
+          );
 
   return {
     dependency:

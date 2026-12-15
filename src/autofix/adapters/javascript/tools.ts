@@ -93,10 +93,7 @@ function vitePlusDetect(state: VitePlusState, context: ProjectContext): AdapterD
   };
 }
 
-function vitePlusPlan(
-  state: VitePlusState,
-  context: ProjectContext,
-): ExecutionTask[] {
+function vitePlusPlan(state: VitePlusState, context: ProjectContext): ExecutionTask[] {
   const { hasDep, hasConfig, hasVpScript, hasExec } = state;
 
   if (!hasDep && hasConfig && hasVpScript && !hasExec) {

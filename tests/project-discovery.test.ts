@@ -3,13 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { computePythonCapabilities, computeRustCapabilities } from "@/autofix/capabilities";
 import { buildProjectContexts } from "@/autofix/context-builder";
 import { planExecution } from "@/autofix/planner/index";
 import { defaultRegistry } from "@/autofix/registry";
-import {
-  computePythonCapabilities,
-  computeRustCapabilities,
-} from "@/autofix/capabilities";
 import { discoverJsProjects } from "@/javascript-env";
 import { discoverPythonProjects } from "@/python-env";
 import { discoverRustProjects } from "@/rust-env";
@@ -171,14 +168,9 @@ describe("Python discovery", () => {
     write("services/api/pyproject.toml", PYPROJECT);
     write("services/api/main.py", "print('api')\n");
     const results = discoverPythonProjects(tempDir);
-    expect(results.map((r) => r.rootDir)).toEqual([
-      tempDir,
-      path.join(tempDir, "services", "api"),
-    ]);
+    expect(results.map((r) => r.rootDir)).toEqual([tempDir, path.join(tempDir, "services", "api")]);
     expect(results[0].sourceFiles).toEqual([path.join(tempDir, "main.py")]);
-    expect(results[1].sourceFiles).toEqual([
-      path.join(tempDir, "services", "api", "main.py"),
-    ]);
+    expect(results[1].sourceFiles).toEqual([path.join(tempDir, "services", "api", "main.py")]);
   });
 
   it("folds uv workspace members into the workspace root", async () => {
@@ -500,8 +492,14 @@ describe("mixed-language repository", () => {
       allTasks.push(...plan.tasks);
     }
     expect(allTasks.some((t) => t.id === "script-format:write" && t.cwd === tempDir)).toBe(true);
-    expect(allTasks.some((t) => t.toolId === "ruff" && t.cwd === path.join(tempDir, "services", "api"))).toBe(true);
-    expect(allTasks.some((t) => t.toolId === "cargo" && t.cwd === path.join(tempDir, "crates", "worker"))).toBe(true);
+    expect(
+      allTasks.some((t) => t.toolId === "ruff" && t.cwd === path.join(tempDir, "services", "api")),
+    ).toBe(true);
+    expect(
+      allTasks.some(
+        (t) => t.toolId === "cargo" && t.cwd === path.join(tempDir, "crates", "worker"),
+      ),
+    ).toBe(true);
   });
 
   it("plans from the built context even if manifests disappear afterwards (no re-scan)", async () => {

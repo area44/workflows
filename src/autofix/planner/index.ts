@@ -53,7 +53,14 @@ function withComputedCapabilities(context: ProjectContext): ProjectContext {
         hasWorkspace: effective.javascript.hasWorkspace ?? false,
         sourceScanResult: effective.javascript.sourceScanResult,
         packageManager: effective.javascript.packageManager ?? null,
-        env: effective.javascript.env ?? { hasPackageJson: false, hasPnpmLock: false, hasPackageLock: false, hasBunLock: false, hasBunVersionFile: false, hasNodeVersionFile: false },
+        env: effective.javascript.env ?? {
+          hasPackageJson: false,
+          hasPnpmLock: false,
+          hasPackageLock: false,
+          hasBunLock: false,
+          hasBunVersionFile: false,
+          hasNodeVersionFile: false,
+        },
       }),
     };
   }
@@ -125,7 +132,11 @@ export class Planner {
           }
         }
         for (const tool of plan.skippedTools) {
-          if (!mergedSkipped.some((existing) => existing.id === tool.id && existing.reason === tool.reason)) {
+          if (
+            !mergedSkipped.some(
+              (existing) => existing.id === tool.id && existing.reason === tool.reason,
+            )
+          ) {
             mergedSkipped.push(tool);
           }
         }

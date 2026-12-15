@@ -8,6 +8,7 @@ import type {
   PlannedExecution,
   ProjectContext,
 } from "@/autofix/types";
+import type { PythonPackageManagerInfo } from "@/python-env";
 
 import { buildProjectContexts } from "@/autofix/context-builder";
 import { ExecutionEngine } from "@/autofix/engine";
@@ -17,7 +18,6 @@ import { installAndExecuteJsTasks } from "@/autofix/providers/javascript";
 import { installPythonDependencies } from "@/autofix/providers/python";
 import { defaultRegistry } from "@/autofix/registry";
 import { sanitizePackageManager } from "@/javascript-env";
-import type { PythonPackageManagerInfo } from "@/python-env";
 import { isMain } from "@/utils/is-main";
 
 import { computePythonCapabilities } from "./capabilities";

@@ -172,12 +172,7 @@ export function discoverProjects<TInspection>(
     const candidates = wsRootEntries.filter(
       (ws) =>
         ws.dir !== entry.dir &&
-        inspector.isMemberOfWorkspace?.(
-          entry.dir,
-          entry.inspection,
-          ws.dir,
-          ws.inspection,
-        ),
+        inspector.isMemberOfWorkspace?.(entry.dir, entry.inspection, ws.dir, ws.inspection),
     );
     if (candidates.length === 0) {
       return inspector.getWorkspaceRootDir?.(entry.dir, entry.inspection);

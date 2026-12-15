@@ -185,7 +185,14 @@ export async function processCandidateTools(
         name: adapter.name,
         reason: `capability ${disabledCaps} disabled${
           langCaps
-            ? ` (${Array.from(new Set(disabledCaps.split(", ").map((cap) => capabilityReason(cap as Capability, langCaps)).filter(Boolean))).join("; ")})`
+            ? ` (${Array.from(
+                new Set(
+                  disabledCaps
+                    .split(", ")
+                    .map((cap) => capabilityReason(cap as Capability, langCaps))
+                    .filter(Boolean),
+                ),
+              ).join("; ")})`
             : ""
         }`,
         providerId: candidate.providerId,
@@ -254,7 +261,9 @@ export async function processCandidateTools(
     if (skipped.length > 0 || capabilitySkipped.length > 0) {
       const skippedReasons: string[] = [];
       if (capabilitySkipped.length > 0) {
-        const caps = Array.from(new Set(capabilitySkipped.map((t) => disabledCapabilityReason(t.capability, langCaps)))).join(", ");
+        const caps = Array.from(
+          new Set(capabilitySkipped.map((t) => disabledCapabilityReason(t.capability, langCaps))),
+        ).join(", ");
         skippedReasons.push(caps);
       }
       if (skipped.length > 0) {

@@ -1,8 +1,15 @@
 import path from "node:path";
 
 import type { ProjectContext } from "@/autofix/types";
-import { computeJsCapabilities, computePythonCapabilities, computeRustCapabilities } from "@/autofix/capabilities";
 import type { PythonPackageManagerInfo } from "@/python-env";
+
+import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
+import {
+  computeJsCapabilities,
+  computePythonCapabilities,
+  computeRustCapabilities,
+} from "@/autofix/capabilities";
+import { resolveJsPm } from "@/autofix/providers/javascript";
 import {
   discoverJsProjects,
   hasJsWorkspace,
@@ -11,8 +18,6 @@ import {
 } from "@/javascript-env";
 import { discoverPythonProjects, detectPythonPackageManagerFromContext } from "@/python-env";
 import { discoverRustProjects } from "@/rust-env";
-import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
-import { resolveJsPm } from "@/autofix/providers/javascript";
 
 function sortRootDirs(roots: string[]): string[] {
   return [...roots].sort((a, b) => {
@@ -45,11 +50,7 @@ export async function buildProjectContexts(
   const pyByRoot = new Map(pyResults.map((result) => [result.rootDir, result]));
   const rustByRoot = new Map(rustResults.map((result) => [result.rootDir, result]));
 
-  const rootSet = new Set<string>([
-    ...jsByRoot.keys(),
-    ...pyByRoot.keys(),
-    ...rustByRoot.keys(),
-  ]);
+  const rootSet = new Set<string>([...jsByRoot.keys(), ...pyByRoot.keys(), ...rustByRoot.keys()]);
   if (rootSet.size === 0) {
     rootSet.add(cwd);
   }
@@ -70,9 +71,7 @@ export async function buildProjectContexts(
       complete: true,
       visited: 0,
     };
-    const jsPackageManager = jsEnv.hasPackageJson
-      ? resolvePackageManagerName(jsEnv)
-      : undefined;
+    const jsPackageManager = jsEnv.hasPackageJson ? resolvePackageManagerName(jsEnv) : undefined;
     const vitePlusState =
       jsEnv.hasPackageJson || jsHasSource
         ? await resolveVitePlusState({ cwd: rootDir, javascript: { env: jsEnv } })

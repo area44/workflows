@@ -18,8 +18,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
-import { buildProjectContexts } from "@/autofix/context-builder";
 import { disabledCapabilities } from "@/autofix/capabilities";
+import { buildProjectContexts } from "@/autofix/context-builder";
 import { resolveEnvironment, writeOutput } from "@/environment-resolver";
 import { inspectJsProjectEnvironment, selectAutofixScripts } from "@/javascript-env";
 import { resolveBuildCommandToParse, resolveBuildOutputPath } from "@/pages/build-command";
@@ -406,20 +406,18 @@ describe("Consumer Project Module Integration Suite", async () => {
         expect(ctx.isWorkspace).toBe(true);
 
         const adapter = new CargoAdapter();
-        const tasks = await adapter.plan(
-          {
-            cwd: memberDir,
-            rust: {
-              hasSource: true,
-              hasProject: true,
-              hasManifest: true,
-              hasWorkspace: true,
-              isWorkspace: true,
-              inspection: ctx,
-              capabilities: disabledCapabilities(),
-            },
+        const tasks = await adapter.plan({
+          cwd: memberDir,
+          rust: {
+            hasSource: true,
+            hasProject: true,
+            hasManifest: true,
+            hasWorkspace: true,
+            isWorkspace: true,
+            inspection: ctx,
+            capabilities: disabledCapabilities(),
           },
-        );
+        });
         expect(tasks).toHaveLength(1);
         expect(tasks[0].executable).toBe("cargo");
         expect(tasks[0].args).toEqual(["fetch"]);

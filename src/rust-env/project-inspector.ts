@@ -132,9 +132,7 @@ export function findAllCargoProjectsInTree(root: string, maxDirs: number): strin
     excludedDirs: DEFAULT_EXCLUDED_DIRS,
     maxDirs,
     collect: (entries, currentDir) =>
-      entries.some((entry) => entry.isFile() && entry.name === "Cargo.toml")
-        ? [currentDir]
-        : [],
+      entries.some((entry) => entry.isFile() && entry.name === "Cargo.toml") ? [currentDir] : [],
   }).matches;
 }
 
@@ -304,9 +302,7 @@ function editionString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-function workspacePackageEdition(
-  toml: ParsedToml | null | undefined,
-): string | undefined {
+function workspacePackageEdition(toml: ParsedToml | null | undefined): string | undefined {
   if (!toml || toml.success !== true || !isObject(toml.data.workspace)) return undefined;
   const workspace = toml.data.workspace as Record<string, unknown>;
   if (!isObject(workspace.package)) return undefined;
@@ -505,8 +501,7 @@ export const rustProjectInspector: LanguageProjectInspector<RustProjectContext> 
     memberDir !== workspaceRootDir && inspection.workspaceRootDir === workspaceRootDir,
   getWorkspaceRootDir: (_rootDir, inspection) => inspection.workspaceRootDir,
   getWorkspaceMembers: (_rootDir, inspection) => inspection.workspaceMembers,
-  classifyProject: ({ inspection }) =>
-    Boolean(inspection.cargoTomlDir || inspection.isWorkspace),
+  classifyProject: ({ inspection }) => Boolean(inspection.cargoTomlDir || inspection.isWorkspace),
 };
 
 export function discoverRustProjects(

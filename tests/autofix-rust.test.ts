@@ -175,9 +175,10 @@ describe("CargoAdapter", () => {
       expect(ctx.isWorkspace).toBe(true);
 
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan(
-        { cwd: memberDir, rust: { ...makeContext(memberDir).rust, inspection: ctx } },
-      );
+      const tasks = await adapter.plan({
+        cwd: memberDir,
+        rust: { ...makeContext(memberDir).rust, inspection: ctx },
+      });
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
       expect(tasks[0].args).toEqual(["fetch"]);
