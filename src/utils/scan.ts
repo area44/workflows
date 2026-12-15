@@ -70,7 +70,7 @@ function traverseDirectory(
 
     const outcome = options.visit(entries, currentDir);
     if (outcome === "stop") {
-      return { complete: true, visited, stopped: true };
+      return { complete: head >= queue.length && !incomplete, visited, stopped: true };
     }
     if (outcome === "prune") {
       continue;
