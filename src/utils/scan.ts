@@ -84,7 +84,13 @@ function traverseDirectory(
         !excluded.has(entry.name) &&
         (options.shouldDescend?.(entry) ?? true)
       ) {
-        queue.push({ dir: path.join(currentDir, entry.name), depth: depth + 1 });
+        const candidate = path.join(currentDir, entry.name);
+        // Do not descend into nested git repositories: they are separate projects/scopes
+        // (e.g. a checked-out action source) and must not be folded into this scan.
+        if (fs.existsSync(path.join(candidate, ".git"))) {
+          continue;
+        }
+        queue.push({ dir: candidate, depth: depth + 1 });
       }
     }
   }
