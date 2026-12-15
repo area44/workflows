@@ -1,9 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isDirectoryMatchedByGlobs } from "@/utils/glob";
+import {
+  discoverProjects,
+  type DiscoverProjectsOptions,
+  type LanguageProjectInspector,
+  type ProjectDiscoveryResult,
+} from "@/utils/project-discovery";
 import { scanDirectory, type ScanResult } from "@/utils/scan";
 
-import type { JsPackageManifest } from "./types";
+import type { JsPackageManifest, JsProjectEnvironment } from "./types";
 
 /**
  * Low upper bound on directories scanned for source-only detection when NO JavaScript project
@@ -167,4 +174,67 @@ export function hasJsWorkspace(pkg: JsPackageManifest | undefined): boolean {
     return Array.isArray(w.packages) && w.packages.length > 0;
   }
   return false;
+}
+
+export const JS_EXCLUDED_DIRS: readonly string[] = [
+  "node_modules",
+  ".git",
+  "dist",
+  "build",
+  "out",
+  ".next",
+  ".astro",
+  ".venv",
+  "venv",
+  "env",
+  "site-packages",
+  "__pycache__",
+  "target",
+  "vendor",
+  ".yarn",
+];
+
+export function isJsSourceFileName(name: string): boolean {
+  return isJsSourceFile(name);
+}
+
+function jsWorkspacePatterns(pkg: JsPackageManifest | undefined): string[] {
+  if (!pkg) return [];
+  const workspaces = pkg.workspaces;
+  if (Array.isArray(workspaces)) {
+    return workspaces.filter((pattern): pattern is string => typeof pattern === "string");
+  }
+  if (workspaces && typeof workspaces === "object") {
+    const packages = (workspaces as { packages?: unknown }).packages;
+    if (Array.isArray(packages)) {
+      return packages.filter((pattern): pattern is string => typeof pattern === "string");
+    }
+  }
+  return [];
+}
+
+export const jsProjectInspector: LanguageProjectInspector<JsProjectEnvironment> = {
+  language: "javascript",
+  manifestFileNames: ["package.json"],
+  excludedDirs: JS_EXCLUDED_DIRS,
+  isSourceFile: isJsSourceFileName,
+  inspectProject: (rootDir) => inspectJsProjectEnvironment(rootDir),
+  isWorkspaceRoot: (_rootDir, env) => hasJsWorkspace(env.packageJson),
+  isMemberOfWorkspace: (memberDir, _memberEnv, workspaceRootDir, workspaceEnv) => {
+    if (memberDir === workspaceRootDir) return false;
+    const patterns = jsWorkspacePatterns(workspaceEnv.packageJson);
+    if (patterns.length === 0) return false;
+    const rel = path.relative(workspaceRootDir, memberDir);
+    if (!rel || rel.startsWith("..")) return false;
+    return isDirectoryMatchedByGlobs(rel, patterns);
+  },
+  classifyProject: ({ inspection }) =>
+    Boolean(inspection.hasPackageJson && !inspection.packageJsonError),
+};
+
+export function discoverJsProjects(
+  rootDir: string,
+  options: DiscoverProjectsOptions = {},
+): ProjectDiscoveryResult<JsProjectEnvironment>[] {
+  return discoverProjects(rootDir, jsProjectInspector, options);
 }

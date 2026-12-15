@@ -3,7 +3,6 @@ import path from "node:path";
 
 import type {
   AdapterDetectionResult,
-  ExecutionMode,
   ExecutionTask,
   ProjectContext,
   VitePlusState,
@@ -26,7 +25,7 @@ export async function resolveVitePlusState(context: {
   cwd: string;
   javascript?: { env: JsProjectEnvironment; vitePlusState?: VitePlusState };
 }): Promise<VitePlusState> {
-  const pkg = context.javascript?.env.packageJson;
+  const pkg = context.javascript?.env?.packageJson;
   const hasDep = hasVitePlusDependency(pkg);
   const hasConfig = vitePlusConfig.configFiles.some((f) =>
     fs.existsSync(path.join(context.cwd, f)),
@@ -97,7 +96,6 @@ function vitePlusDetect(state: VitePlusState, context: ProjectContext): AdapterD
 function vitePlusPlan(
   state: VitePlusState,
   context: ProjectContext,
-  _mode: ExecutionMode,
 ): ExecutionTask[] {
   const { hasDep, hasConfig, hasVpScript, hasExec } = state;
 
@@ -115,7 +113,6 @@ function vitePlusPlan(
       executable: "vp",
       args: ["fmt"],
       cwd: context.cwd,
-      mode: "fix",
       description: "Vite+: vp fmt",
     },
     {
@@ -127,7 +124,6 @@ function vitePlusPlan(
       executable: "vp",
       args: ["lint", "--fix"],
       cwd: context.cwd,
-      mode: "fix",
       description: "Vite+: vp lint --fix",
     },
   ];
@@ -164,13 +160,26 @@ export class VitePlusAdapter extends BaseToolAdapter {
   }
 
   public async detect(context: ProjectContext): Promise<AdapterDetectionResult> {
-    const state = context.javascript?.vitePlusState ?? (await resolveVitePlusState(context));
+    const state = context.javascript?.vitePlusState;
+    if (!state) {
+      return {
+        detected: false,
+        reason: "no Vite+ dependency, configuration, or executable available",
+        hasConfig: false,
+        hasDependency: false,
+        isExecutableAvailable: false,
+        isEligible: false,
+      };
+    }
     return vitePlusDetect(state, context);
   }
 
-  public async plan(context: ProjectContext, mode: ExecutionMode): Promise<ExecutionTask[]> {
-    const state = context.javascript?.vitePlusState ?? (await resolveVitePlusState(context));
-    return vitePlusPlan(state, context, mode);
+  public async plan(context: ProjectContext): Promise<ExecutionTask[]> {
+    const state = context.javascript?.vitePlusState;
+    if (!state) {
+      return [];
+    }
+    return vitePlusPlan(state, context);
   }
 }
 

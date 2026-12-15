@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { isWithin } from "@/utils/directory";
 import { isDirectoryMatchedByGlobs, makeMatcher } from "@/utils/glob";
+import { collectDirectoryMatches } from "@/utils/scan";
 
 import type { ParsedToml } from "./types";
 
@@ -182,17 +183,17 @@ function expandMemberPaths(wsRootDir: string, member: string): string[] {
     const matcher = makeMatcher(segment);
     const next: string[] = [];
     for (const dir of current) {
-      let entries: fs.Dirent[];
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        continue;
-      }
-      for (const entry of entries) {
-        if (entry.isDirectory() && matcher(entry.name)) {
-          next.push(path.join(dir, entry.name));
-        }
-      }
+      next.push(
+        ...collectDirectoryMatches<string>(dir, {
+          excludedDirs: [],
+          maxDirs: 1,
+          maxDepth: 0,
+          collect: (entries, currentDir) =>
+            entries
+              .filter((entry) => entry.isDirectory() && matcher(entry.name))
+              .map((entry) => path.join(currentDir, entry.name)),
+        }).matches,
+      );
     }
     current = next;
   }
@@ -202,24 +203,11 @@ function expandMemberPaths(wsRootDir: string, member: string): string[] {
 
 /** Returns `root` plus every descendant directory, skipping build/VCS/dependency directories. */
 function collectDirTree(root: string): string[] {
-  const result: string[] = [];
-  const stack: string[] = [root];
-  while (stack.length > 0) {
-    const dir = stack.pop()!;
-    result.push(dir);
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory() && !GLOB_TRAVERSAL_SKIP.has(entry.name)) {
-        stack.push(path.join(dir, entry.name));
-      }
-    }
-  }
-  return result;
+  return collectDirectoryMatches<string>(root, {
+    excludedDirs: [...GLOB_TRAVERSAL_SKIP],
+    maxDirs: 200_000,
+    collect: (_entries, currentDir) => [currentDir],
+  }).matches;
 }
 
 /**

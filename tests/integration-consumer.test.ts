@@ -18,6 +18,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
+import { buildProjectContexts } from "@/autofix/context-builder";
 import { disabledCapabilities } from "@/autofix/capabilities";
 import { resolveEnvironment, writeOutput } from "@/environment-resolver";
 import { inspectJsProjectEnvironment, selectAutofixScripts } from "@/javascript-env";
@@ -27,6 +28,15 @@ import { inspectRustProject } from "@/rust-env";
 
 vi.mock("@actions/core");
 vi.mock("@actions/exec");
+
+async function rustContextFor(dir: string) {
+  const contexts = await buildProjectContexts(dir);
+  return (
+    contexts.find((c) => c.cwd === path.resolve(dir)) ??
+    contexts.find((c) => c.rust?.hasManifest || c.rust?.hasProject) ??
+    contexts[0]
+  );
+}
 
 describe("Consumer Project Module Integration Suite", async () => {
   const originalCwd = process.cwd();
@@ -347,11 +357,11 @@ describe("Consumer Project Module Integration Suite", async () => {
       return fixtureDir;
     }
 
-    it("skips cargo check when a Cargo project has no Cargo.lock", async () => {
+    it("skips cargo fetch when a Cargo project has no Cargo.lock", async () => {
       const fixtureDir = createRustFixture();
       try {
         const adapter = new CargoAdapter();
-        const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
+        const tasks = await adapter.plan(await rustContextFor(fixtureDir));
         expect(tasks).toHaveLength(0);
       } finally {
         process.chdir(originalCwd);
@@ -363,7 +373,7 @@ describe("Consumer Project Module Integration Suite", async () => {
       const fixtureDir = createRustFixture({ withLockfile: true });
       try {
         const adapter = new CargoAdapter();
-        const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
+        const tasks = await adapter.plan(await rustContextFor(fixtureDir));
         expect(tasks).toHaveLength(1);
         expect(tasks[0].executable).toBe("cargo");
         expect(tasks[0].args).toEqual(["fetch"]);
@@ -409,7 +419,6 @@ describe("Consumer Project Module Integration Suite", async () => {
               capabilities: disabledCapabilities(),
             },
           },
-          "fix",
         );
         expect(tasks).toHaveLength(1);
         expect(tasks[0].executable).toBe("cargo");
@@ -433,7 +442,7 @@ describe("Consumer Project Module Integration Suite", async () => {
       fs.writeFileSync(path.join(subDir, "Cargo.lock"), "", "utf8");
       try {
         const adapter = new CargoAdapter();
-        const tasks = await adapter.plan({ cwd: subDir }, "fix");
+        const tasks = await adapter.plan(await rustContextFor(subDir));
         expect(tasks).toHaveLength(1);
         expect(tasks[0].executable).toBe("cargo");
         expect(tasks[0].args).toEqual(["fetch"]);
@@ -458,7 +467,7 @@ describe("Consumer Project Module Integration Suite", async () => {
       process.chdir(fixtureDir);
       try {
         const adapter = new CargoAdapter();
-        const tasks = await adapter.plan({ cwd: fixtureDir }, "fix");
+        const tasks = await adapter.plan({ cwd: fixtureDir });
         expect(tasks).toEqual([]);
       } finally {
         process.chdir(originalCwd);

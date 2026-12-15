@@ -1759,7 +1759,7 @@ describe("autofix", () => {
       }
     });
 
-    it("should perform Python source detection only once during autofix run", async () => {
+    it("should not re-scan Python sources per provider during autofix run", async () => {
       fs.writeFileSync(path.join(tempDir, "main.py"), "print('hello')\n");
       vi.mocked(io.which).mockResolvedValue("/usr/bin/ruff");
       vi.mocked(exec.exec).mockResolvedValue(0);
@@ -1769,7 +1769,14 @@ describe("autofix", () => {
       try {
         hasSourceSpy.mockClear();
         await run(tempDir);
-        expect(hasSourceSpy).toHaveBeenCalledTimes(1);
+        // Discovery runs once through the shared scanner in buildProjectContexts;
+        // providers/adapters consume the context instead of re-scanning.
+        expect(hasSourceSpy).toHaveBeenCalledTimes(0);
+        expect(exec.exec).toHaveBeenCalledWith(
+          "ruff",
+          ["check", "--fix", "."],
+          expect.objectContaining({ cwd: tempDir }),
+        );
       } finally {
         hasSourceSpy.mockRestore();
       }

@@ -1,15 +1,12 @@
 import type {
   AdapterDetectionResult,
   Capability,
-  ExecutionMode,
   ExecutionTask,
   ProjectContext,
   ToolAdapter,
 } from "@/autofix/types";
 
-import { hasRustProject, inspectRustProject } from "@/rust-env";
-
-import { collectRustProjectRoots } from "./roots";
+import { collectRustProjectRoots, rustHasCargoLock } from "./roots";
 
 function cargoFormatFailure(displayCmd: string): string {
   return `Cargo command "${displayCmd}" failed. Check Rust toolchain and Cargo configuration.`;
@@ -23,7 +20,6 @@ function cargoTask(cwd: string): ExecutionTask {
     executable: "cargo",
     args: ["fetch"],
     cwd,
-    mode: "fix",
     description: "Cargo: fetch and synchronize dependencies",
     resolution: "path",
     formatFailure: (_displayCmd: string): string => cargoFormatFailure(_displayCmd),
@@ -42,22 +38,17 @@ export class CargoAdapter implements ToolAdapter {
   public readonly capabilities: readonly Capability[] = ["dependency"];
 
   public detect(context: ProjectContext): AdapterDetectionResult {
-    const hasProject = context.rust?.hasProject ?? hasRustProject(context.cwd);
+    const hasProject = context.rust?.hasProject ?? false;
     if (!hasProject) {
       return { detected: false, reason: "no Rust/Cargo project detected" };
     }
     return { detected: true, reason: "Cargo project detected" };
   }
 
-  public plan(context: ProjectContext, _mode: ExecutionMode): ExecutionTask[] {
-    const tasks: ExecutionTask[] = [];
-    for (const root of collectRustProjectRoots(context)) {
-      const projectCtx = inspectRustProject(root);
-      if (!projectCtx.hasCargoLock) {
-        continue;
-      }
-      tasks.push(cargoTask(root));
+  public plan(context: ProjectContext): ExecutionTask[] {
+    if (!rustHasCargoLock(context)) {
+      return [];
     }
-    return tasks;
+    return collectRustProjectRoots(context).map((root) => cargoTask(root));
   }
 }

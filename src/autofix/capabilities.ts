@@ -10,15 +10,13 @@ function enabled(reason: string): CapabilityStatus {
   return { enabled: true, reason };
 }
 
-/**
- * Computes the independent JavaScript capability statuses from raw inspection flags.
- *
- * Dependency maintenance requires a supported manifest (package.json) and a resolvable
- * package manager (npm/pnpm/bun; npm is the default fallback).
- * Formatting and linting require a JavaScript/TypeScript target (source files or a
- * package.json manifest with config files); tool availability is confirmed by the
- * JavaScript adapters during planning, which emit their own skip reasons.
- */
+export const REASON_NO_SOURCE_FILES = "No source files detected.";
+export const REASON_SOURCE_SCAN_INCOMPLETE = "Source scan incomplete; project presence is unknown.";
+export const REASON_CARGO_LOCK_MISSING =
+  "Cargo.lock is missing; dependency synchronization skipped.";
+export const REASON_RUST_EDITION_UNAVAILABLE = "Rust source found but edition is unavailable";
+export const REASON_WORKSPACE_MEMBER_COVERED = "Workspace member is covered by workspace root.";
+
 export function computeJsCapabilities(opts: {
   hasSource: boolean;
   hasManifest: boolean;
@@ -30,33 +28,31 @@ export function computeJsCapabilities(opts: {
   const { hasSource, hasManifest, packageManager, env, sourceScanResult } = opts;
   const pmName = packageManager ?? resolvePmName(env);
   const pmResolved = Boolean(packageManager);
-  // JavaScript format/lint tools (Prettier, ESLint, Biome, etc.) are configured via
-  // config files (.prettierrc, .eslintrc, biome.json, etc.) alongside package.json,
-  // so they are applicable whenever a manifest exists even without loose source files.
   const hasJsTarget = hasSource || hasManifest;
-  // When the source scan hit its limit without finding anything, source presence is
-  // unknown rather than definitively absent; do not conclude "no source" from an
-  // incomplete scan.
-  const sourceUnknown = sourceScanResult && !sourceScanResult.found && !sourceScanResult.complete;
+  const sourceUnknown =
+    sourceScanResult !== undefined &&
+    !sourceScanResult.found &&
+    !sourceScanResult.complete &&
+    !hasJsTarget;
   return {
     dependency:
       hasManifest && pmResolved
         ? enabled(`package.json present; package manager ${pmName} resolved`)
         : hasManifest && !pmResolved
           ? disabled(
-              "package.json present but package manager resolution failed; dependency maintenance unavailable",
+              "package.json present but package manager resolution failed; dependency maintenance unavailable.",
             )
-          : disabled("no package.json; dependency maintenance unavailable"),
+          : disabled("No package.json detected; dependency maintenance unavailable."),
     format: hasJsTarget
-      ? enabled("JavaScript/TypeScript target detected; formatter resolved during planning")
+      ? enabled("JavaScript/TypeScript target detected; formatter resolved during planning.")
       : sourceUnknown
-        ? disabled("source scan incomplete; source presence unknown; formatting unavailable")
-        : disabled("no JavaScript/TypeScript target; formatting unavailable"),
+        ? disabled(REASON_SOURCE_SCAN_INCOMPLETE)
+        : disabled(REASON_NO_SOURCE_FILES),
     lint: hasJsTarget
-      ? enabled("JavaScript/TypeScript target detected; linter resolved during planning")
+      ? enabled("JavaScript/TypeScript target detected; linter resolved during planning.")
       : sourceUnknown
-        ? disabled("source scan incomplete; source presence unknown; linting unavailable")
-        : disabled("no JavaScript/TypeScript target; linting unavailable"),
+        ? disabled(REASON_SOURCE_SCAN_INCOMPLETE)
+        : disabled(REASON_NO_SOURCE_FILES),
   };
 }
 
@@ -82,15 +78,6 @@ export function isUvWorkspaceConfig(data: unknown): boolean {
   );
 }
 
-/**
- * Computes the independent Python capability statuses from raw inspection flags.
- *
- * Dependency maintenance requires a supported manifest plus a valid project (so a package
- * manager and lockfile strategy can be selected). A source-only directory (no manifest) does
- * NOT qualify for dependency maintenance.
- * Formatting and linting require Python source files; Ruff availability is confirmed by the
- * Ruff adapter during planning.
- */
 export function computePythonCapabilities(opts: {
   hasSource: boolean;
   hasProject: boolean;
@@ -102,45 +89,34 @@ export function computePythonCapabilities(opts: {
   const { hasSource, hasProject, hasManifest, packageManager, sourceScanResult } = opts;
   const hasInstallableProject =
     hasManifest && hasProject && Boolean(packageManager?.installCommands?.length);
-  // When the source scan hit its limit without finding anything, source presence is
-  // unknown rather than definitively absent.
   const sourceUnknown = sourceScanResult && !sourceScanResult.found && !sourceScanResult.complete;
   return {
     dependency: hasInstallableProject
       ? enabled(
-          `manifest and project detected; package manager ${packageManager?.name ?? "unknown"} available`,
+          `manifest and project detected; package manager ${packageManager?.name ?? "unknown"} available.`,
         )
       : hasManifest && !hasProject
         ? disabled(
-            "manifest present but no valid Python project; dependency maintenance unavailable",
+            "Manifest present but no valid Python project; dependency maintenance unavailable.",
           )
         : !hasManifest
-          ? disabled("no Python dependency manifest; dependency maintenance unavailable")
+          ? disabled("No Python dependency manifest detected; dependency maintenance unavailable.")
           : disabled(
-              "no installable Python project configuration; dependency maintenance unavailable",
+              "No installable Python project configuration; dependency maintenance unavailable.",
             ),
     format: hasSource
-      ? enabled("Python source detected; Ruff formatting resolved during planning")
+      ? enabled("Python source detected; Ruff formatting resolved during planning.")
       : sourceUnknown
-        ? disabled("source scan incomplete; source presence unknown; formatting unavailable")
-        : disabled("no Python source files; formatting unavailable"),
+        ? disabled(REASON_SOURCE_SCAN_INCOMPLETE)
+        : disabled(REASON_NO_SOURCE_FILES),
     lint: hasSource
-      ? enabled("Python source detected; Ruff linting resolved during planning")
+      ? enabled("Python source detected; Ruff linting resolved during planning.")
       : sourceUnknown
-        ? disabled("source scan incomplete; source presence unknown; linting unavailable")
-        : disabled("no Python source files; linting unavailable"),
+        ? disabled(REASON_SOURCE_SCAN_INCOMPLETE)
+        : disabled(REASON_NO_SOURCE_FILES),
   };
 }
 
-/**
- * Computes the independent Rust capability statuses from raw inspection flags.
- *
- * Dependency maintenance requires a Cargo manifest and an existing Cargo.lock (Autofix never
- * auto-creates a lockfile).
- * Formatting requires Rust source files; rustfmt execution is resolved during planning and is
- * permitted for source-only directories when a Cargo execution root is available.
- * Linting (Clippy) requires a Cargo project and dependency context.
- */
 export function computeRustCapabilities(opts: {
   hasSource: boolean;
   hasProject: boolean;
@@ -148,32 +124,55 @@ export function computeRustCapabilities(opts: {
   hasWorkspace: boolean;
   sourceScanResult?: { found: boolean; complete: boolean; visited: number };
   hasCargoLock: boolean;
+  edition?: string;
+  isWorkspaceMember?: boolean;
 }): LanguageCapabilities {
-  const { hasSource, hasProject, hasManifest, hasCargoLock, sourceScanResult } = opts;
-  // When the source scan hit its limit without finding anything, source presence is
-  // unknown rather than definitively absent.
+  const { hasSource, hasProject, hasManifest, hasCargoLock, sourceScanResult, edition, isWorkspaceMember } =
+    opts;
   const sourceUnknown = sourceScanResult && !sourceScanResult.found && !sourceScanResult.complete;
+
+  if (isWorkspaceMember) {
+    return {
+      dependency: disabled(REASON_WORKSPACE_MEMBER_COVERED),
+      format: disabled(REASON_WORKSPACE_MEMBER_COVERED),
+      lint: disabled(REASON_WORKSPACE_MEMBER_COVERED),
+    };
+  }
+
+  const format: CapabilityStatus = !hasSource
+    ? sourceUnknown
+      ? disabled(REASON_SOURCE_SCAN_INCOMPLETE)
+      : disabled(REASON_NO_SOURCE_FILES)
+    : hasProject
+      ? enabled("Rust source detected in Cargo project; cargo fmt resolved during planning.")
+      : edition
+        ? enabled(
+            `Rust source detected with edition ${edition}; rustfmt resolved during planning.`,
+          )
+        : disabled(REASON_RUST_EDITION_UNAVAILABLE);
+
+  const lint: CapabilityStatus = !hasSource
+    ? sourceUnknown
+      ? disabled(REASON_SOURCE_SCAN_INCOMPLETE)
+      : disabled(REASON_NO_SOURCE_FILES)
+    : !hasProject
+      ? disabled("No Cargo project/workspace detected; Clippy linting unavailable.")
+      : !hasCargoLock
+        ? disabled("Cargo.lock is missing; Clippy linting skipped.")
+        : enabled("Cargo project with Cargo.lock detected; Clippy linting resolved during planning.");
+
   return {
     dependency:
       hasManifest && hasCargoLock
-        ? enabled("Cargo.toml and Cargo.lock present; dependency synchronization available")
+        ? enabled("Cargo.toml and Cargo.lock present; dependency synchronization available.")
         : hasManifest && !hasCargoLock
-          ? disabled("Cargo.toml present but no Cargo.lock; lockfile synchronization unavailable")
-          : disabled("no Cargo.toml; dependency maintenance unavailable"),
-    format: hasSource
-      ? enabled("Rust source detected; rustfmt resolved during planning")
-      : sourceUnknown
-        ? disabled("source scan incomplete; source presence unknown; formatting unavailable")
-        : disabled("no Rust source files; formatting unavailable"),
-    lint: hasProject
-      ? enabled("Cargo project detected; Clippy linting resolved during planning")
-      : disabled("no Cargo project/workspace; Clippy linting unavailable"),
+          ? disabled(REASON_CARGO_LOCK_MISSING)
+          : disabled("No Cargo.toml detected; dependency maintenance unavailable."),
+    format,
+    lint,
   };
 }
 
-/**
- * Default (all-disabled) capabilities used when a language domain is not detected.
- */
 export function disabledCapabilities(): LanguageCapabilities {
   return {
     dependency: disabled("language domain not detected"),

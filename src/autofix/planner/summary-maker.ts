@@ -14,7 +14,7 @@ export function formatExecutionPlanSummary(
 
   lines.push("Detected environments:");
   const hasPy = context.python?.hasSource ?? false;
-  const hasJs = context.javascript?.env.hasPackageJson ?? false;
+  const hasJs = context.javascript?.env?.hasPackageJson ?? false;
   lines.push(`  Python: ${hasPy}`);
   lines.push(`  JavaScript: ${hasJs}`);
 

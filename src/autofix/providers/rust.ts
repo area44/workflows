@@ -3,7 +3,6 @@ import type { ExecutionTask, LanguageProvider, ProjectContext, ToolAdapter } fro
 
 import { CargoAdapter, ClippyAdapter, RustfmtAdapter } from "@/autofix/adapters/rust";
 import { collectErrors } from "@/autofix/exec";
-import { hasRustProject } from "@/rust-env";
 
 const RUST_SETUP_OUTCOME_VAR = "RUST_SETUP_OUTCOME";
 
@@ -37,14 +36,11 @@ export class RustLanguageProvider implements LanguageProvider {
 
   public detect(context: ProjectContext): boolean {
     const rs = context.rust;
-    if (rs?.hasSource || rs?.hasProject) {
-      return true;
-    }
-    return hasRustProject(context.cwd);
+    return Boolean(rs?.hasSource || rs?.hasProject);
   }
 
   public getAdapters(_context: ProjectContext): ToolAdapter[] {
-    // Ordered so dependency synchronization (cargo check) runs first, then formatting, then lint
+    // Ordered so dependency synchronization (cargo fetch) runs first, then formatting, then lint
     // autofix — matching the required Rust pipeline order.
     return [this.cargoAdapter, this.rustfmtAdapter, this.clippyAdapter];
   }

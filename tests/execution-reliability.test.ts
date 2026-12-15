@@ -73,7 +73,6 @@ describe("ExecutionEngine failure-path reliability", () => {
       executable: "tool",
       args: ["fix", "."],
       cwd: tempDir,
-      mode: "fix",
       resolution: "passthrough",
       ...overrides,
     };
@@ -811,7 +810,6 @@ process.exit(0);
         executable: "prettier",
         args: ["--write", "."],
         cwd: tempDir,
-        mode: "fix",
         toolName: "Prettier",
         requiredPackage: "prettier",
       };

@@ -2,6 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { collectParentDirs, isWithin } from "@/utils/directory";
+import {
+  discoverProjects,
+  type DiscoverProjectsOptions,
+  type LanguageProjectInspector,
+  type ProjectDiscoveryResult,
+} from "@/utils/project-discovery";
+import { collectDirectoryMatches } from "@/utils/scan";
 
 import type { ParsedToml, RustProjectContext, RustToolchainInfo } from "./types";
 
@@ -116,50 +123,19 @@ function findCargoProjectInTree(root: string, maxDirs: number): string | undefin
 
 /**
  * Locates every directory inside `root` that contains its own `Cargo.toml` (breadth-first,
- * bounded by `maxDirs`). Independent Cargo projects are each returned once; directories nested
- * underneath an already-found project are not descended into (avoiding duplicate workspace
- * members and nested crates). Returns an empty array when no Cargo project is found.
+ * bounded by `maxDirs`). Independent Cargo projects nested underneath a found project are
+ * still discovered; workspace members are folded to their workspace root by discovery.
+ * Returns an empty array when no Cargo project is found.
  */
 export function findAllCargoProjectsInTree(root: string, maxDirs: number): string[] {
-  if (!fs.existsSync(root)) {
-    return [];
-  }
-
-  const matches: string[] = [];
-  const queue: string[] = [root];
-  let head = 0;
-  let visited = 0;
-
-  while (head < queue.length && visited < maxDirs) {
-    const dir = queue[head++];
-    visited++;
-
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-
-    const hasManifest = entries.some((entry) => entry.isFile() && entry.name === "Cargo.toml");
-    if (hasManifest) {
-      // `dir` is a Cargo project root: record it. We still descend into its subdirectories so
-      // independent Cargo projects nested underneath (e.g. a standalone crate in `tools/` while
-      // the repository root also has a Cargo.toml) are discovered. Workspace members are later
-      // deduplicated to their workspace root in CargoAdapter.plan().
-      matches.push(dir);
-    }
-
-    for (const entry of entries) {
-      if (entry.isDirectory() && !DEFAULT_EXCLUDED_DIRS.includes(entry.name)) {
-        queue.push(path.join(dir, entry.name));
-      }
-    }
-  }
-
-  return matches;
+  return collectDirectoryMatches<string>(root, {
+    excludedDirs: DEFAULT_EXCLUDED_DIRS,
+    maxDirs,
+    collect: (entries, currentDir) =>
+      entries.some((entry) => entry.isFile() && entry.name === "Cargo.toml")
+        ? [currentDir]
+        : [],
+  }).matches;
 }
 
 /**
@@ -304,44 +280,73 @@ function scanRustSourceFiles(
   excludedDirs: readonly string[],
   maxDirs: number,
 ): { found: boolean; complete: boolean; visited: number; files: string[] } {
-  const files: string[] = [];
-  const excluded = new Set(excludedDirs);
-  if (!fs.existsSync(root)) {
-    return { found: false, complete: true, visited: 0, files };
-  }
-
-  const stack: string[] = [root];
-  let visited = 0;
-
-  while (stack.length > 0 && visited < maxDirs) {
-    const currentDir = stack.pop()!;
-    visited++;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(currentDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-
-    for (const entry of entries) {
-      const fullPath = path.join(currentDir, entry.name);
-      if (entry.isDirectory()) {
-        if (!excluded.has(entry.name)) {
-          stack.push(fullPath);
-        }
-      } else if (entry.isFile() && entry.name.endsWith(".rs")) {
-        files.push(fullPath);
-      }
-    }
-  }
-
-  // Complete only when the stack was fully drained; hitting visited >= maxDirs means incomplete.
+  const collected = collectDirectoryMatches<string>(root, {
+    excludedDirs,
+    maxDirs,
+    collect: (entries, currentDir) =>
+      entries
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".rs"))
+        .map((entry) => path.join(currentDir, entry.name)),
+  });
   return {
-    found: files.length > 0,
-    complete: stack.length === 0,
-    visited,
-    files,
+    found: collected.found,
+    complete: collected.complete,
+    visited: collected.visited,
+    files: collected.matches,
   };
+}
+
+export function isRustSourceFileName(name: string): boolean {
+  return name.endsWith(".rs");
+}
+
+function editionString(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+function workspacePackageEdition(
+  toml: ParsedToml | null | undefined,
+): string | undefined {
+  if (!toml || toml.success !== true || !isObject(toml.data.workspace)) return undefined;
+  const workspace = toml.data.workspace as Record<string, unknown>;
+  if (!isObject(workspace.package)) return undefined;
+  return editionString((workspace.package as Record<string, unknown>).edition);
+}
+
+export function extractRustEditionFromCargoToml(
+  toml: ParsedToml | null | undefined,
+  workspaceRootToml?: ParsedToml | null,
+): string | undefined {
+  if (toml?.success === true && isObject(toml.data.package)) {
+    const pkg = toml.data.package as Record<string, unknown>;
+    const direct = editionString(pkg.edition);
+    if (direct) return direct;
+    if (isObject(pkg.edition) && (pkg.edition as Record<string, unknown>).workspace === true) {
+      return workspacePackageEdition(workspaceRootToml) ?? workspacePackageEdition(toml);
+    }
+  }
+  return workspacePackageEdition(toml) ?? workspacePackageEdition(workspaceRootToml);
+}
+
+export function extractEditionFromRustfmtConfigFile(
+  configPath: string | undefined,
+): string | undefined {
+  if (!configPath) return undefined;
+  const parsed = parseTomlFile(configPath);
+  if (parsed?.success !== true) return undefined;
+  return editionString(parsed.data.edition);
+}
+
+export function resolveRustEdition(ctx: {
+  edition?: string;
+  cargoToml?: ParsedToml | null;
+  workspaceRootToml?: ParsedToml | null;
+  rustfmtConfigPath?: string;
+}): string | undefined {
+  if (ctx.edition) return ctx.edition;
+  const fromCargo = extractRustEditionFromCargoToml(ctx.cargoToml, ctx.workspaceRootToml);
+  if (fromCargo) return fromCargo;
+  return extractEditionFromRustfmtConfigFile(ctx.rustfmtConfigPath);
 }
 
 /**
@@ -384,9 +389,14 @@ function detectRustSource(
  *
  * This performs no Cargo execution; it is pure filesystem inspection.
  */
-export function inspectRustProject(
+interface InspectRustInternalOptions extends InspectRustOptions {
+  allowTreeFallback: boolean;
+  scanSource: boolean;
+}
+
+function inspectRustProjectInternal(
   cwd: string = process.cwd(),
-  options: InspectRustOptions = {},
+  options: InspectRustInternalOptions = { allowTreeFallback: true, scanSource: true },
 ): RustProjectContext {
   const resolvedCwd = path.resolve(cwd);
   const dirs = collectParentDirs(resolvedCwd);
@@ -394,7 +404,7 @@ export function inspectRustProject(
 
   let manifest = findNearestManifest(dirs, resolvedCwd);
   let cargoFoundInTree = false;
-  if (!manifest.cargoTomlDir) {
+  if (!manifest.cargoTomlDir && options.allowTreeFallback) {
     // No Cargo.toml in cwd or its ancestors: fall back to searching the repository tree so a
     // Cargo project in a subdirectory (e.g. `backend/`) is still detected.
     const treeProjectDir = findCargoProjectInTree(resolvedCwd, noCargoLimit);
@@ -422,7 +432,16 @@ export function inspectRustProject(
   const rustfmtConfig = findConfigInDirs(configDirs, RUSTFMT_CONFIGS);
   const clippyConfig = findConfigInDirs(configDirs, CLIPPY_CONFIGS);
 
-  const sourceScan = detectRustSource(ws.dir, manifest.cargoTomlDir, resolvedCwd, noCargoLimit);
+  const sourceScan = options.scanSource
+    ? detectRustSource(ws.dir, manifest.cargoTomlDir, resolvedCwd, noCargoLimit)
+    : { found: false, complete: true, visited: 0, files: [] as string[] };
+
+  const rustfmtConfigPath = rustfmtConfig;
+  const edition = resolveRustEdition({
+    cargoToml: manifest.cargoToml,
+    workspaceRootToml,
+    rustfmtConfigPath,
+  });
 
   return {
     cwd: resolvedCwd,
@@ -436,6 +455,8 @@ export function inspectRustProject(
     toolchain,
     hasRustfmtConfig: Boolean(rustfmtConfig),
     rustfmtConfigDir: rustfmtConfig ? path.dirname(rustfmtConfig) : undefined,
+    rustfmtConfigPath,
+    edition,
     hasClippyConfig: Boolean(clippyConfig),
     clippyConfigDir: clippyConfig ? path.dirname(clippyConfig) : undefined,
     isWorkspace: ws.isWorkspace,
@@ -448,6 +469,51 @@ export function inspectRustProject(
       visited: sourceScan.visited,
     },
   };
+}
+
+export function inspectRustProject(
+  cwd: string = process.cwd(),
+  options: InspectRustOptions = {},
+): RustProjectContext {
+  return inspectRustProjectInternal(cwd, {
+    ...options,
+    allowTreeFallback: true,
+    scanSource: true,
+  });
+}
+
+export function inspectRustProjectAt(dir: string): RustProjectContext {
+  return inspectRustProjectInternal(dir, {
+    allowTreeFallback: false,
+    scanSource: false,
+  });
+}
+
+export const RUST_MANIFEST_FILE_NAMES: readonly string[] = ["Cargo.toml"];
+
+export const RUST_EXCLUDED_DIRS: readonly string[] = DEFAULT_EXCLUDED_DIRS;
+
+export const rustProjectInspector: LanguageProjectInspector<RustProjectContext> = {
+  language: "rust",
+  manifestFileNames: RUST_MANIFEST_FILE_NAMES,
+  excludedDirs: RUST_EXCLUDED_DIRS,
+  isSourceFile: isRustSourceFileName,
+  inspectProject: (rootDir) => inspectRustProjectAt(rootDir),
+  isWorkspaceRoot: (rootDir, inspection) =>
+    inspection.isWorkspace && inspection.workspaceRootDir === rootDir,
+  isMemberOfWorkspace: (memberDir, inspection, workspaceRootDir) =>
+    memberDir !== workspaceRootDir && inspection.workspaceRootDir === workspaceRootDir,
+  getWorkspaceRootDir: (_rootDir, inspection) => inspection.workspaceRootDir,
+  getWorkspaceMembers: (_rootDir, inspection) => inspection.workspaceMembers,
+  classifyProject: ({ inspection }) =>
+    Boolean(inspection.cargoTomlDir || inspection.isWorkspace),
+};
+
+export function discoverRustProjects(
+  rootDir: string,
+  options: DiscoverProjectsOptions = {},
+): ProjectDiscoveryResult<RustProjectContext>[] {
+  return discoverProjects(rootDir, rustProjectInspector, options);
 }
 
 /**

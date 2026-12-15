@@ -5,12 +5,11 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
-import { disabledCapabilities } from "@/autofix/capabilities";
+import { buildProjectContexts } from "@/autofix/context-builder";
 import { ExecutionEngine } from "@/autofix/engine";
 import { planExecution } from "@/autofix/planner/index";
 import { RustLanguageProvider } from "@/autofix/providers/rust";
 import { defaultRegistry } from "@/autofix/registry";
-import { inspectRustProject } from "@/rust-env";
 
 const originalCwd = process.cwd();
 
@@ -44,11 +43,30 @@ function cargoFetchSync(dir: string): { ok: boolean; error: string | null } {
   }
 }
 
-async function runCargoTasks(dir: string): Promise<{ errors: Error[]; lockfile: string | null }> {
+async function contextFor(dir: string) {
+  const contexts = await buildProjectContexts(dir);
+  return (
+    contexts.find((c) => c.cwd === path.resolve(dir)) ??
+    contexts.find((c) => c.rust?.hasManifest || c.rust?.hasProject) ??
+    contexts[0] ??
+    { cwd: dir }
+  );
+}
+
+async function planCargoTasks(dir: string) {
+  const contexts = await buildProjectContexts(dir);
   const adapter = new CargoAdapter();
-  const tasks = await adapter.plan({ cwd: dir }, "fix");
+  const tasks = [];
+  for (const ctx of contexts) {
+    tasks.push(...(await adapter.plan(ctx)));
+  }
+  return tasks;
+}
+
+async function runCargoTasks(dir: string): Promise<{ errors: Error[]; lockfile: string | null }> {
+  const tasks = await planCargoTasks(dir);
   const engine = new ExecutionEngine();
-  const errors = await new RustLanguageProvider().run({ cwd: dir }, tasks, engine);
+  const errors = await new RustLanguageProvider().run(await contextFor(dir), tasks, engine);
   return { errors, lockfile: readLockfile(dir) };
 }
 
@@ -160,8 +178,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo fetch`)", () =
       expect(cargoFetchSync(aDir).ok).toBe(true);
       expect(cargoFetchSync(bDir).ok).toBe(true);
 
-      const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: root }, "fix");
+      const tasks = await planCargoTasks(root);
       expect(tasks.map((t) => t.cwd).sort()).toEqual([aDir, bDir]);
       // Unique task ids: the planner must not dedupe the two projects into one.
       expect(tasks.map((t) => t.id).sort()).toEqual([`cargo-fetch:${aDir}`, `cargo-fetch:${bDir}`]);
@@ -195,8 +212,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo fetch`)", () =
       expect(cargoFetchSync(root).ok).toBe(true);
       expect(cargoFetchSync(path.join(root, "tools")).ok).toBe(true);
 
-      const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: root }, "fix");
+      const tasks = await planCargoTasks(root);
       expect(tasks.map((t) => t.cwd).sort()).toEqual([path.join(root, "tools"), root].sort());
       expect(tasks.map((t) => t.id).sort()).toEqual([
         `cargo-fetch:${root}`,
@@ -235,8 +251,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo fetch`)", () =
       expect(cargoFetchSync(root).ok).toBe(true);
       expect(cargoFetchSync(standaloneDir).ok).toBe(true);
 
-      const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: root }, "fix");
+      const tasks = await planCargoTasks(root);
       expect(tasks.map((t) => t.cwd).sort()).toEqual([root, standaloneDir]);
       expect(tasks.map((t) => t.id).sort()).toEqual([
         `cargo-fetch:${root}`,
@@ -265,8 +280,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo fetch`)", () =
       );
       expect(cargoFetchSync(wsDir).ok).toBe(true);
 
-      const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: memberDir }, "fix");
+      const tasks = await planCargoTasks(memberDir);
       expect(tasks).toHaveLength(1);
       expect(tasks[0].cwd).toBe(wsDir);
       expect(tasks[0].args).toEqual(["fetch"]);
@@ -289,8 +303,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo fetch`)", () =
       expect(readLockfile(dir)).not.toBeNull();
       // Break the manifest; lockfile still exists so Autofix still plans a task.
       fs.writeFileSync(path.join(dir, "Cargo.toml"), "[[invalid toml\n", "utf8");
-      const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      const tasks = await planCargoTasks(dir);
       expect(tasks).toHaveLength(1);
       const engine = new ExecutionEngine();
       const errors = await new RustLanguageProvider().run({ cwd: dir }, tasks, engine);
@@ -353,8 +366,7 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo fetch`)", () =
         '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2021"\n',
       );
 
-      const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: memberDir }, "fix");
+      const tasks = await planCargoTasks(memberDir);
       expect(tasks).toHaveLength(0);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
@@ -374,23 +386,8 @@ describe.skipIf(!CARGO_AVAILABLE)("Cargo integration (real `cargo fetch`)", () =
       expect(readLockfile(dir)).toBeNull();
 
       // Plan the full Rust pipeline (cargo + rustfmt + clippy) and run the provider lifecycle.
-      const ctx = inspectRustProject(dir);
-      const plan = await planExecution(
-        defaultRegistry,
-        {
-          cwd: dir,
-          rust: {
-            hasSource: true,
-            hasProject: true,
-            isWorkspace: false,
-            inspection: ctx,
-            hasManifest: false,
-            hasWorkspace: false,
-            capabilities: disabledCapabilities(),
-          },
-        },
-        "fix",
-      );
+      const contexts = await buildProjectContexts(dir);
+      const plan = await planExecution(defaultRegistry, contexts[0]);
       const engine = new ExecutionEngine();
       const errors = await new RustLanguageProvider().run({ cwd: dir }, plan.tasks, engine);
 

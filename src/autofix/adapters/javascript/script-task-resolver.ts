@@ -1,4 +1,4 @@
-import type { ExecutionMode, Capability } from "@/autofix/types";
+import type { Capability } from "@/autofix/types";
 
 export interface ScriptMapping {
   capability: Capability;
@@ -118,8 +118,8 @@ function appendIndependentFixTasks(
 
 export function resolveFixScriptTasks(scripts: Record<string, string>): ScriptMapping[] {
   const fixScript = scripts.fix ? "fix" : scripts["check:fix"] ? "check:fix" : undefined;
-  const formatScript = resolveFormatScript(scripts, "fix");
-  const lintScript = resolveLintScript(scripts, "fix");
+  const formatScript = resolveFormatScript(scripts);
+  const lintScript = resolveLintScript(scripts);
 
   if (!fixScript) {
     return resolveFixlessTasks(formatScript, lintScript, scripts);
@@ -131,9 +131,6 @@ export function resolveFixScriptTasks(scripts: Record<string, string>): ScriptMa
   return mappings;
 }
 
-export function resolveScriptTasks(
-  scripts: Record<string, string>,
-  _mode: ExecutionMode,
-): ScriptMapping[] {
+export function resolveScriptTasks(scripts: Record<string, string>): ScriptMapping[] {
   return resolveFixScriptTasks(scripts);
 }

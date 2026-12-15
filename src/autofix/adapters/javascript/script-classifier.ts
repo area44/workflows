@@ -469,31 +469,13 @@ export function resolveFormatCheckCandidate(scripts: Record<string, string>): st
   return undefined;
 }
 
-export function resolveFormatScript(
-  scripts: Record<string, string>,
-  mode: "fix" | "check",
-): string | undefined {
-  if (mode === "fix") {
-    return resolveFormatFixCandidate(scripts);
-  }
-  return resolveFormatCheckCandidate(scripts);
+export function resolveFormatScript(scripts: Record<string, string>): string | undefined {
+  return resolveFormatFixCandidate(scripts);
 }
 
-export function resolveLintScript(
-  scripts: Record<string, string>,
-  mode: "fix" | "check",
-): string | undefined {
-  if (mode === "fix") {
-    if (scripts["lint:fix"]) return "lint:fix";
-    if (scripts["lint:write"]) return "lint:write";
-    return undefined;
-  }
-  if (scripts["lint:check"] && classifyScript(scripts["lint:check"], scripts) === "read-only") {
-    return "lint:check";
-  }
-  if (scripts.lint && classifyScript(scripts.lint, scripts) === "read-only") {
-    return "lint";
-  }
+export function resolveLintScript(scripts: Record<string, string>): string | undefined {
+  if (scripts["lint:fix"]) return "lint:fix";
+  if (scripts["lint:write"]) return "lint:write";
   return undefined;
 }
 

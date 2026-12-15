@@ -1,7 +1,6 @@
 import type { AutofixRegistry } from "@/autofix/registry";
 import type {
   Capability,
-  ExecutionMode,
   ExecutionTask,
   LanguageCapabilities,
   ProjectContext,
@@ -137,11 +136,35 @@ function adapterCapabilitiesEnabled(
   return adapter.capabilities.some((cap) => capabilityEnabled(cap, langCaps));
 }
 
+function capabilityReason(
+  cap: Capability,
+  langCaps: LanguageCapabilities | undefined,
+): string | undefined {
+  if (!langCaps) return undefined;
+  switch (cap) {
+    case "dependency":
+      return langCaps.dependency.reason;
+    case "format":
+      return langCaps.format.reason;
+    case "lint":
+      return langCaps.lint.reason;
+    default:
+      return undefined;
+  }
+}
+
+function disabledCapabilityReason(
+  cap: Capability,
+  langCaps: LanguageCapabilities | undefined,
+): string {
+  const reason = capabilityReason(cap, langCaps);
+  return reason ? `capability ${cap} disabled (${reason})` : `capability ${cap} disabled`;
+}
+
 export async function processCandidateTools(
   candidateTools: CandidateTool[],
   coveredCapabilitiesByScope: Map<string, Set<Capability>>,
   context: ProjectContext,
-  mode: ExecutionMode,
   selectedTools: ToolRecord[],
   skippedTools: Array<{ id: string; name: string; reason: string; providerId?: string }>,
   tasks: ExecutionTask[],
@@ -160,7 +183,11 @@ export async function processCandidateTools(
       skippedTools.push({
         id: adapter.id,
         name: adapter.name,
-        reason: `capability ${disabledCaps} disabled`,
+        reason: `capability ${disabledCaps} disabled${
+          langCaps
+            ? ` (${Array.from(new Set(disabledCaps.split(", ").map((cap) => capabilityReason(cap as Capability, langCaps)).filter(Boolean))).join("; ")})`
+            : ""
+        }`,
         providerId: candidate.providerId,
       });
       continue;
@@ -170,7 +197,7 @@ export async function processCandidateTools(
       coveredCapabilitiesByScope,
       candidate.scope,
     );
-    const plannedTasks = await adapter.plan(context, mode);
+    const plannedTasks = await adapter.plan(context);
 
     if (plannedTasks.length === 0) {
       // Adapter detected and eligible but produced no tasks.
@@ -193,7 +220,7 @@ export async function processCandidateTools(
 
     if (kept.length === 0) {
       const skippedReasons = capabilitySkipped
-        .map((t) => `capability ${t.capability} disabled`)
+        .map((t) => disabledCapabilityReason(t.capability, langCaps))
         .concat(skipped.map((t) => `capability ${t.capability} covered by higher priority tool`));
       skippedTools.push({
         id: adapter.id,
@@ -227,8 +254,8 @@ export async function processCandidateTools(
     if (skipped.length > 0 || capabilitySkipped.length > 0) {
       const skippedReasons: string[] = [];
       if (capabilitySkipped.length > 0) {
-        const caps = Array.from(new Set(capabilitySkipped.map((t) => t.capability))).join(", ");
-        skippedReasons.push(`capability ${caps} disabled`);
+        const caps = Array.from(new Set(capabilitySkipped.map((t) => disabledCapabilityReason(t.capability, langCaps)))).join(", ");
+        skippedReasons.push(caps);
       }
       if (skipped.length > 0) {
         const skippedCaps = Array.from(new Set(skipped.map((t) => t.capability))).join(", ");
@@ -248,7 +275,6 @@ export async function processStandaloneAdapters(
   registry: AutofixRegistry,
   coveredCapabilitiesByScope: Map<string, Set<Capability>>,
   context: ProjectContext,
-  mode: ExecutionMode,
   selectedTools: ToolRecord[],
   skippedTools: Array<{ id: string; name: string; reason: string; providerId?: string }>,
   tasks: ExecutionTask[],
@@ -268,7 +294,6 @@ export async function processStandaloneAdapters(
     candidateTools,
     coveredCapabilitiesByScope,
     context,
-    mode,
     selectedTools,
     skippedTools,
     tasks,

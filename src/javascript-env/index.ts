@@ -31,6 +31,10 @@ export {
   inspectJsProjectEnvironment,
   hasJsSource,
   hasJsWorkspace,
+  isJsSourceFileName,
+  jsProjectInspector,
+  discoverJsProjects,
+  JS_EXCLUDED_DIRS,
   JS_SOURCE_EXTENSIONS,
   DEFAULT_NO_PROJECT_SCAN_DIRS,
 } from "./project-inspector";

@@ -25,9 +25,18 @@ export {
 
 export {
   inspectRustProject,
+  inspectRustProjectAt,
   findAllCargoProjectsInTree,
   hasRustSource,
   hasRustProject,
+  isRustSourceFileName,
+  rustProjectInspector,
+  discoverRustProjects,
+  extractRustEditionFromCargoToml,
+  extractEditionFromRustfmtConfigFile,
+  resolveRustEdition,
+  RUST_MANIFEST_FILE_NAMES,
+  RUST_EXCLUDED_DIRS,
   DEFAULT_MAX_SCAN_DIRS,
   DEFAULT_NO_CARGO_SCAN_DIRS,
   type InspectRustOptions,
