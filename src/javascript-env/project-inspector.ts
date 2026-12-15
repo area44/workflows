@@ -249,6 +249,7 @@ export const jsProjectInspector: LanguageProjectInspector<JsProjectEnvironment> 
     if (!rel || rel.startsWith("..")) return false;
     return isDirectoryMatchedByGlobs(rel, patterns);
   },
+  getWorkspaceRootDir: (rootDir) => resolveJsWorkspaceRoot(rootDir),
   classifyProject: ({ inspection }) =>
     Boolean(inspection.hasPackageJson && !inspection.packageJsonError),
 };
@@ -257,5 +258,8 @@ export function discoverJsProjects(
   rootDir: string,
   options: DiscoverProjectsOptions = {},
 ): ProjectDiscoveryResult<JsProjectEnvironment>[] {
-  return discoverProjects(rootDir, jsProjectInspector, options);
+  const resolved = path.resolve(rootDir);
+  const workspaceRoot = resolveJsWorkspaceRoot(resolved);
+  const scanRoot = workspaceRoot ?? resolved;
+  return discoverProjects(scanRoot, jsProjectInspector, options);
 }

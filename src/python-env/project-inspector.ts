@@ -72,11 +72,7 @@ export const pythonProjectInspector: LanguageProjectInspector<PythonProjectConte
     if (hasSource) return true;
     if (inspection.workspaceRootDir) return true;
     if (inspection.projectDir !== rootDir) return false;
-    if (
-      inspection.hasRequirementsTxt ||
-      inspection.hasSetupPy ||
-      inspection.hasSetupCfg
-    ) {
+    if (inspection.hasRequirementsTxt || inspection.hasSetupPy || inspection.hasSetupCfg) {
       return true;
     }
     const toml = inspection.pyprojectToml;

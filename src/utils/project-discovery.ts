@@ -83,26 +83,37 @@ interface ManifestEntry<TInspection> {
   inspection: TInspection;
 }
 
-function collectManifestEntries<TInspection>(
-  rootDir: string,
+export function discoverProjects<TInspection>(
+  rootDirInput: string,
   inspector: LanguageProjectInspector<TInspection>,
-  maxDirs: number,
-): { entries: ManifestEntry<TInspection>[]; scanComplete: boolean } {
+  options: DiscoverProjectsOptions = {},
+): ProjectDiscoveryResult<TInspection>[] {
+  const rootDir = path.resolve(rootDirInput);
+  const maxDirs = options.maxDirs ?? DEFAULT_MAX_DIRS;
+
+  type CombinedMatch = { kind: "manifest"; path: string } | { kind: "source"; path: string };
   const manifestNames = new Set(inspector.manifestFileNames);
-  const collected = collectDirectoryMatches<string>(rootDir, {
+  const collected = collectDirectoryMatches<CombinedMatch>(rootDir, {
     excludedDirs: inspector.excludedDirs,
     maxDirs,
-    collect: (entries, currentDir) =>
-      entries
-        .filter((entry) => entry.isFile() && manifestNames.has(entry.name))
-        .map((entry) => path.join(currentDir, entry.name)),
+    collect: (entries, currentDir) => {
+      const out: CombinedMatch[] = [];
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const fullPath = path.join(currentDir, entry.name);
+        if (manifestNames.has(entry.name)) out.push({ kind: "manifest", path: fullPath });
+        else if (inspector.isSourceFile(entry.name)) out.push({ kind: "source", path: fullPath });
+      }
+      return out;
+    },
   });
 
   const byDir = new Map<string, string[]>();
-  for (const manifestPath of collected.matches) {
-    const dir = path.dirname(manifestPath);
+  for (const match of collected.matches) {
+    if (match.kind !== "manifest") continue;
+    const dir = path.dirname(match.path);
     const list = byDir.get(dir) ?? [];
-    list.push(manifestPath);
+    list.push(match.path);
     byDir.set(dir, list);
   }
 
@@ -114,52 +125,17 @@ function collectManifestEntries<TInspection>(
       inspection: inspector.inspectProject(dir),
     }));
 
-  return { entries, scanComplete: collected.complete };
-}
+  const allSourceFiles = collected.matches
+    .filter((m): m is { kind: "source"; path: string } => m.kind === "source")
+    .map((m) => m.path)
+    .sort();
 
-function collectSourceFiles<TInspection>(
-  rootDir: string,
-  inspector: LanguageProjectInspector<TInspection>,
-  maxDirs: number,
-): { files: string[]; result: ScanResult } {
-  const collected = collectDirectoryMatches<string>(rootDir, {
-    excludedDirs: inspector.excludedDirs,
-    maxDirs,
-    collect: (entries, currentDir) =>
-      entries
-        .filter((entry) => entry.isFile() && inspector.isSourceFile(entry.name))
-        .map((entry) => path.join(currentDir, entry.name)),
-  });
-  const files = [...collected.matches].sort();
-  return {
-    files,
-    result: {
-      found: files.length > 0,
-      complete: collected.complete,
-      visited: collected.visited,
-    },
+  const sourceScan = {
+    found: allSourceFiles.length > 0,
+    complete: collected.complete,
+    visited: collected.visited,
   };
-}
-
-export function discoverProjects<TInspection>(
-  rootDirInput: string,
-  inspector: LanguageProjectInspector<TInspection>,
-  options: DiscoverProjectsOptions = {},
-): ProjectDiscoveryResult<TInspection>[] {
-  const rootDir = path.resolve(rootDirInput);
-  const maxDirs = options.maxDirs ?? DEFAULT_MAX_DIRS;
-
-  const { entries, scanComplete: manifestScanComplete } = collectManifestEntries(
-    rootDir,
-    inspector,
-    maxDirs,
-  );
-  const { files: allSourceFiles, result: sourceScan } = collectSourceFiles(
-    rootDir,
-    inspector,
-    maxDirs,
-  );
-  const scanComplete = manifestScanComplete && sourceScan.complete;
+  const scanComplete = collected.complete;
 
   const wsRootEntries = entries.filter((entry) =>
     inspector.isWorkspaceRoot?.(entry.dir, entry.inspection),

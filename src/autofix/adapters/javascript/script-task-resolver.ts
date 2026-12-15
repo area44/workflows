@@ -63,7 +63,9 @@ function createFixScriptMappings(
   if (isFull) {
     return [{ capability: "autofix", scriptName: fixScript }];
   }
-  return [{ capability: "typecheck", capabilities: [], scriptName: fixScript }];
+  // Unverified fix script: do not create a task (never fall back to "typecheck"
+  // to execute an unproven command).
+  return [];
 }
 
 function createFallbackFormatMapping(
