@@ -83,59 +83,42 @@ interface ManifestEntry<TInspection> {
   inspection: TInspection;
 }
 
-export function discoverProjects<TInspection>(
+/**
+ * Classify a single language's projects from pre-collected manifest paths and source files.
+ * Shared by both single-language and repository-wide discovery so the traversal can be reused.
+ */
+export function discoverLanguageProjects<TInspection>(
   rootDirInput: string,
   inspector: LanguageProjectInspector<TInspection>,
-  options: DiscoverProjectsOptions = {},
+  manifestPaths: string[],
+  sourceFiles: string[],
+  scanComplete: boolean,
+  visited: number,
 ): ProjectDiscoveryResult<TInspection>[] {
   const rootDir = path.resolve(rootDirInput);
-  const maxDirs = options.maxDirs ?? DEFAULT_MAX_DIRS;
-
-  type CombinedMatch = { kind: "manifest"; path: string } | { kind: "source"; path: string };
-  const manifestNames = new Set(inspector.manifestFileNames);
-  const collected = collectDirectoryMatches<CombinedMatch>(rootDir, {
-    excludedDirs: inspector.excludedDirs,
-    maxDirs,
-    collect: (entries, currentDir) => {
-      const out: CombinedMatch[] = [];
-      for (const entry of entries) {
-        if (!entry.isFile()) continue;
-        const fullPath = path.join(currentDir, entry.name);
-        if (manifestNames.has(entry.name)) out.push({ kind: "manifest", path: fullPath });
-        else if (inspector.isSourceFile(entry.name)) out.push({ kind: "source", path: fullPath });
-      }
-      return out;
-    },
-  });
+  const allSourceFiles = [...sourceFiles].sort();
 
   const byDir = new Map<string, string[]>();
-  for (const match of collected.matches) {
-    if (match.kind !== "manifest") continue;
-    const dir = path.dirname(match.path);
+  for (const manifestPath of manifestPaths) {
+    const dir = path.dirname(manifestPath);
     const list = byDir.get(dir) ?? [];
-    list.push(match.path);
+    list.push(manifestPath);
     byDir.set(dir, list);
   }
 
   const entries = [...byDir.entries()]
     .sort(([a], [b]) => sortRoots(a, b))
-    .map(([dir, manifestPaths]) => ({
+    .map(([dir, paths]) => ({
       dir,
-      manifestPaths: [...manifestPaths].sort(),
+      manifestPaths: [...paths].sort(),
       inspection: inspector.inspectProject(dir),
     }));
 
-  const allSourceFiles = collected.matches
-    .filter((m): m is { kind: "source"; path: string } => m.kind === "source")
-    .map((m) => m.path)
-    .sort();
-
   const sourceScan = {
     found: allSourceFiles.length > 0,
-    complete: collected.complete,
-    visited: collected.visited,
+    complete: scanComplete,
+    visited,
   };
-  const scanComplete = collected.complete;
 
   const wsRootEntries = entries.filter((entry) =>
     inspector.isWorkspaceRoot?.(entry.dir, entry.inspection),
@@ -206,10 +189,10 @@ export function discoverProjects<TInspection>(
       assignedSourceDirs.add(file);
     }
 
-    const manifestPaths = groupEntries
+    const groupManifestPaths = groupEntries
       .flatMap((entry) => entry.manifestPaths)
       .sort((a, b) => a.localeCompare(b));
-    const hasManifest = manifestPaths.length > 0;
+    const hasManifest = groupManifestPaths.length > 0;
     const hasSource = groupSourceFiles.length > 0;
     const memberDirs = groupEntries
       .map((entry) => entry.dir)
@@ -223,12 +206,12 @@ export function discoverProjects<TInspection>(
         hasManifest,
         hasSource,
         sourceFiles: groupSourceFiles,
-        manifestPaths,
+        manifestPaths: groupManifestPaths,
       }) ?? hasManifest;
 
     results.push({
       rootDir: groupRoot,
-      manifestPaths,
+      manifestPaths: groupManifestPaths,
       hasManifest,
       hasProject: classify,
       hasSource,
@@ -303,6 +286,168 @@ export function discoverProjects<TInspection>(
   }
 
   return results.sort((a, b) => sortRoots(a.rootDir, b.rootDir));
+}
+
+export function discoverProjects<TInspection>(
+  rootDirInput: string,
+  inspector: LanguageProjectInspector<TInspection>,
+  options: DiscoverProjectsOptions = {},
+): ProjectDiscoveryResult<TInspection>[] {
+  const rootDir = path.resolve(rootDirInput);
+  const maxDirs = options.maxDirs ?? DEFAULT_MAX_DIRS;
+
+  const manifestNames = new Set(inspector.manifestFileNames);
+  const collected = collectDirectoryMatches<{ kind: "manifest" | "source"; path: string }>(
+    rootDir,
+    {
+      excludedDirs: inspector.excludedDirs,
+      maxDirs,
+      collect: (entries, currentDir) => {
+        const out: { kind: "manifest" | "source"; path: string }[] = [];
+        for (const entry of entries) {
+          if (!entry.isFile()) continue;
+          const fullPath = path.join(currentDir, entry.name);
+          if (manifestNames.has(entry.name)) out.push({ kind: "manifest", path: fullPath });
+          else if (inspector.isSourceFile(entry.name)) out.push({ kind: "source", path: fullPath });
+        }
+        return out;
+      },
+    },
+  );
+
+  const manifestPaths = collected.matches.filter((m) => m.kind === "manifest").map((m) => m.path);
+  const sourceFiles = collected.matches.filter((m) => m.kind === "source").map((m) => m.path);
+
+  return discoverLanguageProjects(
+    rootDir,
+    inspector,
+    manifestPaths,
+    sourceFiles,
+    collected.complete,
+    collected.visited,
+  );
+}
+
+type LanguageInspectors = {
+  javascript: LanguageProjectInspector<any>;
+  python: LanguageProjectInspector<any>;
+  rust: LanguageProjectInspector<any>;
+};
+
+interface RepositoryDiscoverySnapshot {
+  javascript: { manifests: string[]; sources: string[] };
+  python: { manifests: string[]; sources: string[] };
+  rust: { manifests: string[]; sources: string[] };
+  complete: boolean;
+  visited: number;
+}
+
+export function scanRepository(
+  rootDirInput: string,
+  inspectors: LanguageInspectors,
+  options: DiscoverProjectsOptions = {},
+): RepositoryDiscoverySnapshot {
+  const rootDir = path.resolve(rootDirInput);
+  const maxDirs = options.maxDirs ?? DEFAULT_MAX_DIRS;
+
+  const allInspectors = [inspectors.javascript, inspectors.python, inspectors.rust];
+  const manifestNameToLang = new Map<string, string>();
+  for (const insp of allInspectors) {
+    for (const name of insp.manifestFileNames) {
+      manifestNameToLang.set(name, insp.language);
+    }
+  }
+
+  const collected = collectDirectoryMatches<{
+    lang: string;
+    kind: "manifest" | "source";
+    path: string;
+  }>(rootDir, {
+    excludedDirs: Array.from(new Set(allInspectors.flatMap((i) => [...i.excludedDirs]))),
+    maxDirs,
+    collect: (entries, currentDir) => {
+      const out: { lang: string; kind: "manifest" | "source"; path: string }[] = [];
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const fullPath = path.join(currentDir, entry.name);
+        const lang = manifestNameToLang.get(entry.name);
+        if (lang) {
+          out.push({ lang, kind: "manifest", path: fullPath });
+        } else {
+          for (const insp of allInspectors) {
+            if (insp.isSourceFile(entry.name)) {
+              out.push({ lang: insp.language, kind: "source", path: fullPath });
+              break;
+            }
+          }
+        }
+      }
+      return out;
+    },
+  });
+
+  const result: RepositoryDiscoverySnapshot = {
+    javascript: { manifests: [], sources: [] },
+    python: { manifests: [], sources: [] },
+    rust: { manifests: [], sources: [] },
+    complete: collected.complete,
+    visited: collected.visited,
+  };
+
+  for (const match of collected.matches) {
+    const bucket =
+      result[
+        match.lang as keyof Pick<RepositoryDiscoverySnapshot, "javascript" | "python" | "rust">
+      ];
+    if (!bucket) continue;
+    if (match.kind === "manifest") bucket.manifests.push(match.path);
+    else bucket.sources.push(match.path);
+  }
+  result.javascript.sources.sort();
+  result.python.sources.sort();
+  result.rust.sources.sort();
+
+  return result;
+}
+
+export function discoverRepositoryProjects(
+  rootDirInput: string,
+  inspectors: LanguageInspectors,
+  options: DiscoverProjectsOptions = {},
+): {
+  javascript: ProjectDiscoveryResult<any>[];
+  python: ProjectDiscoveryResult<any>[];
+  rust: ProjectDiscoveryResult<any>[];
+} {
+  const rootDir = path.resolve(rootDirInput);
+  const snapshot = scanRepository(rootDir, inspectors, options);
+
+  return {
+    javascript: discoverLanguageProjects(
+      rootDir,
+      inspectors.javascript,
+      snapshot.javascript.manifests,
+      snapshot.javascript.sources,
+      snapshot.complete,
+      snapshot.visited,
+    ),
+    python: discoverLanguageProjects(
+      rootDir,
+      inspectors.python,
+      snapshot.python.manifests,
+      snapshot.python.sources,
+      snapshot.complete,
+      snapshot.visited,
+    ),
+    rust: discoverLanguageProjects(
+      rootDir,
+      inspectors.rust,
+      snapshot.rust.manifests,
+      snapshot.rust.sources,
+      snapshot.complete,
+      snapshot.visited,
+    ),
+  };
 }
 
 export function enumerateLogicalProjectRoots<TInspection>(

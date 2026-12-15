@@ -11,13 +11,15 @@ import {
 } from "@/autofix/capabilities";
 import { resolveJsPm } from "@/autofix/providers/javascript";
 import {
-  discoverJsProjects,
   hasJsWorkspace,
   inspectJsProjectEnvironment,
   type SupportedPackageManager,
 } from "@/javascript-env";
-import { discoverPythonProjects, detectPythonPackageManagerFromContext } from "@/python-env";
-import { discoverRustProjects } from "@/rust-env";
+import { jsProjectInspector } from "@/javascript-env/project-inspector";
+import { detectPythonPackageManagerFromContext } from "@/python-env";
+import { pythonProjectInspector } from "@/python-env/project-inspector";
+import { rustProjectInspector } from "@/rust-env/project-inspector";
+import { discoverRepositoryProjects } from "@/utils/project-discovery";
 
 function sortRootDirs(roots: string[]): string[] {
   return [...roots].sort((a, b) => {
@@ -42,9 +44,15 @@ export async function buildProjectContexts(
 ): Promise<ProjectContext[]> {
   const cwd = path.resolve(cwdInput);
 
-  const jsResults = discoverJsProjects(cwd);
-  const pyResults = discoverPythonProjects(cwd);
-  const rustResults = discoverRustProjects(cwd);
+  const repositoryDiscovery = discoverRepositoryProjects(cwd, {
+    javascript: jsProjectInspector,
+    python: pythonProjectInspector,
+    rust: rustProjectInspector,
+  });
+
+  const jsResults = repositoryDiscovery.javascript;
+  const pyResults = repositoryDiscovery.python;
+  const rustResults = repositoryDiscovery.rust;
 
   const jsByRoot = new Map(jsResults.map((result) => [result.rootDir, result]));
   const pyByRoot = new Map(pyResults.map((result) => [result.rootDir, result]));
