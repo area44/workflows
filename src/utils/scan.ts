@@ -48,6 +48,7 @@ function traverseDirectory(
   const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
   let head = 0;
   let visited = 0;
+  let incomplete = false;
 
   while (head < queue.length) {
     if (visited >= options.maxDirs) {
@@ -60,6 +61,9 @@ function traverseDirectory(
     try {
       entries = fs.readdirSync(currentDir, { withFileTypes: true });
     } catch {
+      // Unreadable directory: mark scan incomplete (absence is best-effort) but
+      // continue exploring the remaining queued branches.
+      incomplete = true;
       continue;
     }
     entries.sort((a, b) => a.name.localeCompare(b.name));
@@ -85,7 +89,7 @@ function traverseDirectory(
     }
   }
 
-  return { complete: true, visited, stopped: false };
+  return { complete: head >= queue.length && !incomplete, visited, stopped: false };
 }
 
 export function scanDirectory(root: string, options: ScanOptions): ScanResult {

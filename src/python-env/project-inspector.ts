@@ -75,8 +75,7 @@ export const pythonProjectInspector: LanguageProjectInspector<PythonProjectConte
     if (
       inspection.hasRequirementsTxt ||
       inspection.hasSetupPy ||
-      inspection.hasSetupCfg ||
-      inspection.hasUvLock
+      inspection.hasSetupCfg
     ) {
       return true;
     }

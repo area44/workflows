@@ -69,21 +69,17 @@ function createFixScriptMappings(
 function createFallbackFormatMapping(
   formatScript: string,
   scripts: Record<string, string>,
-): ScriptMapping {
+): ScriptMapping | undefined {
   const isVerified = hasVerifiedFormattingCommand(scripts[formatScript], scripts);
-  return isVerified
-    ? { capability: "format", scriptName: formatScript }
-    : { capability: "typecheck", capabilities: [], scriptName: formatScript };
+  return isVerified ? { capability: "format", scriptName: formatScript } : undefined;
 }
 
 function createFallbackLintMapping(
   lintScript: string,
   scripts: Record<string, string>,
-): ScriptMapping {
+): ScriptMapping | undefined {
   const isVerified = hasVerifiedLintingCommand(scripts[lintScript], scripts);
-  return isVerified
-    ? { capability: "lint", scriptName: lintScript }
-    : { capability: "typecheck", capabilities: [], scriptName: lintScript };
+  return isVerified ? { capability: "lint", scriptName: lintScript } : undefined;
 }
 
 function resolveFixlessTasks(
@@ -93,10 +89,12 @@ function resolveFixlessTasks(
 ): ScriptMapping[] {
   const fallback: ScriptMapping[] = [];
   if (formatScript) {
-    fallback.push(createFallbackFormatMapping(formatScript, scripts));
+    const mapping = createFallbackFormatMapping(formatScript, scripts);
+    if (mapping) fallback.push(mapping);
   }
   if (lintScript) {
-    fallback.push(createFallbackLintMapping(lintScript, scripts));
+    const mapping = createFallbackLintMapping(lintScript, scripts);
+    if (mapping) fallback.push(mapping);
   }
   return fallback;
 }
@@ -109,10 +107,12 @@ function appendIndependentFixTasks(
   lintScript: string | undefined,
 ): void {
   if (formatScript && shouldIncludeFormatWithFix(scripts, fixScript, formatScript)) {
-    mappings.push(createFallbackFormatMapping(formatScript, scripts));
+    const mapping = createFallbackFormatMapping(formatScript, scripts);
+    if (mapping) mappings.push(mapping);
   }
   if (lintScript && shouldIncludeLintWithFix(scripts, fixScript, lintScript)) {
-    mappings.push(createFallbackLintMapping(lintScript, scripts));
+    const mapping = createFallbackLintMapping(lintScript, scripts);
+    if (mapping) mappings.push(mapping);
   }
 }
 

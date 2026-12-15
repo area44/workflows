@@ -213,6 +213,27 @@ function jsWorkspacePatterns(pkg: JsPackageManifest | undefined): string[] {
   return [];
 }
 
+export function resolveJsWorkspaceRoot(startDir: string): string | undefined {
+  const resolvedStart = path.resolve(startDir);
+  let current = path.dirname(resolvedStart);
+  while (current && current !== path.dirname(current)) {
+    try {
+      const env = inspectJsProjectEnvironment(current);
+      if (env.hasPackageJson && hasJsWorkspace(env.packageJson)) {
+        const patterns = jsWorkspacePatterns(env.packageJson);
+        const rel = path.relative(current, resolvedStart);
+        if (rel && !rel.startsWith("..") && isDirectoryMatchedByGlobs(rel, patterns)) {
+          return current;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    current = path.dirname(current);
+  }
+  return undefined;
+}
+
 export const jsProjectInspector: LanguageProjectInspector<JsProjectEnvironment> = {
   language: "javascript",
   manifestFileNames: ["package.json"],
