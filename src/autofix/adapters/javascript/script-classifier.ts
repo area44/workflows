@@ -336,10 +336,10 @@ function hasVerifiedFormattingCommand(
   activePath: Set<string> = new Set(),
 ): boolean {
   const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError) {
+  if (hasSyntaxError || invocations.length === 0) {
     return false;
   }
-  return invocations.some((tokens) => {
+  return invocations.every((tokens) => {
     const target = extractDelegatedTarget(tokens);
     if (target) {
       if (activePath.has(target)) return false;
@@ -371,10 +371,10 @@ function hasVerifiedLintingCommand(
   activePath: Set<string> = new Set(),
 ): boolean {
   const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError) {
+  if (hasSyntaxError || invocations.length === 0) {
     return false;
   }
-  return invocations.some((tokens) => {
+  return invocations.every((tokens) => {
     const target = extractDelegatedTarget(tokens);
     if (target) {
       if (activePath.has(target)) return false;
@@ -403,10 +403,10 @@ function hasVerifiedFullCheckCommand(
   activePath: Set<string> = new Set(),
 ): boolean {
   const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError) {
+  if (hasSyntaxError || invocations.length === 0) {
     return false;
   }
-  return invocations.some((tokens) => {
+  return invocations.every((tokens) => {
     const target = extractDelegatedTarget(tokens);
     if (target) {
       if (activePath.has(target)) return false;
@@ -474,8 +474,12 @@ export function resolveFormatScript(scripts: Record<string, string>): string | u
 }
 
 export function resolveLintScript(scripts: Record<string, string>): string | undefined {
-  if (scripts["lint:fix"]) return "lint:fix";
-  if (scripts["lint:write"]) return "lint:write";
+  const candidates = ["lint:fix", "lint:write"];
+  for (const name of candidates) {
+    if (scripts[name] && hasVerifiedLintingCommand(scripts[name], scripts)) {
+      return name;
+    }
+  }
   return undefined;
 }
 
