@@ -39,6 +39,7 @@ export async function resolveVitePlusState(context: {
 function vitePlusDetect(state: VitePlusState, context: ProjectContext): AdapterDetectionResult {
   const { hasDep, hasConfig, hasVpScript, hasExec } = state;
   const hasSource = Boolean(context.javascript?.hasSource);
+  const hasManifest = Boolean(context.javascript?.env?.hasPackageJson);
 
   if (hasDep) {
     return {
@@ -51,24 +52,14 @@ function vitePlusDetect(state: VitePlusState, context: ProjectContext): AdapterD
     };
   }
 
-  if (hasConfig && hasVpScript) {
-    if (hasExec) {
-      return {
-        detected: true,
-        reason: "Vite+ configuration detected and executable available",
-        hasConfig: true,
-        hasDependency: false,
-        isExecutableAvailable: true,
-        isEligible: true,
-      };
-    }
+  if (hasConfig && hasVpScript && hasExec) {
     return {
-      detected: false,
-      reason: "Vite+ script detected but executable is unavailable and dependency is not declared",
+      detected: true,
+      reason: "Vite+ configuration detected and executable available",
       hasConfig: true,
       hasDependency: false,
-      isExecutableAvailable: false,
-      isEligible: false,
+      isExecutableAvailable: true,
+      isEligible: true,
     };
   }
 
@@ -83,23 +74,46 @@ function vitePlusDetect(state: VitePlusState, context: ProjectContext): AdapterD
     };
   }
 
+  // Default fallback: JavaScript/TypeScript source inside a package workspace gets
+  // Vite+ lint/format even when no explicit tool covers the capability and no `vp`
+  // binary exists yet. Execution provisions the pinned vite-plus package via npx
+  // in that case (see tool-provisioning.ts). A package.json workspace is required
+  // for the npx-provisioned binary: `vp` launched through npx fails workspace
+  // resolution ("Package not found in workspace") without one.
+  if (hasSource && hasManifest) {
+    return {
+      detected: true,
+      reason: "JavaScript/TypeScript source detected; Vite+ is the default lint/format fallback",
+      hasConfig,
+      hasDependency: false,
+      isExecutableAvailable: false,
+      isEligible: true,
+    };
+  }
+
+  if (hasSource) {
+    return {
+      detected: false,
+      reason:
+        "JavaScript source detected but no package.json workspace is available for the Vite+ default fallback",
+      hasConfig,
+      hasDependency: false,
+      isExecutableAvailable: false,
+      isEligible: false,
+    };
+  }
+
   return {
     detected: false,
     reason: "no Vite+ dependency, configuration, or executable available",
-    hasConfig: false,
+    hasConfig,
     hasDependency: false,
     isExecutableAvailable: false,
     isEligible: false,
   };
 }
 
-function vitePlusPlan(state: VitePlusState, context: ProjectContext): ExecutionTask[] {
-  const { hasDep, hasConfig, hasVpScript, hasExec } = state;
-
-  if (!hasDep && hasConfig && hasVpScript && !hasExec) {
-    return [];
-  }
-
+function vitePlusPlan(_state: VitePlusState, context: ProjectContext): ExecutionTask[] {
   return [
     {
       id: "vite-plus-fmt",
@@ -156,8 +170,19 @@ export class VitePlusAdapter extends BaseToolAdapter {
     super(vitePlusConfig);
   }
 
-  public async detect(context: ProjectContext): Promise<AdapterDetectionResult> {
+  private async getState(context: ProjectContext): Promise<VitePlusState | undefined> {
     const state = context.javascript?.vitePlusState;
+    if (state) {
+      return state;
+    }
+    if (!context.javascript?.env) {
+      return undefined;
+    }
+    return resolveVitePlusState(context);
+  }
+
+  public async detect(context: ProjectContext): Promise<AdapterDetectionResult> {
+    const state = await this.getState(context);
     if (!state) {
       return {
         detected: false,
@@ -172,7 +197,7 @@ export class VitePlusAdapter extends BaseToolAdapter {
   }
 
   public async plan(context: ProjectContext): Promise<ExecutionTask[]> {
-    const state = context.javascript?.vitePlusState;
+    const state = await this.getState(context);
     if (!state) {
       return [];
     }

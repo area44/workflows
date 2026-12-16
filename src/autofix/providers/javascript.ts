@@ -114,8 +114,9 @@ export async function installAndExecuteJsTasks(
  * Tool provisioning is driven by the execution plan:
  * - Project-local binaries are preferred
  * - Project dependencies are installed only when a task requires them
- * - Missing tools are provisioned via pinned npx when applicable
- * - Vite+ is handled separately via Action setup
+ * - Missing tools are provisioned via pinned npx when applicable (Vite+ included:
+ *   declared in the project it is installed with the project dependencies,
+ *   otherwise the pinned `vite-plus` package provides the `vp` binary)
  * - Provisioning failures for one tool don't block independent tools
  */
 async function runJsProvider(

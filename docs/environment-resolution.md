@@ -202,6 +202,28 @@ performed on every `run()` call, and detection results always reflect the curren
 state. Vite+ state and package-manager resolution are therefore scoped to a single `run()` via
 the context they are stored on, not via a long-lived adapter or module field.
 
+### Vite+ Default Fallback and Provisioning
+
+Explicit tools keep priority per capability (Biome, Oxfmt, Prettier, Oxlint, ESLint, in that
+order); the planner skips only the capabilities an earlier tool already covers. Vite+ is the
+default fallback for any uncovered format/lint capability: `vitePlusDetect`
+(`src/autofix/adapters/javascript/tools.ts`) marks it eligible for JavaScript/TypeScript source
+inside a package workspace (`hasSource && hasPackageJson`) even when no `vp` binary exists yet.
+Execution (`src/autofix/tool-provisioning.ts`) then distinguishes the three availability states
+instead of treating them as equivalent:
+
+- **Declared in the project** (`vite-plus` or a `@voidzero-dev/vite-plus*` dependency): the binary
+  is expected from `node_modules/.bin` after the normal project dependency install.
+- **On `PATH`**: resolved directly (project binary first, then `PATH`).
+- **Neither**: the pinned package is provisioned ephemerally as
+  `npx --yes --package vite-plus@<version> vp <args>` (the `--package` form is required because the
+  package ships `vp`/`vpr`/`vpx` binaries and none is named `vite-plus`). The Autofix action has no
+  Vite+ setup step, so no task may claim an `action-setup` source for Vite+.
+
+A `package.json` workspace is required for the fallback: `vp` launched through npx fails workspace
+resolution (`Package not found in workspace`) in a tree without one, so source-only trees without
+`package.json` plan no Vite+ tasks (a `vp` already on `PATH` still covers them).
+
 ### Results
 
 Within a single `run()`, each of the following is performed at most once:
