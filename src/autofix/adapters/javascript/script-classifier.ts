@@ -433,6 +433,75 @@ function hasVerifiedFullCheckCommand(
   });
 }
 
+function hasVerifiedCombinedFixCommand(
+  command: string,
+  scripts: Record<string, string> = {},
+  activePath: Set<string> = new Set(),
+): boolean {
+  const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
+  if (hasSyntaxError || invocations.length === 0) {
+    return false;
+  }
+  const capabilities = new Set<string>();
+  for (const tokens of invocations) {
+    const target = extractDelegatedTarget(tokens);
+    if (target) {
+      if (activePath.has(target)) return false;
+      const targetScript = scripts[target];
+      if (!targetScript) return false;
+      activePath.add(target);
+      try {
+        if (!hasVerifiedCombinedFixCommand(targetScript, scripts, activePath)) return false;
+      } finally {
+        activePath.delete(target);
+      }
+      capabilities.add("format");
+      capabilities.add("lint");
+      continue;
+    }
+    const wrappedScript = extractShellWrapperScript(tokens);
+    if (wrappedScript !== undefined) {
+      if (!hasVerifiedCombinedFixCommand(wrappedScript, scripts, activePath)) return false;
+      capabilities.add("format");
+      capabilities.add("lint");
+      continue;
+    }
+    let hasFormat = false;
+    let hasLint = false;
+    if (
+      isPrettierWrite(tokens) ||
+      isOxfmtWrite(tokens) ||
+      isBiomeFormatWrite(tokens) ||
+      isVpFmtWrite(tokens)
+    ) {
+      hasFormat = true;
+    }
+    if (
+      isEslintFix(tokens) ||
+      isOxlintFix(tokens) ||
+      isBiomeLintWrite(tokens) ||
+      isVpLintFix(tokens)
+    ) {
+      hasLint = true;
+    }
+    if (isBiomeCheckWrite(tokens)) {
+      hasFormat = true;
+      hasLint = true;
+    }
+    const [exe, sub] = tokens;
+    if (exe === "vp" && sub === "check") {
+      if (tokens.some((t) => t === "--fix" || t.startsWith("--fix="))) {
+        hasFormat = true;
+        hasLint = true;
+      }
+    }
+    if (!hasFormat && !hasLint) return false;
+    if (hasFormat) capabilities.add("format");
+    if (hasLint) capabilities.add("lint");
+  }
+  return capabilities.has("format") && capabilities.has("lint");
+}
+
 function checkCoverage(
   body: string,
   targetScript: string | undefined,
@@ -488,5 +557,6 @@ export {
   hasVerifiedFormattingCommand,
   hasVerifiedLintingCommand,
   hasVerifiedFullCheckCommand,
+  hasVerifiedCombinedFixCommand,
   checkCoverage,
 };

@@ -13,6 +13,7 @@ import {
   hasVerifiedFormattingCommand,
   hasVerifiedLintingCommand,
   hasVerifiedFullCheckCommand,
+  hasVerifiedCombinedFixCommand,
   checkCoverage,
 } from "./script-classifier";
 
@@ -126,7 +127,8 @@ function resolveVerifiedFixScript(scripts: Record<string, string>): string | und
     if (
       hasVerifiedFormattingCommand(body, scripts) ||
       hasVerifiedLintingCommand(body, scripts) ||
-      hasVerifiedFullCheckCommand(body, scripts)
+      hasVerifiedFullCheckCommand(body, scripts) ||
+      hasVerifiedCombinedFixCommand(body, scripts)
     ) {
       return name;
     }
