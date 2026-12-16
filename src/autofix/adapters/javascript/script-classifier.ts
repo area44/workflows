@@ -433,37 +433,37 @@ function hasVerifiedFullCheckCommand(
   });
 }
 
-function hasVerifiedCombinedFixCommand(
+function getVerifiedCapabilities(
   command: string,
   scripts: Record<string, string> = {},
   activePath: Set<string> = new Set(),
-): boolean {
+): Set<string> | null {
   const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
   if (hasSyntaxError || invocations.length === 0) {
-    return false;
+    return null;
   }
   const capabilities = new Set<string>();
   for (const tokens of invocations) {
     const target = extractDelegatedTarget(tokens);
     if (target) {
-      if (activePath.has(target)) return false;
+      if (activePath.has(target)) return null;
       const targetScript = scripts[target];
-      if (!targetScript) return false;
+      if (!targetScript) return null;
       activePath.add(target);
       try {
-        if (!hasVerifiedCombinedFixCommand(targetScript, scripts, activePath)) return false;
+        const childCaps = getVerifiedCapabilities(targetScript, scripts, activePath);
+        if (!childCaps) return null;
+        for (const cap of childCaps) capabilities.add(cap);
       } finally {
         activePath.delete(target);
       }
-      capabilities.add("format");
-      capabilities.add("lint");
       continue;
     }
     const wrappedScript = extractShellWrapperScript(tokens);
     if (wrappedScript !== undefined) {
-      if (!hasVerifiedCombinedFixCommand(wrappedScript, scripts, activePath)) return false;
-      capabilities.add("format");
-      capabilities.add("lint");
+      const childCaps = getVerifiedCapabilities(wrappedScript, scripts, activePath);
+      if (!childCaps) return null;
+      for (const cap of childCaps) capabilities.add(cap);
       continue;
     }
     let hasFormat = false;
@@ -495,11 +495,20 @@ function hasVerifiedCombinedFixCommand(
         hasLint = true;
       }
     }
-    if (!hasFormat && !hasLint) return false;
+    if (!hasFormat && !hasLint) return null;
     if (hasFormat) capabilities.add("format");
     if (hasLint) capabilities.add("lint");
   }
-  return capabilities.has("format") && capabilities.has("lint");
+  return capabilities;
+}
+
+function hasVerifiedCombinedFixCommand(
+  command: string,
+  scripts: Record<string, string> = {},
+  activePath: Set<string> = new Set(),
+): boolean {
+  const capabilities = getVerifiedCapabilities(command, scripts, activePath);
+  return capabilities !== null && capabilities.has("format") && capabilities.has("lint");
 }
 
 function checkCoverage(
