@@ -4,7 +4,8 @@ import path from "node:path";
 
 import type { ExecutionTask, ProjectContext, ExecutableResolution } from "@/autofix/types";
 
-import { resolveProjectBinary } from "@/autofix/executable-resolver";
+import { resolveProjectLocalBinary } from "@/autofix/executable-resolver";
+import { hasVitePlusDependency } from "@/javascript-env";
 
 export type ToolProvisioningSource =
   | "project-binary"
@@ -43,6 +44,7 @@ const PINNED_VERSIONS: Record<string, string> = {
   prettier: "3.4.1",
   oxlint: "0.12.0",
   oxfmt: "0.7.0",
+  "vite-plus": "1.8.0",
 };
 
 const PACKAGE_NAMES: Record<string, string> = {
@@ -51,6 +53,7 @@ const PACKAGE_NAMES: Record<string, string> = {
   prettier: "prettier",
   oxlint: "oxlint",
   oxfmt: "oxfmt",
+  "vite-plus": "vite-plus",
 };
 
 export function getPinnedVersion(toolId: string): string | undefined {
@@ -80,9 +83,6 @@ export function requiresProjectDependencies(
   context: ProjectContext,
   resolvedSource: ToolProvisioningSource,
 ): boolean {
-  if (toolId === "vite-plus") {
-    return false;
-  }
   if (toolId === "npm-scripts") {
     return false;
   }
@@ -104,6 +104,10 @@ export function requiresProjectDependencies(
   }
   // resolvedSource is "project-dependency" here
   const pkg = context.javascript?.env.packageJson;
+  if (toolId === "vite-plus") {
+    // Declared under `vite-plus` or a `@voidzero-dev/vite-plus*` package name.
+    return hasVitePlusDependency(pkg);
+  }
   const pkgName = getPackageName(toolId) ?? task.requiredPackage;
   if (pkgName && hasProjectDependency(pkg, pkgName)) {
     return true;
@@ -117,7 +121,7 @@ export async function resolveToolExecutable(
   executable: string,
   platform: NodeJS.Platform = process.platform,
 ): Promise<{ path: string | undefined; source: ToolProvisioningSource }> {
-  const projectBinary = await resolveProjectBinary(cwd, executable, platform);
+  const projectBinary = resolveProjectLocalBinary(cwd, executable, platform);
   if (projectBinary) {
     return { path: projectBinary, source: "project-binary" };
   }
@@ -141,6 +145,13 @@ export async function resolveToolExecutable(
 
 function buildNpxArgs(pkg: string, version: string, args: string[]): string[] {
   return ["--yes", pkg + "@" + version, ...args];
+}
+
+function buildVitePlusNpxArgs(version: string, executable: string, args: string[]): string[] {
+  // The vite-plus package ships multiple binaries (vp/vpr/vpx) and none is named
+  // `vite-plus`, so the plain `npx vite-plus@<version> ...` form fails with
+  // "could not determine executable to run". Select the `vp` binary explicitly.
+  return ["--yes", "--package", `vite-plus@${version}`, executable, ...args];
 }
 
 export async function provisionTool(
@@ -210,7 +221,10 @@ export async function provisionTool(
   // Check if tool is declared in project dependencies
   const pkgName = getPackageName(toolId) ?? requiredPackage;
   const pkg = context.javascript?.env.packageJson;
-  const declaredInProject = pkgName && hasProjectDependency(pkg, pkgName);
+  const declaredInProject =
+    toolId === "vite-plus"
+      ? hasVitePlusDependency(pkg)
+      : Boolean(pkgName && hasProjectDependency(pkg, pkgName));
 
   if (declaredInProject) {
     core.info(
@@ -229,7 +243,10 @@ export async function provisionTool(
   // Tool not declared in project - check if we can provision via npx
   const version = getPinnedVersion(toolId);
   if (pkgName && version) {
-    const npxArgs = buildNpxArgs(pkgName, version, args);
+    const npxArgs =
+      toolId === "vite-plus"
+        ? buildVitePlusNpxArgs(version, executable, args)
+        : buildNpxArgs(pkgName, version, args);
     core.info(
       `Tool ${task.toolName} not declared in project; provisioning via npx: ${pkgName}@${version}`,
     );
@@ -245,18 +262,10 @@ export async function provisionTool(
     };
   }
 
-  // Special handling for tools that don't use npx
-  if (toolId === "vite-plus") {
-    return {
-      toolId,
-      toolName: task.toolName ?? toolId,
-      executable,
-      args,
-      source: "action-setup",
-      requiresProjectInstall: false,
-    };
-  }
-
+  // Special handling for tools that don't use npx. Vite+ is intentionally not
+  // handled here: it is either declared in the project (installed above), found
+  // on PATH, or provisioned via the pinned npx package above. There is no
+  // action-setup step for Vite+ in the Autofix action.
   if (toolId === "cargo" || toolId === "rustfmt" || toolId === "clippy") {
     return {
       toolId,
@@ -304,7 +313,11 @@ export function collectProvisioningRequirements(
     if (resolution === "passthrough") {
       provisioningSource = "npx";
     } else if (task.toolId === "vite-plus") {
-      provisioningSource = "action-setup";
+      // Declared Vite+ is installed from the project; otherwise the pinned
+      // npx package provides `vp`. Neither relies on an action setup step.
+      provisioningSource = hasVitePlusDependency(context.javascript?.env.packageJson)
+        ? "project-dependency"
+        : "npx";
     } else if (task.toolId === "cargo" || task.toolId === "rustfmt" || task.toolId === "clippy") {
       provisioningSource = "runtime-component";
     } else if (task.toolId === "ruff") {

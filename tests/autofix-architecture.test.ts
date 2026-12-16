@@ -1567,18 +1567,33 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       // Verify command intent parser recognizes direct vp command
       expect(hasVitePlusCommand("vp fmt")).toBe(true);
 
-      // When executable is unavailable and dependency is not declared, Vite+ must not be scheduled
+      // When executable is unavailable and dependency is not declared, Vite+ is
+      // scheduled as the default fallback; the `fmt` script covers format, so
+      // only the Vite+ lint task remains.
       mockWhichWith({});
       const registry = createDefaultRegistry();
       const planUnavailable = await planExecution(registry, { cwd: tempDir });
-      expect(planUnavailable.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+      expect(planUnavailable.selectedTools).toContainEqual(
+        expect.objectContaining({
+          id: "vite-plus",
+          reason: expect.stringContaining("default lint/format fallback"),
+        }),
+      );
+      expect(planUnavailable.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
+      expect(planUnavailable.tasks.map((t) => t.id)).not.toContain("vite-plus-fmt");
 
-      // When vp executable is confirmed available in PATH, Vite+ is detected and scheduled
+      // When vp executable is confirmed available in PATH, Vite+ is detected via
+      // the explicit configuration + script path instead of the fallback.
       vi.spyOn(io, "which").mockImplementation(async (bin) =>
         bin === "vp" ? "/usr/local/bin/vp" : "",
       );
       const planAvailable = await planExecution(registry, { cwd: tempDir });
-      expect(planAvailable.selectedTools.map((t) => t.id)).toContain("vite-plus");
+      expect(planAvailable.selectedTools).toContainEqual(
+        expect.objectContaining({
+          id: "vite-plus",
+          reason: "Vite+ configuration detected and executable available",
+        }),
+      );
     });
 
     it("detects Vite+ when package script invokes vp in chained command or with env prefix", async () => {
@@ -1597,13 +1612,21 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       expect(hasVitePlusCommand("echo ready && vp build")).toBe(true);
       expect(hasVitePlusCommand("NODE_ENV=production vp check")).toBe(true);
 
-      // When executable is unavailable, Vite+ must not be scheduled
+      // When executable is unavailable, Vite+ is scheduled as the default fallback
       mockWhichWith({});
       const registry = createDefaultRegistry();
       const planUnavailable = await planExecution(registry, { cwd: tempDir });
-      expect(planUnavailable.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+      expect(planUnavailable.selectedTools).toContainEqual(
+        expect.objectContaining({
+          id: "vite-plus",
+          reason: expect.stringContaining("default lint/format fallback"),
+        }),
+      );
+      expect(planUnavailable.tasks.map((t) => t.id)).toContain("vite-plus-fmt");
+      expect(planUnavailable.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
 
-      // When executable is confirmed available in PATH, Vite+ is scheduled
+      // When executable is confirmed available in PATH, Vite+ is scheduled via
+      // the explicit configuration + script path
       vi.spyOn(io, "which").mockImplementation(async (bin) =>
         bin === "vp" ? "/usr/local/bin/vp" : "",
       );
@@ -1774,8 +1797,9 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
       const planDelegation = await planExecution(registry, { cwd: tempDir });
       expect(planDelegation.selectedTools.map((t) => t.id)).toContain("vite-plus");
 
-      // 3. When executable is unavailable and dependency is not declared:
-      // Even if script invokes npx vp, bunx vp, or pnpm exec vp, no direct Vite+ tasks are scheduled
+      // 3. When executable is unavailable and dependency is not declared, Vite+
+      // is scheduled as the default fallback (provisioned via pinned npx at
+      // execution time), regardless of runner-wrapped script invocations.
       mockWhichWith({});
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
@@ -1788,11 +1812,17 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         }),
       );
       const planRunners = await planExecution(registry, { cwd: tempDir });
-      expect(planRunners.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
-      expect(planRunners.tasks.some((t) => t.executable === "vp")).toBe(false);
+      expect(planRunners.selectedTools).toContainEqual(
+        expect.objectContaining({
+          id: "vite-plus",
+          reason: expect.stringContaining("default lint/format fallback"),
+        }),
+      );
+      expect(planRunners.tasks.map((t) => t.id)).toContain("vite-plus-fmt");
+      expect(planRunners.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
     });
 
-    it("prevents false positive when 'vp ' only appears inside echo or descriptive string", async () => {
+    it("does not treat 'vp ' inside echo strings as script-based Vite+ detection (default fallback still applies)", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({
@@ -1802,15 +1832,24 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
           },
         }),
       );
+      expect(hasVitePlusCommand('echo "vp is not installed"')).toBe(false);
+      expect(hasVitePlusCommand('echo "run vp fmt later"')).toBe(false);
       fs.writeFileSync(path.join(tempDir, "vite.config.ts"), "export default {};");
 
       const registry = createDefaultRegistry();
       const plan = await planExecution(registry, { cwd: tempDir });
-      // No vp executable available and no Vite+ dependency -> not detected
-      expect(plan.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+      // Script-based detection must not fire, but Vite+ still applies as the
+      // default fallback for source in a package workspace (provisioned via
+      // pinned npx at execution time).
+      expect(plan.selectedTools).toContainEqual(
+        expect.objectContaining({
+          id: "vite-plus",
+          reason: expect.stringContaining("default lint/format fallback"),
+        }),
+      );
     });
 
-    it("prevents false positive when 'vp ' only appears in a comment", async () => {
+    it("does not treat 'vp ' in a comment as script-based Vite+ detection (default fallback still applies)", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({
@@ -1819,15 +1858,23 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
           },
         }),
       );
+      expect(hasVitePlusCommand("node test.js # vp fmt")).toBe(false);
       fs.writeFileSync(path.join(tempDir, "vite.config.ts"), "export default {};");
 
       const registry = createDefaultRegistry();
       const plan = await planExecution(registry, { cwd: tempDir });
-      // No vp executable available and no Vite+ dependency -> not detected
-      expect(plan.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+      // Script-based detection must not fire, but Vite+ still applies as the
+      // default fallback for source in a package workspace (provisioned via
+      // pinned npx at execution time).
+      expect(plan.selectedTools).toContainEqual(
+        expect.objectContaining({
+          id: "vite-plus",
+          reason: expect.stringContaining("default lint/format fallback"),
+        }),
+      );
     });
 
-    it("prevents false positive when 'vp' appears as an argument to an unrelated command", async () => {
+    it("does not treat 'vp' as an argument to an unrelated command as script-based Vite+ detection (default fallback still applies)", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({
@@ -1836,15 +1883,23 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
           },
         }),
       );
+      expect(hasVitePlusCommand("grep vp file.txt")).toBe(false);
       fs.writeFileSync(path.join(tempDir, "vite.config.ts"), "export default {};");
 
       const registry = createDefaultRegistry();
       const plan = await planExecution(registry, { cwd: tempDir });
-      // No vp executable available and no Vite+ dependency -> not detected
-      expect(plan.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+      // Script-based detection must not fire, but Vite+ still applies as the
+      // default fallback for source in a package workspace (provisioned via
+      // pinned npx at execution time).
+      expect(plan.selectedTools).toContainEqual(
+        expect.objectContaining({
+          id: "vite-plus",
+          reason: expect.stringContaining("default lint/format fallback"),
+        }),
+      );
     });
 
-    it("prevents false positive when project has vite.config.ts but scripts do not invoke vp", async () => {
+    it("does not attribute Vite+ to vite.config.ts alone without vp scripts (default fallback still applies)", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
         JSON.stringify({
@@ -1854,89 +1909,53 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
           },
         }),
       );
+      expect(hasVitePlusCommand("vite build")).toBe(false);
+      expect(hasVitePlusCommand("vitest run")).toBe(false);
       fs.writeFileSync(path.join(tempDir, "vite.config.ts"), "export default {};");
 
       const registry = createDefaultRegistry();
       const plan = await planExecution(registry, { cwd: tempDir });
-      // No vp executable available and no Vite+ dependency -> not detected
-      expect(plan.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+      // Script-based detection must not fire, but Vite+ still applies as the
+      // default fallback for source in a package workspace (provisioned via
+      // pinned npx at execution time).
+      expect(plan.selectedTools).toContainEqual(
+        expect.objectContaining({
+          id: "vite-plus",
+          reason: expect.stringContaining("default lint/format fallback"),
+        }),
+      );
     });
 
-    it("rejects malformed commands with confirmed shell syntax errors during Vite+ detection", async () => {
-      // Unterminated single quote
-      fs.writeFileSync(
-        path.join(tempDir, "package.json"),
-        JSON.stringify({
-          scripts: {
-            broken1: "vp fmt 'unterminated",
-          },
-        }),
-      );
-      fs.writeFileSync(path.join(tempDir, "vite.config.ts"), "export default {};");
-
+    it("rejects malformed commands with confirmed shell syntax errors during script-based Vite+ detection (default fallback still applies)", async () => {
       const registry = createDefaultRegistry();
-      const planSingle = await planExecution(registry, { cwd: tempDir });
-      expect(planSingle.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+      const malformedScripts = [
+        "vp fmt 'unterminated",
+        'vp fmt "unterminated',
+        "vp fmt \\",
+        "sh -c 'vp check",
+        'bash -c "vp fmt \'unterminated"',
+        "grep 'unterminated vp",
+      ];
 
-      // Unterminated double quote
-      fs.writeFileSync(
-        path.join(tempDir, "package.json"),
-        JSON.stringify({
-          scripts: {
-            broken2: 'vp fmt "unterminated',
-          },
-        }),
-      );
-      const planDouble = await planExecution(registry, { cwd: tempDir });
-      expect(planDouble.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+      for (const [index, script] of malformedScripts.entries()) {
+        fs.writeFileSync(
+          path.join(tempDir, "package.json"),
+          JSON.stringify({ scripts: { [`broken${index + 1}`]: script } }),
+        );
+        fs.writeFileSync(path.join(tempDir, "vite.config.ts"), "export default {};");
 
-      // Command ending with an incomplete trailing escape \
-      fs.writeFileSync(
-        path.join(tempDir, "package.json"),
-        JSON.stringify({
-          scripts: {
-            broken3: "vp fmt \\",
-          },
-        }),
-      );
-      const planEscape = await planExecution(registry, { cwd: tempDir });
-      expect(planEscape.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+        // Script-based detection fails closed on malformed commands...
+        expect(hasVitePlusCommand(script)).toBe(false);
 
-      // Malformed nested shell-wrapper invocation (unterminated quote in sh -c argument)
-      fs.writeFileSync(
-        path.join(tempDir, "package.json"),
-        JSON.stringify({
-          scripts: {
-            broken4: "sh -c 'vp check",
-          },
-        }),
-      );
-      const planMalformedSh = await planExecution(registry, { cwd: tempDir });
-      expect(planMalformedSh.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
-
-      // Malformed nested shell-wrapper invocation (unterminated quote inside wrapped script)
-      fs.writeFileSync(
-        path.join(tempDir, "package.json"),
-        JSON.stringify({
-          scripts: {
-            broken5: 'bash -c "vp fmt \'unterminated"',
-          },
-        }),
-      );
-      const planMalformedBash = await planExecution(registry, { cwd: tempDir });
-      expect(planMalformedBash.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
-
-      // Malformed command containing vp in argument position
-      fs.writeFileSync(
-        path.join(tempDir, "package.json"),
-        JSON.stringify({
-          scripts: {
-            broken6: "grep 'unterminated vp",
-          },
-        }),
-      );
-      const planGrepMalformed = await planExecution(registry, { cwd: tempDir });
-      expect(planGrepMalformed.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
+        // ...but Vite+ still plans as the default fallback for the workspace.
+        const plan = await planExecution(registry, { cwd: tempDir });
+        expect(plan.selectedTools).toContainEqual(
+          expect.objectContaining({
+            id: "vite-plus",
+            reason: expect.stringContaining("default lint/format fallback"),
+          }),
+        );
+      }
     });
   });
 
@@ -4254,7 +4273,7 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
       });
 
-      it("does not schedule Vite+ when vite.config exists and script invokes vp, but no dependency or executable exists", async () => {
+      it("schedules Vite+ as default fallback when vite.config exists and script invokes vp, but no dependency or executable exists", async () => {
         mockWhichWith({});
         fs.writeFileSync(
           path.join(tempDir, "package.json"),
@@ -4267,27 +4286,29 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const registry = createDefaultRegistry();
         const plan = await planExecution(registry, { cwd: tempDir });
 
-        expect(plan.selectedTools.some((t) => t.id === "vite-plus")).toBe(false);
-        expect(plan.tasks.some((t) => t.toolId === "vite-plus")).toBe(false);
-        expect(plan.skippedTools).toContainEqual(
+        // The `fmt` script covers format; Vite+ lint remains as the fallback.
+        // Provisioning supplies `vp` via the pinned npx package at execution.
+        expect(plan.selectedTools).toContainEqual(
           expect.objectContaining({
             id: "vite-plus",
-            reason:
-              "Vite+ script detected but executable is unavailable and dependency is not declared",
+            reason: expect.stringContaining("default lint/format fallback"),
           }),
         );
+        expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
+        expect(plan.tasks.map((t) => t.id)).not.toContain("vite-plus-fmt");
 
         const adapter = new VitePlusAdapter();
         const contexts = await buildProjectContexts(tempDir);
         const result = await adapter.detect(contexts[0]);
-        expect(result.detected).toBe(false);
+        expect(result.detected).toBe(true);
         expect(result.hasConfig).toBe(true);
         expect(result.hasDependency).toBe(false);
         expect(result.isExecutableAvailable).toBe(false);
-        expect(result.isEligible).toBe(false);
+        expect(result.isEligible).toBe(true);
+        expect(result.reason).toContain("default lint/format fallback");
       });
 
-      it("does not schedule direct Vite+ tasks when script invokes npx vp, without dependency or executable", async () => {
+      it("schedules Vite+ fallback when script invokes npx vp, without dependency or executable", async () => {
         mockWhichWith({});
         fs.writeFileSync(
           path.join(tempDir, "package.json"),
@@ -4300,12 +4321,12 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const registry = createDefaultRegistry();
         const plan = await planExecution(registry, { cwd: tempDir });
 
-        expect(plan.selectedTools.some((t) => t.id === "vite-plus")).toBe(false);
-        expect(plan.tasks.some((t) => t.toolId === "vite-plus")).toBe(false);
-        expect(plan.tasks.some((t) => t.executable === "vp")).toBe(false);
+        expect(plan.selectedTools.map((t) => t.id)).toContain("vite-plus");
+        expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-fmt");
+        expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
       });
 
-      it("does not schedule direct Vite+ tasks when script invokes bunx vp, without dependency or executable", async () => {
+      it("schedules Vite+ fallback when script invokes bunx vp, without dependency or executable", async () => {
         mockWhichWith({});
         fs.writeFileSync(
           path.join(tempDir, "package.json"),
@@ -4318,12 +4339,12 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const registry = createDefaultRegistry();
         const plan = await planExecution(registry, { cwd: tempDir });
 
-        expect(plan.selectedTools.some((t) => t.id === "vite-plus")).toBe(false);
-        expect(plan.tasks.some((t) => t.toolId === "vite-plus")).toBe(false);
-        expect(plan.tasks.some((t) => t.executable === "vp")).toBe(false);
+        expect(plan.selectedTools.map((t) => t.id)).toContain("vite-plus");
+        expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-fmt");
+        expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
       });
 
-      it("does not schedule direct Vite+ tasks when script invokes pnpm exec vp, without dependency or executable", async () => {
+      it("schedules Vite+ fallback when script invokes pnpm exec vp, without dependency or executable", async () => {
         mockWhichWith({});
         fs.writeFileSync(
           path.join(tempDir, "package.json"),
@@ -4336,9 +4357,93 @@ describe("Refactored Autofix Architecture & Tool Adapters", () => {
         const registry = createDefaultRegistry();
         const plan = await planExecution(registry, { cwd: tempDir });
 
-        expect(plan.selectedTools.some((t) => t.id === "vite-plus")).toBe(false);
+        expect(plan.selectedTools.map((t) => t.id)).toContain("vite-plus");
+        expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-fmt");
+        expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
+      });
+
+      it("schedules Vite+ as default fallback for a plain package workspace with source and no tools", async () => {
+        mockWhichWith({});
+        fs.writeFileSync(
+          path.join(tempDir, "package.json"),
+          JSON.stringify({ name: "plain-project", version: "0.0.0", private: true }),
+        );
+        fs.mkdirSync(path.join(tempDir, "src"), { recursive: true });
+        fs.writeFileSync(path.join(tempDir, "src", "index.ts"), "export const x = 1;\n");
+
+        const registry = createDefaultRegistry();
+        const plan = await planExecution(registry, { cwd: tempDir });
+
+        expect(plan.selectedTools).toContainEqual(
+          expect.objectContaining({
+            id: "vite-plus",
+            reason: expect.stringContaining("default lint/format fallback"),
+          }),
+        );
+        expect(plan.tasks.map((t) => t.id)).toEqual(["vite-plus-fmt", "vite-plus-lint-fix"]);
+      });
+
+      it("does not schedule Vite+ fallback for source without a package.json workspace", async () => {
+        mockWhichWith({});
+        fs.mkdirSync(path.join(tempDir, "src"), { recursive: true });
+        fs.writeFileSync(path.join(tempDir, "src", "index.ts"), "export const x = 1;\n");
+
+        const registry = createDefaultRegistry();
+        const plan = await planExecution(registry, { cwd: tempDir });
+
+        expect(plan.selectedTools.map((t) => t.id)).not.toContain("vite-plus");
         expect(plan.tasks.some((t) => t.toolId === "vite-plus")).toBe(false);
-        expect(plan.tasks.some((t) => t.executable === "vp")).toBe(false);
+        expect(plan.skippedTools).toContainEqual(
+          expect.objectContaining({
+            id: "vite-plus",
+            reason: expect.stringContaining("no package.json workspace"),
+          }),
+        );
+      });
+
+      it("keeps explicit Prettier format and uses Vite+ only for the uncovered lint capability", async () => {
+        mockWhichWith({ prettier: "/usr/local/bin/prettier" });
+        fs.writeFileSync(
+          path.join(tempDir, "package.json"),
+          JSON.stringify({
+            name: "prettier-only",
+            version: "0.0.0",
+            private: true,
+            devDependencies: { prettier: "^3.0.0" },
+          }),
+        );
+        fs.writeFileSync(path.join(tempDir, ".prettierrc.json"), "{}");
+        fs.writeFileSync(path.join(tempDir, "index.ts"), "export const x = 1;\n");
+
+        const registry = createDefaultRegistry();
+        const plan = await planExecution(registry, { cwd: tempDir });
+
+        expect(plan.tasks.map((t) => t.id)).toContain("prettier-format");
+        expect(plan.tasks.map((t) => t.id)).toContain("vite-plus-lint-fix");
+        expect(plan.tasks.map((t) => t.id)).not.toContain("vite-plus-fmt");
+      });
+
+      it("executes Vite+ via pinned npx for a plain package workspace without vp or a declared dependency", async () => {
+        mockWhichWith({});
+        fs.writeFileSync(
+          path.join(tempDir, "package.json"),
+          JSON.stringify({ name: "plain-project", version: "0.0.0", private: true }),
+        );
+        fs.mkdirSync(path.join(tempDir, "src"), { recursive: true });
+        fs.writeFileSync(path.join(tempDir, "src", "index.ts"), "export const x = 1;\n");
+
+        await run(tempDir);
+
+        expect(exec.exec).toHaveBeenCalledWith(
+          "npx",
+          ["--yes", "--package", "vite-plus@1.8.0", "vp", "fmt"],
+          expect.objectContaining({ cwd: tempDir }),
+        );
+        expect(exec.exec).toHaveBeenCalledWith(
+          "npx",
+          ["--yes", "--package", "vite-plus@1.8.0", "vp", "lint", "--fix"],
+          expect.objectContaining({ cwd: tempDir }),
+        );
       });
 
       it("schedules Vite+ when config and vp script exist and global vp executable is confirmed in PATH", async () => {
