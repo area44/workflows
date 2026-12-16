@@ -154,6 +154,7 @@ describe("shared scanner (src/utils/scan.ts)", () => {
       match: (entries) => entries.some((entry) => entry.isFile() && entry.name === "found.ts"),
     });
     expect(result.found).toBe(true);
+    expect(result.complete).toBe(false);
   });
 
   it("survives an unreadable root directory", () => {
@@ -171,6 +172,7 @@ describe("shared scanner (src/utils/scan.ts)", () => {
     });
     expect(result.found).toBe(false);
     expect(result.visited).toBe(1);
+    expect(result.complete).toBe(false);
   });
 
   it("collects matches in deterministic breadth-first order", () => {
