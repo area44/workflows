@@ -21,7 +21,6 @@ import {
 } from "@/autofix/tool-provisioning";
 import {
   getJsInstallationPlan,
-  inspectJsProjectEnvironment,
   resolveJsPackageManager,
   sanitizePackageManager,
   type SupportedPackageManager,
@@ -140,7 +139,14 @@ async function runJsProvider(
   const requirements = collectProvisioningRequirements(tasks, context);
   logProvisioningPlan(requirements);
 
-  const jsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
+  const jsEnv: JsProjectEnvironment = context.javascript?.env ?? {
+    hasPackageJson: false,
+    hasBunVersionFile: false,
+    hasNodeVersionFile: false,
+    hasPnpmLock: false,
+    hasPackageLock: false,
+    hasBunLock: false,
+  };
 
   // Check for package.json errors early
   if (jsEnv.hasPackageJson && jsEnv.packageJsonError) {
@@ -206,7 +212,7 @@ export class JavaScriptLanguageProvider implements LanguageProvider {
 
   public detect(context: ProjectContext): boolean {
     const js = context.javascript;
-    return Boolean(js?.env.hasPackageJson || js?.hasSource);
+    return Boolean(js?.env?.hasPackageJson || js?.hasSource);
   }
 
   public getAdapters(_context: ProjectContext): ToolAdapter[] {

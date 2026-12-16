@@ -2,14 +2,90 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { collectParentDirs } from "@/utils/directory";
-import { type ScanResult } from "@/utils/scan";
+import { isObject } from "@/utils/object";
+import {
+  discoverProjects,
+  type DiscoverProjectsOptions,
+  type LanguageProjectInspector,
+  type ProjectDiscoveryResult,
+} from "@/utils/project-discovery";
+import { scanDirectory, type ScanResult } from "@/utils/scan";
 
 import type { PythonProjectContext, ParsedToml } from "./types";
 
 import { parseTomlFile } from "./toml-parser";
-import { DEFAULT_EXCLUDED_DIRS } from "./types";
+import { DEFAULT_EXCLUDED_DIRS, isValidUvWorkspaceConfig } from "./types";
 import { findFirstExistingPath, resolveUvLockDir } from "./utils";
-import { findWorkspaceRootContext } from "./uv-workspace";
+import { findWorkspaceRootContext, getWorkspaceConfigInDir } from "./uv-workspace";
+
+export const PYTHON_MANIFEST_FILE_NAMES: readonly string[] = [
+  "pyproject.toml",
+  "requirements.txt",
+  "setup.py",
+  "setup.cfg",
+  "uv.lock",
+  "uv.toml",
+];
+
+export const PYTHON_EXCLUDED_DIRS: readonly string[] = DEFAULT_EXCLUDED_DIRS;
+
+export function isPythonSourceFileName(name: string): boolean {
+  return name.endsWith(".py") || name.endsWith(".pyi");
+}
+
+function hasValidUvProjectConfig(toml: ParsedToml | null | undefined): boolean {
+  if (!toml || toml.success !== true) return false;
+  const data = toml.data;
+  const hasProjectTable = (() => {
+    if (!isObject(data.project)) return false;
+    const entries = Object.entries(data.project as Record<string, unknown>);
+    return entries.length === 0 || entries.some(([, value]) => !isObject(value));
+  })();
+  const hasBuildSystem = isObject(data["build-system"]);
+  if ((hasProjectTable || hasBuildSystem) && isObject(data.tool) && isObject(data.tool.uv)) {
+    return true;
+  }
+  if (!isObject(data.tool) || !isObject(data.tool.uv)) return false;
+  const uv = data.tool.uv as Record<string, unknown>;
+  return isValidUvWorkspaceConfig(uv.workspace) || Array.isArray(uv["dev-dependencies"]);
+}
+
+function hasPipProjectConfig(toml: ParsedToml | null | undefined): boolean {
+  if (!toml || toml.success !== true) return false;
+  const data = toml.data;
+  if (!isObject(data.project)) return false;
+  const entries = Object.entries(data.project as Record<string, unknown>);
+  return entries.length === 0 || entries.some(([, value]) => !isObject(value));
+}
+
+export const pythonProjectInspector: LanguageProjectInspector<PythonProjectContext> = {
+  language: "python",
+  manifestFileNames: PYTHON_MANIFEST_FILE_NAMES,
+  excludedDirs: PYTHON_EXCLUDED_DIRS,
+  isSourceFile: isPythonSourceFileName,
+  inspectProject: (rootDir) => inspectPythonProject(rootDir),
+  isWorkspaceRoot: (rootDir) => getWorkspaceConfigInDir(rootDir) !== null,
+  isMemberOfWorkspace: (memberDir, memberInspection, workspaceRootDir) =>
+    memberDir !== workspaceRootDir && memberInspection.workspaceRootDir === workspaceRootDir,
+  getWorkspaceRootDir: (_rootDir, inspection) => inspection.workspaceRootDir,
+  classifyProject: ({ rootDir, inspection, hasSource }) => {
+    if (hasSource) return true;
+    if (inspection.workspaceRootDir) return true;
+    if (inspection.projectDir !== rootDir) return false;
+    if (inspection.hasRequirementsTxt || inspection.hasSetupPy || inspection.hasSetupCfg) {
+      return true;
+    }
+    const toml = inspection.pyprojectToml;
+    return hasValidUvProjectConfig(toml) || hasPipProjectConfig(toml);
+  },
+};
+
+export function discoverPythonProjects(
+  rootDir: string,
+  options: DiscoverProjectsOptions = {},
+): ProjectDiscoveryResult<PythonProjectContext>[] {
+  return discoverProjects(rootDir, pythonProjectInspector, options);
+}
 
 /**
  * Upper bound on directories visited by {@link hasPythonSource} when a Python project
@@ -177,43 +253,13 @@ export function hasPythonSource(
   excludedDirs: readonly string[] = DEFAULT_EXCLUDED_DIRS,
   maxDirs: number = DEFAULT_MAX_SCAN_DIRS,
 ): ScanResult {
-  if (!fs.existsSync(cwd)) {
-    return { found: false, complete: true, visited: 0 };
-  }
-
-  const stack: string[] = [cwd];
-  let visited = 0;
-
-  while (stack.length > 0) {
-    if (visited >= maxDirs) {
-      return { found: false, complete: false, visited };
-    }
-    const currentDir = stack.pop()!;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(currentDir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    visited++;
-
-    for (const entry of entries) {
-      const name = entry.name;
-
-      if (entry.isDirectory()) {
-        if (excludedDirs.includes(name) || name.endsWith(".egg-info")) {
-          continue;
-        }
-        stack.push(path.join(currentDir, name));
-      } else if (entry.isFile()) {
-        if (name.endsWith(".py") || name.endsWith(".pyi")) {
-          return { found: true, complete: true, visited };
-        }
-      }
-    }
-  }
-
-  return { found: false, complete: true, visited };
+  return scanDirectory(cwd, {
+    excludedDirs,
+    maxDirs,
+    match: (entries) =>
+      entries.some((entry) => entry.isFile() && isPythonSourceFileName(entry.name)),
+    shouldDescend: (entry) => !entry.name.endsWith(".egg-info"),
+  });
 }
 
 export function findPythonProjectContext(cwd: string = process.cwd()): PythonProjectContext {

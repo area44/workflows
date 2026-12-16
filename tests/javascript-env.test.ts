@@ -603,7 +603,7 @@ describe("javascript-env", () => {
 
     it("should not select 'check' script when fix/format/lint are missing", () => {
       const scripts = { check: "vp check" };
-      // check mode removed, so check scripts are not selected
+      // Check scripts are not selected
       expect(selectAutofixScripts(scripts)).toEqual([]);
     });
 

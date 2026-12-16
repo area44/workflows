@@ -1,92 +1,150 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isWithin } from "./directory";
-
-/**
- * Result of a bounded directory scan.
- *
- * - `found`: whether a matching entry was encountered.
- * - `complete`: whether the scan finished without hitting the directory limit.
- *   When `false`, the result is best-effort: absence of a match is not definitive.
- * - `visited`: number of directories read.
- */
 export interface ScanResult {
   found: boolean;
   complete: boolean;
   visited: number;
 }
 
-/**
- * Options for {@link scanDirectory}.
- */
-export interface ScanOptions {
-  /** Directories to skip by name (e.g. `node_modules`, `.git`). */
-  excludedDirs?: readonly string[];
-  /** Maximum number of directories to read before stopping. */
-  maxDirs: number;
-  /** Predicate evaluated on each directory's entries; return true to stop and report found. */
-  match: (entries: fs.Dirent[], currentDir: string) => boolean | "prune";
-  /** Optional predicate to decide whether to descend into a subdirectory. */
-  shouldDescend?: (entry: fs.Dirent, currentDir: string) => boolean;
+export interface DirectoryScanResult<T> extends ScanResult {
+  matches: T[];
 }
 
-/**
- * Traverses a directory tree breadth-first, bounded by `maxDirs` directory reads.
- *
- * Skips directories whose name is listed in `excludedDirs`. The `match` predicate inspects
- * each directory's entries; return `true` to report a match and stop, or `"prune"` to report a
- * match but avoid descending further into that directory. Use `shouldDescend` to skip
- * subdirectories (e.g. dependency caches, build output, VCS metadata).
- *
- * Returns a `ScanResult` so callers can distinguish a complete negative result from an
- * incomplete (limit-exhausted) scan.
- */
-export function scanDirectory(root: string, options: ScanOptions): ScanResult {
-  const { excludedDirs = [], maxDirs, match, shouldDescend } = options;
-  const excluded = new Set(excludedDirs);
+export interface ScanOptions {
+  excludedDirs?: readonly string[];
+  maxDirs: number;
+  maxDepth?: number;
+  match: (entries: fs.Dirent[], currentDir: string) => boolean | "prune";
+  shouldDescend?: (entry: fs.Dirent) => boolean;
+}
 
+export interface CollectScanOptions<T> {
+  excludedDirs?: readonly string[];
+  maxDirs: number;
+  maxDepth?: number;
+  collect: (entries: fs.Dirent[], currentDir: string) => T[];
+  prune?: (entries: fs.Dirent[], currentDir: string) => boolean;
+  shouldDescend?: (entry: fs.Dirent) => boolean;
+}
+
+interface TraverseOptions {
+  excludedDirs?: readonly string[];
+  maxDirs: number;
+  maxDepth?: number;
+  shouldDescend?: (entry: fs.Dirent) => boolean;
+  visit: (entries: fs.Dirent[], currentDir: string) => "stop" | "prune" | void;
+}
+
+function traverseDirectory(
+  root: string,
+  options: TraverseOptions,
+): { complete: boolean; visited: number; stopped: boolean } {
   if (!fs.existsSync(root)) {
-    return { found: false, complete: true, visited: 0 };
+    return { complete: true, visited: 0, stopped: false };
   }
 
-  const queue: string[] = [root];
+  const excluded = new Set(options.excludedDirs ?? []);
+  const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
   let head = 0;
   let visited = 0;
+  let incomplete = false;
 
-  while (head < queue.length && visited < maxDirs) {
-    const currentDir = queue[head++];
+  while (head < queue.length) {
+    if (visited >= options.maxDirs) {
+      return { complete: false, visited, stopped: false };
+    }
+    const { dir: currentDir, depth } = queue[head++];
     visited++;
 
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(currentDir, { withFileTypes: true });
     } catch {
+      // Unreadable directory: mark scan incomplete (absence is best-effort) but
+      // continue exploring the remaining queued branches.
+      incomplete = true;
       continue;
     }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
 
-    const outcome = match(entries, currentDir);
-    if (outcome === true) {
-      return { found: true, complete: true, visited };
+    const outcome = options.visit(entries, currentDir);
+    if (outcome === "stop") {
+      return { complete: head >= queue.length && !incomplete, visited, stopped: true };
     }
     if (outcome === "prune") {
       continue;
     }
-
+    if (options.maxDepth !== undefined && depth >= options.maxDepth) {
+      continue;
+    }
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      if (excluded.has(entry.name)) continue;
-      if (shouldDescend && !shouldDescend(entry, currentDir)) continue;
-      const candidate = path.join(currentDir, entry.name);
-      if (shouldDescend && !isWithin(root, candidate)) continue;
-      queue.push(candidate);
+      if (
+        entry.isDirectory() &&
+        !excluded.has(entry.name) &&
+        (options.shouldDescend?.(entry) ?? true)
+      ) {
+        const candidate = path.join(currentDir, entry.name);
+        // Do not descend into nested git repositories: they are separate projects/scopes
+        // (e.g. a checked-out action source) and must not be folded into this scan.
+        if (fs.existsSync(path.join(candidate, ".git"))) {
+          continue;
+        }
+        queue.push({ dir: candidate, depth: depth + 1 });
+      }
     }
   }
 
-  // The scan is complete only when the queue was fully drained. Exiting because
-  // `visited >= maxDirs` means the limit was reached before the tree was exhausted,
-  // so a negative result is best-effort, not definitive.
-  return { found: false, complete: head >= queue.length, visited };
+  return { complete: head >= queue.length && !incomplete, visited, stopped: false };
 }
 
-export { isWithin };
+export function scanDirectory(root: string, options: ScanOptions): ScanResult {
+  let found = false;
+  const result = traverseDirectory(root, {
+    excludedDirs: options.excludedDirs,
+    maxDirs: options.maxDirs,
+    maxDepth: options.maxDepth,
+    shouldDescend: options.shouldDescend,
+    visit: (entries, currentDir) => {
+      const outcome = options.match(entries, currentDir);
+      if (outcome === true) {
+        found = true;
+        return "stop";
+      }
+      if (outcome === "prune") {
+        return "prune";
+      }
+      return undefined;
+    },
+  });
+  return { found, complete: result.complete, visited: result.visited };
+}
+
+export function collectDirectoryMatches<T>(
+  root: string,
+  options: CollectScanOptions<T>,
+): DirectoryScanResult<T> {
+  const matches: T[] = [];
+  const result = traverseDirectory(root, {
+    excludedDirs: options.excludedDirs,
+    maxDirs: options.maxDirs,
+    maxDepth: options.maxDepth,
+    shouldDescend: options.shouldDescend,
+    visit: (entries, currentDir) => {
+      matches.push(...options.collect(entries, currentDir));
+      if (options.prune?.(entries, currentDir)) {
+        return "prune";
+      }
+      return undefined;
+    },
+  });
+  return {
+    found: matches.length > 0,
+    complete: result.complete,
+    visited: result.visited,
+    matches,
+  };
+}
+
+export const scanDirectoryCollect = collectDirectoryMatches;
+export const collectFromDirectory = collectDirectoryMatches;

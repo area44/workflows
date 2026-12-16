@@ -5,18 +5,7 @@ import type { ExecutionTask, LanguageProvider, ProjectContext, ToolAdapter } fro
 
 import { RuffAdapter } from "@/autofix/adapters/python/ruff";
 import { collectErrors, formatCommand, runLoggedCommand, TaskCancelledError } from "@/autofix/exec";
-import {
-  detectPythonPackageManager,
-  findPythonProjectContext,
-  hasPythonProject,
-  hasPythonSource,
-  validatePythonPmInfoStructure,
-  type PythonPackageManagerInfo,
-} from "@/python-env";
-import {
-  DEFAULT_MAX_SCAN_DIRS,
-  DEFAULT_NO_PROJECT_SCAN_DIRS,
-} from "@/python-env/project-inspector";
+import { validatePythonPmInfoStructure, type PythonPackageManagerInfo } from "@/python-env";
 
 const PYTHON_SETUP_OUTCOME_VARS = [
   "PYTHON_SETUP_OUTCOME",
@@ -117,25 +106,15 @@ async function runPythonProvider(
   tasks: ExecutionTask[],
   engine: ExecutionEngine,
 ): Promise<Error[]> {
-  const hasSourceCode =
-    context.python?.hasSource ??
-    (() => {
-      const ctx = findPythonProjectContext(context.cwd);
-      const hasProject = hasPythonProject(context.cwd, { ctx });
-      const maxScanDirs = hasProject ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-      return hasPythonSource(context.cwd, undefined, maxScanDirs).found;
-    })();
-  const isPythonProject = context.python?.hasProject ?? hasPythonProject(context.cwd);
+  const python = context.python;
+  const hasSourceCode = python?.hasSource ?? false;
+  const isPythonProject = python?.hasProject ?? false;
 
   const errors: Error[] = [];
 
   // Install Python dependencies for detected Python projects
   if (isPythonProject && !anySetupFailed(PYTHON_SETUP_OUTCOME_VARS)) {
-    const pmInfo = detectPythonPackageManager(context.cwd, undefined, {
-      ctx: context.python?.inspection ?? undefined,
-      hasSource: hasSourceCode,
-      isProject: isPythonProject,
-    });
+    const pmInfo = python?.packageManager ?? null;
     if (pmInfo) {
       try {
         await installPythonDependencies(pmInfo, context.cwd, engine.getSignal());
@@ -177,10 +156,7 @@ export class PythonLanguageProvider implements LanguageProvider {
 
   public detect(context: ProjectContext): boolean {
     const py = context.python;
-    if (py?.hasSource || py?.hasProject || py?.hasManifest) {
-      return true;
-    }
-    return hasPythonProject(context.cwd);
+    return Boolean(py?.hasSource || py?.hasProject || py?.hasManifest);
   }
 
   public getAdapters(_context: ProjectContext): ToolAdapter[] {

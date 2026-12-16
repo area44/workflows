@@ -1,7 +1,6 @@
 import type {
   AdapterDetectionResult,
   Capability,
-  ExecutionMode,
   ExecutionTask,
   ProjectContext,
   ToolAdapter,
@@ -23,7 +22,7 @@ export class RuffAdapter implements ToolAdapter {
     return { detected: false, reason: "no Python source files detected" };
   }
 
-  public plan(context: ProjectContext, _mode: ExecutionMode): ExecutionTask[] {
+  public plan(context: ProjectContext): ExecutionTask[] {
     return [
       {
         id: "ruff-lint-fix",
@@ -32,7 +31,6 @@ export class RuffAdapter implements ToolAdapter {
         executable: "ruff",
         args: ["check", "--fix", "."],
         cwd: context.cwd,
-        mode: "fix",
         description: "Ruff: lint autofix",
         resolution: "path",
         formatFailure: ruffFormatFailure,
@@ -44,7 +42,6 @@ export class RuffAdapter implements ToolAdapter {
         executable: "ruff",
         args: ["format", "."],
         cwd: context.cwd,
-        mode: "fix",
         description: "Ruff: format",
         resolution: "path",
         formatFailure: ruffFormatFailure,

@@ -298,15 +298,12 @@ function classifyScriptInternal(
   if (commands.length === 0) return "unknown";
 
   let hasReadOnly = false;
+  let allWriteCapable = true;
 
   for (const cmd of commands) {
     const inspection = inspectAndTokenizeCommandLine(cmd);
     const tokens = getCommandInvocationTokens(inspection.tokens);
     const classification = classifyInvocation(tokens, scripts, activePath);
-
-    if (classification === "write-capable") {
-      return "write-capable";
-    }
 
     if (inspection.hasUnsupportedSyntax) {
       return "unknown";
@@ -317,9 +314,13 @@ function classifyScriptInternal(
     }
     if (classification === "read-only") {
       hasReadOnly = true;
+      allWriteCapable = false;
     }
   }
 
+  if (allWriteCapable) {
+    return "write-capable";
+  }
   return hasReadOnly ? "read-only" : "unknown";
 }
 
@@ -336,10 +337,10 @@ function hasVerifiedFormattingCommand(
   activePath: Set<string> = new Set(),
 ): boolean {
   const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError) {
+  if (hasSyntaxError || invocations.length === 0) {
     return false;
   }
-  return invocations.some((tokens) => {
+  return invocations.every((tokens) => {
     const target = extractDelegatedTarget(tokens);
     if (target) {
       if (activePath.has(target)) return false;
@@ -371,10 +372,10 @@ function hasVerifiedLintingCommand(
   activePath: Set<string> = new Set(),
 ): boolean {
   const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError) {
+  if (hasSyntaxError || invocations.length === 0) {
     return false;
   }
-  return invocations.some((tokens) => {
+  return invocations.every((tokens) => {
     const target = extractDelegatedTarget(tokens);
     if (target) {
       if (activePath.has(target)) return false;
@@ -403,10 +404,10 @@ function hasVerifiedFullCheckCommand(
   activePath: Set<string> = new Set(),
 ): boolean {
   const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError) {
+  if (hasSyntaxError || invocations.length === 0) {
     return false;
   }
-  return invocations.some((tokens) => {
+  return invocations.every((tokens) => {
     const target = extractDelegatedTarget(tokens);
     if (target) {
       if (activePath.has(target)) return false;
@@ -430,6 +431,84 @@ function hasVerifiedFullCheckCommand(
     }
     return false;
   });
+}
+
+function getVerifiedCapabilities(
+  command: string,
+  scripts: Record<string, string> = {},
+  activePath: Set<string> = new Set(),
+): Set<string> | null {
+  const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
+  if (hasSyntaxError || invocations.length === 0) {
+    return null;
+  }
+  const capabilities = new Set<string>();
+  for (const tokens of invocations) {
+    const target = extractDelegatedTarget(tokens);
+    if (target) {
+      if (activePath.has(target)) return null;
+      const targetScript = scripts[target];
+      if (!targetScript) return null;
+      activePath.add(target);
+      try {
+        const childCaps = getVerifiedCapabilities(targetScript, scripts, activePath);
+        if (!childCaps) return null;
+        for (const cap of childCaps) capabilities.add(cap);
+      } finally {
+        activePath.delete(target);
+      }
+      continue;
+    }
+    const wrappedScript = extractShellWrapperScript(tokens);
+    if (wrappedScript !== undefined) {
+      const childCaps = getVerifiedCapabilities(wrappedScript, scripts, activePath);
+      if (!childCaps) return null;
+      for (const cap of childCaps) capabilities.add(cap);
+      continue;
+    }
+    let hasFormat = false;
+    let hasLint = false;
+    if (
+      isPrettierWrite(tokens) ||
+      isOxfmtWrite(tokens) ||
+      isBiomeFormatWrite(tokens) ||
+      isVpFmtWrite(tokens)
+    ) {
+      hasFormat = true;
+    }
+    if (
+      isEslintFix(tokens) ||
+      isOxlintFix(tokens) ||
+      isBiomeLintWrite(tokens) ||
+      isVpLintFix(tokens)
+    ) {
+      hasLint = true;
+    }
+    if (isBiomeCheckWrite(tokens)) {
+      hasFormat = true;
+      hasLint = true;
+    }
+    const [exe, sub] = tokens;
+    if (exe === "vp" && sub === "check") {
+      if (tokens.some((t) => t === "--fix" || t.startsWith("--fix="))) {
+        hasFormat = true;
+        hasLint = true;
+      }
+    }
+    if (!hasFormat && !hasLint) return null;
+    if (hasFormat) capabilities.add("format");
+    if (hasLint) capabilities.add("lint");
+  }
+  return capabilities;
+}
+
+function hasVerifiedCombinedFixCommand(
+  command: string,
+  scripts: Record<string, string> = {},
+  activePath: Set<string> = new Set(),
+): boolean {
+  const capabilities = getVerifiedCapabilities(command, scripts, activePath);
+  return capabilities !== null && capabilities.has("format") && capabilities.has("lint");
 }
 
 function checkCoverage(
@@ -469,30 +548,16 @@ export function resolveFormatCheckCandidate(scripts: Record<string, string>): st
   return undefined;
 }
 
-export function resolveFormatScript(
-  scripts: Record<string, string>,
-  mode: "fix" | "check",
-): string | undefined {
-  if (mode === "fix") {
-    return resolveFormatFixCandidate(scripts);
-  }
-  return resolveFormatCheckCandidate(scripts);
+export function resolveFormatScript(scripts: Record<string, string>): string | undefined {
+  return resolveFormatFixCandidate(scripts);
 }
 
-export function resolveLintScript(
-  scripts: Record<string, string>,
-  mode: "fix" | "check",
-): string | undefined {
-  if (mode === "fix") {
-    if (scripts["lint:fix"]) return "lint:fix";
-    if (scripts["lint:write"]) return "lint:write";
-    return undefined;
-  }
-  if (scripts["lint:check"] && classifyScript(scripts["lint:check"], scripts) === "read-only") {
-    return "lint:check";
-  }
-  if (scripts.lint && classifyScript(scripts.lint, scripts) === "read-only") {
-    return "lint";
+export function resolveLintScript(scripts: Record<string, string>): string | undefined {
+  const candidates = ["lint:fix", "lint:write"];
+  for (const name of candidates) {
+    if (scripts[name] && hasVerifiedLintingCommand(scripts[name], scripts)) {
+      return name;
+    }
   }
   return undefined;
 }
@@ -501,5 +566,6 @@ export {
   hasVerifiedFormattingCommand,
   hasVerifiedLintingCommand,
   hasVerifiedFullCheckCommand,
+  hasVerifiedCombinedFixCommand,
   checkCoverage,
 };

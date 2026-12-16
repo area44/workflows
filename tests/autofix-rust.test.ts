@@ -9,6 +9,7 @@ import { CargoAdapter } from "@/autofix/adapters/rust/cargo";
 import { ClippyAdapter } from "@/autofix/adapters/rust/clippy";
 import { RustfmtAdapter } from "@/autofix/adapters/rust/rustfmt";
 import { disabledCapabilities } from "@/autofix/capabilities";
+import { buildProjectContexts } from "@/autofix/context-builder";
 import { ExecutionEngine } from "@/autofix/engine";
 import { planExecution } from "@/autofix/planner/index";
 import { RustLanguageProvider } from "@/autofix/providers/rust";
@@ -67,6 +68,25 @@ function makeContext(cwd: string, inspection = true) {
   };
 }
 
+async function contextFor(cwd: string) {
+  const contexts = await buildProjectContexts(cwd);
+  return (
+    contexts.find((c) => c.cwd === path.resolve(cwd)) ??
+    contexts.find((c) => c.rust?.hasManifest || c.rust?.hasProject || c.rust?.hasSource) ??
+    contexts[0]
+  );
+}
+
+async function planCargoAcrossContexts(dir: string) {
+  const contexts = await buildProjectContexts(dir);
+  const tasks = [];
+  for (const ctx of contexts) {
+    const plan = await planExecution(defaultRegistry, ctx);
+    tasks.push(...plan.tasks.filter((t) => t.toolId === "cargo"));
+  }
+  return tasks;
+}
+
 describe("CargoAdapter", () => {
   describe("detect", () => {
     it("returns false when there is no Cargo project", () => {
@@ -76,11 +96,11 @@ describe("CargoAdapter", () => {
       expect(result.detected).toBe(false);
     });
 
-    it("returns true when a Cargo.toml is present", () => {
+    it("returns true when a Cargo.toml is present", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       const adapter = new CargoAdapter();
-      const result = adapter.detect({ cwd: dir });
+      const result = adapter.detect(await contextFor(dir));
       expect(result.detected).toBe(true);
     });
   });
@@ -89,15 +109,15 @@ describe("CargoAdapter", () => {
     it("returns no tasks when there is no Cargo project", async () => {
       const dir = makeTempDir();
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      const tasks = await adapter.plan(await contextFor(dir));
       expect(tasks).toEqual([]);
     });
 
-    it("returns no tasks in check mode", async () => {
+    it("returns no tasks when Cargo.lock is missing", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      const tasks = await adapter.plan(await contextFor(dir));
       expect(tasks).toEqual([]);
     });
 
@@ -106,7 +126,7 @@ describe("CargoAdapter", () => {
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       writeFile(dir, "Cargo.lock", "");
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      const tasks = await adapter.plan(await contextFor(dir));
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
       expect(tasks[0].args).toEqual(["fetch"]);
@@ -117,7 +137,7 @@ describe("CargoAdapter", () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      const tasks = await adapter.plan(await contextFor(dir));
       expect(tasks).toEqual([]);
     });
 
@@ -126,7 +146,7 @@ describe("CargoAdapter", () => {
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       writeFile(dir, "Cargo.lock", "");
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      const tasks = await adapter.plan(await contextFor(dir));
       expect(tasks).toHaveLength(1);
       expect(tasks[0].args).toEqual(["fetch"]);
     });
@@ -136,7 +156,7 @@ describe("CargoAdapter", () => {
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       writeFile(dir, "Cargo.lock", "");
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan({ cwd: dir }, "fix");
+      const tasks = await adapter.plan(await contextFor(dir));
       expect(tasks).toHaveLength(1);
       expect(tasks[0].args).not.toContain("update");
       expect(tasks[0].args).not.toContain("generate-lockfile");
@@ -155,10 +175,10 @@ describe("CargoAdapter", () => {
       expect(ctx.isWorkspace).toBe(true);
 
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan(
-        { cwd: memberDir, rust: { ...makeContext(memberDir).rust, inspection: ctx } },
-        "fix",
-      );
+      const tasks = await adapter.plan({
+        cwd: memberDir,
+        rust: { ...makeContext(memberDir).rust, inspection: ctx },
+      });
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
       expect(tasks[0].args).toEqual(["fetch"]);
@@ -173,7 +193,7 @@ describe("CargoAdapter", () => {
       writeFile(subDir, "Cargo.lock", "");
 
       const adapter = new CargoAdapter();
-      const tasks = await adapter.plan(makeContext(subDir), "fix");
+      const tasks = await adapter.plan(makeContext(subDir));
       expect(tasks).toHaveLength(1);
       expect(tasks[0].cwd).toBe(subDir);
       expect(tasks[0].args).toEqual(["fetch"]);
@@ -190,25 +210,7 @@ describe("CargoAdapter", () => {
       writeFile(bDir, "Cargo.toml", '[package]\nname = "backend-b"\nversion = "0.1.0"\n');
       writeFile(bDir, "Cargo.lock", "");
 
-      const ctx = inspectRustProject(root);
-      const plan = await planExecution(
-        defaultRegistry,
-        {
-          cwd: root,
-          rust: {
-            hasProject: true,
-            hasSource: false,
-            isWorkspace: false,
-            inspection: ctx,
-            hasManifest: true,
-            hasWorkspace: false,
-            capabilities: disabledCapabilities(),
-          },
-        },
-        "fix",
-      );
-
-      const cargoTasks = plan.tasks.filter((t) => t.toolId === "cargo");
+      const cargoTasks = await planCargoAcrossContexts(root);
       expect(cargoTasks).toHaveLength(2);
       expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([aDir, bDir]);
       expect(cargoTasks.map((t) => t.id).sort()).toEqual([
@@ -233,14 +235,7 @@ describe("CargoAdapter", () => {
       writeFile(standaloneDir, "Cargo.toml", '[package]\nname = "standalone"\nversion = "0.1.0"\n');
       writeFile(standaloneDir, "Cargo.lock", "");
 
-      const ctx = inspectRustProject(root);
-      const plan = await planExecution(
-        defaultRegistry,
-        { cwd: root, rust: { ...makeContext(root).rust, inspection: ctx } },
-        "fix",
-      );
-
-      const cargoTasks = plan.tasks.filter((t) => t.toolId === "cargo");
+      const cargoTasks = await planCargoAcrossContexts(root);
       // Workspace root syncs once; member is deduplicated; independent project gets its own task.
       expect(cargoTasks).toHaveLength(2);
       expect(cargoTasks.map((t) => t.cwd).sort()).toEqual([root, standaloneDir]);
@@ -264,12 +259,12 @@ describe("RustfmtAdapter", () => {
       expect(result.detected).toBe(false);
     });
 
-    it("returns true when Rust source is present", () => {
+    it("returns true when Rust source is present", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       fs.mkdirSync(path.join(dir, "src"), { recursive: true });
       writeFile(dir, "src/main.rs", "fn main() {}");
-      const result = new RustfmtAdapter().detect({ cwd: dir });
+      const result = new RustfmtAdapter().detect(await contextFor(dir));
       expect(result.detected).toBe(true);
     });
   });
@@ -278,7 +273,7 @@ describe("RustfmtAdapter", () => {
     it("returns no tasks when there is no Rust source", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
-      const tasks = new RustfmtAdapter().plan(makeContext(dir), "fix");
+      const tasks = new RustfmtAdapter().plan(makeContext(dir));
       expect(tasks).toEqual([]);
     });
 
@@ -287,7 +282,7 @@ describe("RustfmtAdapter", () => {
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       fs.mkdirSync(path.join(dir, "src"), { recursive: true });
       writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
-      const tasks = new RustfmtAdapter().plan(makeContext(dir), "fix");
+      const tasks = new RustfmtAdapter().plan(makeContext(dir));
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
       expect(tasks[0].args).toEqual(["fmt", "--all"]);
@@ -303,7 +298,7 @@ describe("RustfmtAdapter", () => {
       writeFile(memberDir, "Cargo.toml", '[package]\nname = "member-a"\nversion = "0.1.0"\n');
       writeFile(memberDir, "src/lib.rs", "pub fn f() {}\n");
 
-      const tasks = new RustfmtAdapter().plan(makeContext(memberDir), "fix");
+      const tasks = new RustfmtAdapter().plan(makeContext(memberDir));
       expect(tasks).toHaveLength(1);
       expect(tasks[0].cwd).toBe(wsDir);
       expect(tasks[0].args).toEqual(["fmt", "--all"]);
@@ -319,10 +314,10 @@ describe("ClippyAdapter", () => {
       expect(result.detected).toBe(false);
     });
 
-    it("returns true when a Cargo.toml is present", () => {
+    it("returns true when a Cargo.toml is present", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
-      const result = new ClippyAdapter().detect({ cwd: dir });
+      const result = new ClippyAdapter().detect(await contextFor(dir));
       expect(result.detected).toBe(true);
     });
   });
@@ -331,7 +326,7 @@ describe("ClippyAdapter", () => {
     it("returns no tasks when there is no Rust source", async () => {
       const dir = makeTempDir();
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
-      const tasks = new ClippyAdapter().plan(makeContext(dir), "fix");
+      const tasks = new ClippyAdapter().plan(makeContext(dir));
       expect(tasks).toEqual([]);
     });
 
@@ -341,7 +336,7 @@ describe("ClippyAdapter", () => {
       writeFile(dir, "Cargo.lock", "");
       fs.mkdirSync(path.join(dir, "src"), { recursive: true });
       writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
-      const tasks = new ClippyAdapter().plan(makeContext(dir), "fix");
+      const tasks = new ClippyAdapter().plan(makeContext(dir));
       expect(tasks).toHaveLength(1);
       expect(tasks[0].executable).toBe("cargo");
       expect(tasks[0].args).toEqual([
@@ -361,7 +356,7 @@ describe("ClippyAdapter", () => {
       writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
       fs.mkdirSync(path.join(dir, "src"), { recursive: true });
       writeFile(dir, "src/lib.rs", "pub fn f() {}\n");
-      const tasks = new ClippyAdapter().plan(makeContext(dir), "fix");
+      const tasks = new ClippyAdapter().plan(makeContext(dir));
       expect(tasks).toEqual([]);
     });
 
@@ -374,7 +369,7 @@ describe("ClippyAdapter", () => {
       writeFile(memberDir, "Cargo.toml", '[package]\nname = "member-a"\nversion = "0.1.0"\n');
       writeFile(memberDir, "src/lib.rs", "pub fn f() {}\n");
 
-      const tasks = new ClippyAdapter().plan(makeContext(memberDir), "fix");
+      const tasks = new ClippyAdapter().plan(makeContext(memberDir));
       expect(tasks).toHaveLength(1);
       expect(tasks[0].cwd).toBe(wsDir);
     });
@@ -382,11 +377,11 @@ describe("ClippyAdapter", () => {
 });
 
 describe("RustLanguageProvider", () => {
-  it("detects a Rust project", () => {
+  it("detects a Rust project", async () => {
     const dir = makeTempDir();
     writeFile(dir, "Cargo.toml", '[package]\nname = "demo"\nversion = "0.1.0"\n');
     const provider = new RustLanguageProvider();
-    expect(provider.detect({ cwd: dir })).toBe(true);
+    expect(provider.detect(await contextFor(dir))).toBe(true);
   });
 
   it("does not detect a non-Rust project", () => {
@@ -415,7 +410,6 @@ describe("RustLanguageProvider", () => {
           executable: "cargo",
           args: ["fix"],
           cwd: originalCwd,
-          mode: "fix",
         },
       ],
       engine,
@@ -424,7 +418,7 @@ describe("RustLanguageProvider", () => {
     expect(errors[0].message).toBe("Rust toolchain setup failed.");
   });
 
-  it("executes cargo check and reports failure on non-zero exit", async () => {
+  it("executes cargo tasks and reports failure on non-zero exit", async () => {
     process.env.RUST_SETUP_OUTCOME = "success";
     vi.mocked(exec.exec).mockResolvedValue(1);
     const provider = new RustLanguageProvider();
@@ -439,7 +433,6 @@ describe("RustLanguageProvider", () => {
           executable: "cargo",
           args: ["fix"],
           cwd: originalCwd,
-          mode: "fix",
         },
       ],
       engine,
@@ -448,7 +441,7 @@ describe("RustLanguageProvider", () => {
     expect(exec.exec).toHaveBeenCalledWith("/usr/bin/cargo", ["fix"], expect.anything());
   });
 
-  it("reports success when cargo check exits zero", async () => {
+  it("reports success when cargo tasks exit zero", async () => {
     process.env.RUST_SETUP_OUTCOME = "success";
     const provider = new RustLanguageProvider();
     const engine = new ExecutionEngine();
@@ -462,7 +455,6 @@ describe("RustLanguageProvider", () => {
           executable: "cargo",
           args: ["fix"],
           cwd: originalCwd,
-          mode: "fix",
         },
       ],
       engine,

@@ -1,30 +1,18 @@
 import type { AutofixRegistry } from "@/autofix/registry";
 import type {
   Capability,
-  ExecutionMode,
   ExecutionTask,
   PlannedExecution,
   ProjectContext,
   ToolAdapter,
 } from "@/autofix/types";
 
-import { resolveVitePlusState } from "@/autofix/adapters/javascript/tools";
 import {
   computeJsCapabilities,
   computePythonCapabilities,
   computeRustCapabilities,
 } from "@/autofix/capabilities";
-import {
-  inspectJsProjectEnvironment,
-  hasJsSource,
-  hasJsWorkspace,
-  DEFAULT_NO_PROJECT_SCAN_DIRS as JS_NO_PROJECT_SCAN_DIRS,
-} from "@/javascript-env";
-import { hasPythonSource, findPythonProjectContext } from "@/python-env";
-import {
-  DEFAULT_MAX_SCAN_DIRS,
-  DEFAULT_NO_PROJECT_SCAN_DIRS,
-} from "@/python-env/project-inspector";
+import { buildProjectContexts } from "@/autofix/context-builder";
 
 import {
   processCandidateTools,
@@ -39,113 +27,130 @@ function deduplicateTasks(tasks: ExecutionTask[]): ExecutionTask[] {
   const deduplicatedTasks: ExecutionTask[] = [];
   const seenTaskIds = new Set<string>();
   for (const task of tasks) {
-    if (!seenTaskIds.has(task.id)) {
-      seenTaskIds.add(task.id);
+    const key = `${task.id}@${task.cwd}`;
+    if (!seenTaskIds.has(key)) {
+      seenTaskIds.add(key);
       deduplicatedTasks.push(task);
     }
   }
   return deduplicatedTasks;
 }
 
+function hasAnyLanguageSection(context: ProjectContext): boolean {
+  return Boolean(context.javascript || context.python || context.rust);
+}
+
+function withComputedCapabilities(context: ProjectContext): ProjectContext {
+  const effective: ProjectContext = { ...context };
+
+  if (effective.javascript && !effective.javascript.capabilities) {
+    effective.javascript = {
+      ...effective.javascript,
+      capabilities: computeJsCapabilities({
+        hasSource: effective.javascript.hasSource ?? false,
+        hasManifest:
+          effective.javascript.hasManifest ?? effective.javascript.env?.hasPackageJson ?? false,
+        hasWorkspace: effective.javascript.hasWorkspace ?? false,
+        sourceScanResult: effective.javascript.sourceScanResult,
+        packageManager: effective.javascript.packageManager ?? null,
+        env: effective.javascript.env ?? {
+          hasPackageJson: false,
+          hasPnpmLock: false,
+          hasPackageLock: false,
+          hasBunLock: false,
+          hasBunVersionFile: false,
+          hasNodeVersionFile: false,
+        },
+      }),
+    };
+  }
+
+  if (effective.python && !effective.python.capabilities) {
+    effective.python = {
+      ...effective.python,
+      capabilities: computePythonCapabilities({
+        hasSource: effective.python.hasSource ?? false,
+        hasProject: effective.python.hasProject ?? false,
+        hasManifest: effective.python.hasManifest ?? false,
+        hasWorkspace: effective.python.hasWorkspace ?? false,
+        sourceScanResult: effective.python.sourceScanResult,
+        packageManager: effective.python.packageManager ?? null,
+      }),
+    };
+  }
+
+  if (effective.rust && !effective.rust.capabilities) {
+    effective.rust = {
+      ...effective.rust,
+      capabilities: computeRustCapabilities({
+        hasSource: effective.rust.hasSource ?? false,
+        hasProject: effective.rust.hasProject ?? false,
+        hasManifest: effective.rust.hasManifest ?? false,
+        hasWorkspace: effective.rust.hasWorkspace ?? false,
+        sourceScanResult: effective.rust.sourceScanResult,
+        hasCargoLock: effective.rust.inspection?.hasCargoLock ?? false,
+        edition: effective.rust.inspection?.edition,
+      }),
+    };
+  }
+
+  return effective;
+}
+
 export class Planner {
   constructor(private readonly registry: AutofixRegistry) {}
 
-  async plan(context: ProjectContext, mode: ExecutionMode = "fix"): Promise<PlannedExecution> {
-    const pythonSourceScan =
-      context.python?.sourceScanResult ??
-      (() => {
-        const ctx = findPythonProjectContext(context.cwd);
-        const hasManifest = Boolean(
-          ctx.pyprojectDir ||
-          ctx.hasRequirementsTxt ||
-          ctx.hasSetupPy ||
-          ctx.hasSetupCfg ||
-          ctx.hasUvLock,
-        );
-        const maxScanDirs = hasManifest ? DEFAULT_MAX_SCAN_DIRS : DEFAULT_NO_PROJECT_SCAN_DIRS;
-        return hasPythonSource(context.cwd, undefined, maxScanDirs);
-      })();
-    const resolvedHasPythonSource = context.python?.hasSource ?? pythonSourceScan.found;
-    const resolvedJsEnv = context.javascript?.env ?? inspectJsProjectEnvironment(context.cwd);
-
-    // Compute JS source/manifest from the environment when not precomputed on the context.
-    const jsScanLimit = resolvedJsEnv.hasPackageJson
-      ? DEFAULT_MAX_SCAN_DIRS
-      : JS_NO_PROJECT_SCAN_DIRS;
-    const jsSourceScan =
-      context.javascript?.sourceScanResult ?? hasJsSource(context.cwd, undefined, jsScanLimit);
-    const jsHasSource = jsSourceScan.found;
-    const jsHasManifest = context.javascript?.hasManifest ?? resolvedJsEnv.hasPackageJson;
-    const jsHasWorkspace =
-      context.javascript?.hasWorkspace ?? hasJsWorkspace(resolvedJsEnv.packageJson);
-
-    // Resolve Vite+ state once per plan execution so detect() and plan() share the same
-    // result instead of each re-inspecting the filesystem or re-resolving the `vp` binary.
-    // Resolve when there's a package.json OR when there's JS/TS source (for source-only projects).
-    let vitePlusState = context.javascript?.vitePlusState;
-    if (!vitePlusState && (resolvedJsEnv.hasPackageJson || jsHasSource)) {
-      vitePlusState = await resolveVitePlusState({
-        cwd: context.cwd,
-        javascript: { env: resolvedJsEnv },
-      });
+  async plan(context: ProjectContext): Promise<PlannedExecution> {
+    // A bare `{ cwd }` context carries no inspection data. The planner never discovers
+    // projects or inspects the filesystem itself; such contexts are expanded once through
+    // the shared `buildProjectContexts` builder and then planned from the built contexts.
+    // A context with any language section is used exactly as supplied.
+    if (!hasAnyLanguageSection(context)) {
+      const contexts = await buildProjectContexts(context.cwd);
+      if (contexts.length === 0) {
+        const empty: ProjectContext = { cwd: context.cwd };
+        return {
+          tasks: [],
+          selectedTools: [],
+          skippedTools: [],
+          summary: formatExecutionPlanSummary(this.registry, empty, [], [], []),
+        };
+      }
+      if (contexts.length === 1) {
+        return this.plan(contexts[0]);
+      }
+      const mergedTasks: ExecutionTask[] = [];
+      const mergedSelected: ToolRecord[] = [];
+      const mergedSkipped: PlannedExecution["skippedTools"] = [];
+      const summaries: string[] = [];
+      for (const ctx of contexts) {
+        const plan = await this.plan(ctx);
+        mergedTasks.push(...plan.tasks);
+        for (const tool of plan.selectedTools) {
+          if (!mergedSelected.some((existing) => existing.id === tool.id)) {
+            mergedSelected.push(tool);
+          }
+        }
+        for (const tool of plan.skippedTools) {
+          if (
+            !mergedSkipped.some(
+              (existing) => existing.id === tool.id && existing.reason === tool.reason,
+            )
+          ) {
+            mergedSkipped.push(tool);
+          }
+        }
+        summaries.push(plan.summary);
+      }
+      return {
+        tasks: deduplicateTasks(mergedTasks),
+        selectedTools: mergedSelected,
+        skippedTools: mergedSkipped,
+        summary: summaries.join("\n\n"),
+      };
     }
 
-    const effectiveContext: ProjectContext = {
-      cwd: context.cwd,
-      javascript: {
-        ...context.javascript,
-        env: resolvedJsEnv,
-        packageManager: context.javascript?.packageManager,
-        vitePlusState,
-        hasSource: jsHasSource,
-        sourceScanResult: jsSourceScan,
-        hasManifest: jsHasManifest,
-        hasWorkspace: jsHasWorkspace,
-        capabilities: computeJsCapabilities({
-          hasSource: jsHasSource,
-          hasManifest: jsHasManifest,
-          hasWorkspace: jsHasWorkspace,
-          sourceScanResult: jsSourceScan,
-          packageManager: context.javascript?.packageManager ?? null,
-          env: resolvedJsEnv,
-        }),
-      },
-      python: {
-        hasSource: resolvedHasPythonSource,
-        sourceScanResult: pythonSourceScan,
-        hasProject: context.python?.hasProject ?? false,
-        hasManifest: context.python?.hasManifest ?? false,
-        hasWorkspace: context.python?.hasWorkspace ?? false,
-        capabilities: computePythonCapabilities({
-          hasSource: resolvedHasPythonSource,
-          hasProject: context.python?.hasProject ?? false,
-          hasManifest: context.python?.hasManifest ?? false,
-          hasWorkspace: context.python?.hasWorkspace ?? false,
-          sourceScanResult: pythonSourceScan,
-          packageManager: context.python?.packageManager ?? null,
-        }),
-        inspection: context.python?.inspection,
-        packageManager: context.python?.packageManager ?? null,
-      },
-      rust: context.rust
-        ? {
-            ...context.rust,
-            hasSource: context.rust.hasSource ?? false,
-            sourceScanResult: context.rust.sourceScanResult,
-            hasProject: context.rust.hasProject ?? false,
-            hasManifest: context.rust.hasManifest ?? false,
-            hasWorkspace: context.rust.hasWorkspace ?? false,
-            capabilities: computeRustCapabilities({
-              hasSource: context.rust.hasSource ?? false,
-              hasProject: context.rust.hasProject ?? false,
-              hasManifest: context.rust.hasManifest ?? false,
-              hasWorkspace: context.rust.hasWorkspace ?? false,
-              sourceScanResult: context.rust.sourceScanResult,
-              hasCargoLock: context.rust.inspection?.hasCargoLock ?? false,
-            }),
-          }
-        : undefined,
-    };
+    const effectiveContext = withComputedCapabilities(context);
 
     const selectedTools: ToolRecord[] = [];
     const skippedTools: Array<{ id: string; name: string; reason: string; providerId?: string }> =
@@ -174,8 +179,6 @@ export class Planner {
         const scope = adapter.scope ?? provider.id;
         if (result.detected) {
           if (result.isEligible === false) {
-            // Toolchain explicitly configured but not eligible (no executable, no dependency).
-            // Reserve its capabilities to prevent fallback to default tools (e.g., Vite+).
             const scopeCapabilities = getOrCreateScopeCapabilities(
               coveredCapabilitiesByScope,
               scope,
@@ -201,7 +204,6 @@ export class Planner {
         candidateTools,
         coveredCapabilitiesByScope,
         effectiveContext,
-        mode,
         selectedTools,
         skippedTools,
         tasks,
@@ -212,7 +214,6 @@ export class Planner {
       this.registry,
       coveredCapabilitiesByScope,
       effectiveContext,
-      mode,
       selectedTools,
       skippedTools,
       tasks,
@@ -244,10 +245,9 @@ export function createPlanner(registry: AutofixRegistry): Planner {
 export async function planExecution(
   registry: AutofixRegistry,
   context: ProjectContext,
-  mode: ExecutionMode = "fix",
 ): Promise<PlannedExecution> {
   const planner = createPlanner(registry);
-  return planner.plan(context, mode);
+  return planner.plan(context);
 }
 
 export { filterCandidateTasks } from "./scope-resolver";

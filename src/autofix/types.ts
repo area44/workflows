@@ -8,8 +8,6 @@ export type Capability = "lint" | "format" | "typecheck" | "assist" | "autofix" 
 
 export type ExecutableResolution = "project-binary" | "passthrough" | "path";
 
-export type ExecutionMode = "fix";
-
 /**
  * Status of a single Autofix capability (dependency maintenance, formatting, or linting).
  *
@@ -49,7 +47,6 @@ export interface ExecutionTask {
   executable: string;
   args: string[];
   cwd: string;
-  mode: ExecutionMode;
   env?: Record<string, string>;
   description?: string;
   toolName?: string;
@@ -80,14 +77,15 @@ export interface JavaScriptProjectContext {
   env: JsProjectEnvironment;
   packageManager?: SupportedPackageManager;
   /**
-   * Vite+ detection state resolved once per run (in `buildProjectContext` or the standalone
-   * JS entry points). Threaded through planning/execution so `detect()` and `plan()` reuse the
+   * Vite+ detection state resolved once per run (in `buildProjectContexts`). Threaded through planning/execution so `detect()` and `plan()` reuse the
    * same result instead of re-inspecting the filesystem or re-resolving the `vp` binary.
    * Lives on the per-run context, never on a shared adapter instance.
    */
   vitePlusState?: VitePlusState;
   /** Whether supported JavaScript/TypeScript source files exist (.js, .ts, .jsx, .tsx, .mjs, .cjs). */
   hasSource: boolean;
+  /** Source files discovered during the shared discovery pass, when collected. */
+  sourceFiles?: string[];
   /** Scan metadata for source detection. `complete: false` means the scan hit the directory
    * limit before exhausting the tree, so `hasSource: false` is best-effort, not definitive. */
   sourceScanResult?: { found: boolean; complete: boolean; visited: number };
@@ -111,6 +109,7 @@ export interface VitePlusState {
 
 export interface PythonProjectContextSummary {
   hasSource: boolean;
+  sourceFiles?: string[];
   /** Scan metadata for source detection. `complete: false` means the scan hit the directory
    * limit before exhausting the tree, so `hasSource: false` is best-effort, not definitive. */
   sourceScanResult?: { found: boolean; complete: boolean; visited: number };
@@ -172,7 +171,7 @@ export interface ToolAdapter {
 
   detect(context: ProjectContext): Promise<AdapterDetectionResult> | AdapterDetectionResult;
 
-  plan(context: ProjectContext, mode: ExecutionMode): Promise<ExecutionTask[]> | ExecutionTask[];
+  plan(context: ProjectContext): Promise<ExecutionTask[]> | ExecutionTask[];
 }
 
 export interface LanguageProvider {

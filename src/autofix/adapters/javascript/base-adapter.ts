@@ -4,7 +4,6 @@ import path from "node:path";
 import type {
   AdapterDetectionResult,
   Capability,
-  ExecutionMode,
   ExecutionTask,
   ProjectContext,
   ToolAdapter,
@@ -47,7 +46,7 @@ export async function detectToolAvailability(
   options: DetectToolOptions,
 ): Promise<AdapterDetectionResult> {
   const { toolName, executable, requiredPackage, hasConfig, extraPackages, platform } = options;
-  const pkg = context.javascript?.env.packageJson;
+  const pkg = context.javascript?.env?.packageJson;
   const packagesToCheck = [requiredPackage, ...(extraPackages ?? [])];
   const hasDep = packagesToCheck.some((dep) => hasDependency(pkg, dep));
 
@@ -135,7 +134,7 @@ export interface AdapterConfig {
   customDetect?: (
     context: ProjectContext,
   ) => Promise<AdapterDetectionResult> | AdapterDetectionResult;
-  customPlan?: (context: ProjectContext, mode: ExecutionMode) => Promise<ExecutionTask[]>;
+  customPlan?: (context: ProjectContext) => Promise<ExecutionTask[]>;
 }
 
 export abstract class BaseToolAdapter implements ToolAdapter {
@@ -157,7 +156,7 @@ export abstract class BaseToolAdapter implements ToolAdapter {
     }
 
     const hasPkgConfig = this.config.pkgConfigKeys?.some((key) =>
-      Boolean(context.javascript?.env.packageJson?.[key]),
+      Boolean(context.javascript?.env?.packageJson?.[key]),
     );
     const hasConfigFile = hasAnyConfigFile(context.cwd, this.config.configFiles);
     const hasConfig = Boolean(hasPkgConfig || hasConfigFile);
@@ -172,9 +171,9 @@ export abstract class BaseToolAdapter implements ToolAdapter {
     });
   }
 
-  public async plan(context: ProjectContext, _mode: ExecutionMode): Promise<ExecutionTask[]> {
+  public async plan(context: ProjectContext): Promise<ExecutionTask[]> {
     if (this.config.customPlan) {
-      return this.config.customPlan(context, "fix");
+      return this.config.customPlan(context);
     }
 
     const tasks = this.config.fixTasks;
@@ -188,7 +187,6 @@ export abstract class BaseToolAdapter implements ToolAdapter {
       executable: task.executable,
       args: task.args,
       cwd: context.cwd,
-      mode: "fix",
       description: task.description,
     }));
   }

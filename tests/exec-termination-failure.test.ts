@@ -157,7 +157,6 @@ describe("controlled run termination failure", () => {
       executable: "node",
       args: ["loop"],
       cwd: process.cwd(),
-      mode: "fix",
       resolution: "passthrough",
       timeoutMs: 20,
     };

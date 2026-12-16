@@ -1,7 +1,6 @@
 import type {
   AdapterDetectionResult,
   Capability,
-  ExecutionMode,
   ExecutionTask,
   ProjectContext,
   ToolAdapter,
@@ -19,12 +18,12 @@ export class JavaScriptScriptAdapter implements ToolAdapter {
   public readonly capabilities: readonly Capability[] = ["autofix", "format", "lint"];
 
   public detect(context: ProjectContext): AdapterDetectionResult {
-    const scripts = context.javascript?.env.packageJson?.scripts;
+    const scripts = context.javascript?.env?.packageJson?.scripts;
     if (!scripts || Object.keys(scripts).length === 0) {
       return { detected: false, reason: "no scripts declared in package.json" };
     }
 
-    const fixTasks = resolveScriptTasks(scripts, "fix");
+    const fixTasks = resolveScriptTasks(scripts);
 
     if (fixTasks.length > 0) {
       const uniqueNames = Array.from(new Set(fixTasks.map((t) => `"${t.scriptName}"`))).join(", ");
@@ -37,9 +36,9 @@ export class JavaScriptScriptAdapter implements ToolAdapter {
     };
   }
 
-  public plan(context: ProjectContext, _mode: ExecutionMode): ExecutionTask[] {
-    const scripts = context.javascript?.env.packageJson?.scripts || {};
-    const scriptMappings = resolveScriptTasks(scripts, "fix");
+  public plan(context: ProjectContext): ExecutionTask[] {
+    const scripts = context.javascript?.env?.packageJson?.scripts || {};
+    const scriptMappings = resolveScriptTasks(scripts);
 
     const pm = sanitizePackageManager(context.javascript?.packageManager || "npm");
     return scriptMappings.map((mapping) => {
@@ -52,7 +51,6 @@ export class JavaScriptScriptAdapter implements ToolAdapter {
         executable: pm,
         args: ["run", scriptName],
         cwd: context.cwd,
-        mode: "fix",
         description: `package.json script: ${pm} run ${scriptName}`,
         resolution: "passthrough",
         formatFailure: (displayCmd: string) =>

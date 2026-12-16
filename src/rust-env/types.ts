@@ -46,6 +46,14 @@ export interface RustProjectContext {
   /** rustfmt.toml or .rustfmt.toml present in cwd or ancestors. */
   hasRustfmtConfig: boolean;
   rustfmtConfigDir?: string;
+  /** Absolute path to the discovered rustfmt config file, when present. */
+  rustfmtConfigPath?: string;
+  /**
+   * Rust edition resolved during inspection: `[package] edition` from Cargo.toml
+   * (honoring `[workspace.package] edition` inheritance) or `edition` from the
+   * discovered rustfmt config. Never derived from the toolchain channel.
+   */
+  edition?: string;
   /** clippy.toml present in cwd or ancestors. */
   hasClippyConfig: boolean;
   clippyConfigDir?: string;
