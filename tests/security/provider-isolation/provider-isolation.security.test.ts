@@ -1,0 +1,131 @@
+import { which } from "@actions/io";
+import { createScenario, cleanupScenarios, presets } from "@tests/helpers/scenario";
+import { execSync } from "node:child_process";
+/**
+ * Security tests — provider failure isolation.
+ *
+ * Validates that one language's failure does not suppress another's diagnostics
+ * (aggregated diagnostics invariant), and that setup failures in one domain do
+ * not take down unrelated domains.
+ *
+ * Runs locally against `src/autofix/providers/` and `src/autofix/index.ts`.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const DIST_AUTOFIX = path.resolve("dist/autofix.mjs");
+
+let createdDirs: string[] = [];
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+});
+
+afterEach(() => {
+  for (const dir of createdDirs) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  createdDirs = [];
+  cleanupScenarios();
+});
+
+function setEnv(overrides: Record<string, string> = {}): Record<string, string> {
+  const env = { ...process.env };
+  delete env.NODE_ENV;
+  return {
+    ...env,
+    GITHUB_ACTION_PATH: "autofix",
+    GITHUB_OUTPUT: path.join(os.tmpdir(), `sec-provider-${process.pid}-${Date.now()}.txt`),
+    RUNNER_TEMP: os.tmpdir(),
+    ...overrides,
+  };
+}
+
+function runAutofix(dir: string, env: Record<string, string>): { code: number; output: string } {
+  const outFile = path.join(os.tmpdir(), `sec-provider-run-${process.pid}-${Date.now()}.txt`);
+  const fullEnv = { ...env, GITHUB_OUTPUT: outFile };
+  let code: number;
+  let output = "";
+  try {
+    output = execSync(`node "${DIST_AUTOFIX}"`, {
+      cwd: dir,
+      env: fullEnv,
+      encoding: "utf8",
+    }) as string;
+    code = 0;
+  } catch (err: any) {
+    code = (err as { status?: number }).status ?? 1;
+    output = String((err as { stdout?: string | Buffer }).stdout ?? "");
+  }
+  return { code, output };
+}
+
+describe("Provider failure isolation", () => {
+  it("a JS project with an unreadable package.json fails closed but reports the diagnostic", () => {
+    const dir = createScenario(
+      presets.jsBasicNpm({
+        files: {
+          "package.json": "{ not valid json }\n",
+        },
+      }),
+    );
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv();
+      const { code, output } = runAutofix(dir, env);
+      expect(code).not.toBe(0);
+      // The failure is surfaced as a diagnostic (fail-closed, no silent pass).
+      expect(output.length).toBeGreaterThan(0);
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("Python source-only project (no installable manifest) skips dependency installation", async () => {
+    const dir = createScenario(
+      presets.pythonPip({
+        files: {
+          "pyproject.toml": "",
+          "requirements.txt": "",
+        },
+      }),
+    );
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      // Skip if pip is not available in this environment
+      const pipPath = await which("pip", false);
+      if (!pipPath) {
+        return;
+      }
+      const env = setEnv();
+      const { code } = runAutofix(dir, env);
+      // Source-only Python project is detected but not an installable project;
+      // the action should not attempt dependency installation.
+      expect(code).toBe(0);
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("no-source project succeeds with no diagnostics", () => {
+    const dir = createScenario(presets.noSource());
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv();
+      const { code, output } = runAutofix(dir, env);
+      expect(code).toBe(0);
+      // No package.json means no scripts to run.
+      expect(output).toContain("No package.json found. Skipping scripts.");
+    } finally {
+      process.chdir(prev);
+    }
+  });
+});

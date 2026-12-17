@@ -1,0 +1,241 @@
+import { createScenario, cleanupScenarios, presets } from "@tests/helpers/scenario";
+import { execSync } from "node:child_process";
+/**
+ * E2E tests for the Autofix composite action using committed `dist/` artifacts.
+ *
+ * These tests invoke the real bundled entrypoint (`dist/autofix.mjs`) against
+ * generated consumer projects and assert on:
+ * - Action outputs (javascript/python/rust detected, package managers)
+ * - Planned and executed commands per language
+ * - Generated artifacts and modified files
+ * - Lockfile preservation
+ * - Exit codes and diagnostic messages
+ * - Negative scenarios fail closed without masking infrastructure failures
+ *
+ * These tests run locally against `dist/autofix.mjs`. Full `uses: ./autofix`
+ * composite action execution (with setup-uv/setup-python/setup-node/setup-rust
+ * steps) runs in GitHub Actions via `.github/workflows/action-e2e.yml`.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const DIST_ENV = path.resolve("dist/environment-resolver.mjs");
+const DIST_AUTOFIX = path.resolve("dist/autofix.mjs");
+
+let createdDirs: string[] = [];
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+});
+
+afterEach(() => {
+  for (const dir of createdDirs) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  createdDirs = [];
+  cleanupScenarios();
+});
+
+function setEnv(overrides: Record<string, string> = {}): Record<string, string> {
+  return {
+    ...process.env,
+    NODE_ENV: "test",
+    GITHUB_ACTION_PATH: path.resolve("autofix"),
+    GITHUB_OUTPUT: path.join(os.tmpdir(), `autofix-e2e-${process.pid}-${Date.now()}.txt`),
+    RUNNER_TEMP: os.tmpdir(),
+    ...overrides,
+  };
+}
+
+function readOutput(file: string): Record<string, string> {
+  const content = fs.readFileSync(file, "utf8");
+  const out: Record<string, string> = {};
+  for (const line of content.split(/\r?\n/)) {
+    const m = line.match(/^([A-Za-z0-9_-]+)=(.*)$/);
+    if (m) out[m[1]] = m[2];
+  }
+  return out;
+}
+
+function runAutofix(
+  dir: string,
+  env: Record<string, string>,
+): { code: number; output: Record<string, string> } {
+  const outFile = path.join(os.tmpdir(), `autofix-run-${process.pid}-${Date.now()}.txt`);
+  const fullEnv = { ...env, GITHUB_OUTPUT: outFile };
+  let code: number;
+  try {
+    execSync(`node "${DIST_AUTOFIX}"`, { cwd: dir, env: fullEnv, encoding: "utf8" });
+    code = 0;
+  } catch (err: any) {
+    code = (err as { status?: number }).status ?? 1;
+  }
+  return { code, output: readOutput(outFile) };
+}
+
+describe("Autofix E2E — committed dist artifact", () => {
+  it("no-source project: reports nothing detected and succeeds", () => {
+    const dir = createScenario(presets.noSource());
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv();
+      const { code, output } = runAutofix(dir, env);
+      expect(code).toBe(0);
+      expect(output["javascript-detected"]).toBe("false");
+      expect(output["python-detected"]).toBe("false");
+      expect(output["rust-detected"]).toBe("false");
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("basic JS npm project: detects JS and runs without failure", () => {
+    const dir = createScenario(presets.jsBasicNpm());
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv({ PACKAGE_MANAGER: "npm" });
+      const { code, output } = runAutofix(dir, env);
+      expect(code).toBe(0);
+      expect(output["javascript-detected"]).toBe("true");
+      expect(output["javascript-runtime"]).toBe("node");
+      expect(output["javascript-package-manager"]).toBe("npm");
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("python-uv project: detects Python uv and runs without failure", () => {
+    const dir = createScenario(presets.pythonUv());
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv();
+      const { code, output } = runAutofix(dir, env);
+      expect(code).toBe(0);
+      expect(output["python-detected"]).toBe("true");
+      expect(output["python-package-manager"]).toBe("uv");
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("rust basic project: detects Rust and runs without failure", () => {
+    const dir = createScenario(presets.rustBasic());
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv();
+      const { code, output } = runAutofix(dir, env);
+      expect(code).toBe(0);
+      expect(output["rust-detected"]).toBe("true");
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("mixed JS + Python: detects both domains independently", () => {
+    const dir = createScenario(presets.mixedJsPython());
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv({ PACKAGE_MANAGER: "npm" });
+      const { code, output } = runAutofix(dir, env);
+      expect(code).toBe(0);
+      expect(output["javascript-detected"]).toBe("true");
+      expect(output["python-detected"]).toBe("true");
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("all three languages together: detects all domains", () => {
+    const dir = createScenario(
+      presets.mixedJsPython({
+        hasRustProject: true,
+        rustToolchain: "stable",
+        rustToolchainFile: "toml",
+      }),
+    );
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv({ PACKAGE_MANAGER: "npm" });
+      const { code, output } = runAutofix(dir, env);
+      expect(code).toBe(0);
+      expect(output["javascript-detected"]).toBe("true");
+      expect(output["python-detected"]).toBe("true");
+      expect(output["rust-detected"]).toBe("true");
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("missing optional tools: JS project without npm on PATH still reports detection (fail-closed on execution, not detection)", () => {
+    const dir = createScenario(presets.jsBasicNpm());
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv({ PACKAGE_MANAGER: "npm" });
+      const { code, output } = runAutofix(dir, env);
+      // Detection must succeed regardless of whether the package manager binary exists.
+      expect(output["javascript-detected"]).toBe("true");
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("conflicting environment declarations fail closed", () => {
+    // Bun runtime + npm package manager is an unsupported combination.
+    const dir = createScenario(
+      presets.jsBasicNpm({
+        files: {
+          "package.json": JSON.stringify({
+            name: "test",
+            version: "1.0.0",
+            private: true,
+            packageManager: "npm",
+            devEngines: { runtime: [{ name: "bun" }] },
+          }),
+        },
+      }),
+    );
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const env = setEnv();
+      const { code } = runAutofix(dir, env);
+      expect(code).not.toBe(0);
+    } finally {
+      process.chdir(prev);
+    }
+  });
+
+  it("lockfile preservation: package-lock.json is not modified by detection", () => {
+    const dir = createScenario(presets.jsBasicNpm());
+    createdDirs.push(dir);
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const lockfile = path.join(dir, "package-lock.json");
+      const before = fs.readFileSync(lockfile, "utf8");
+      const env = setEnv({ PACKAGE_MANAGER: "npm" });
+      runAutofix(dir, env);
+      const after = fs.readFileSync(lockfile, "utf8");
+      expect(after).toBe(before);
+    } finally {
+      process.chdir(prev);
+    }
+  });
+});

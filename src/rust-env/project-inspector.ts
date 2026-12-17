@@ -167,10 +167,13 @@ interface NearestManifest {
 function findNearestManifest(dirs: string[], resolvedCwd: string): NearestManifest {
   for (const dir of dirs) {
     if (hasOwnManifestFiles(dir)) {
+      const cargoToml = parseTomlFile(path.join(dir, "Cargo.toml"));
+      // Only treat as a Cargo project dir if the manifest parses successfully.
+      // A malformed manifest fails closed: source may exist, but it's not a Cargo project.
       return {
         projectDir: dir,
-        cargoToml: parseTomlFile(path.join(dir, "Cargo.toml")),
-        cargoTomlDir: dir,
+        cargoToml,
+        cargoTomlDir: cargoToml?.success === true ? dir : undefined,
       };
     }
   }
@@ -529,7 +532,10 @@ export function hasRustProject(
   const ctx = precomputed?.ctx ?? inspectRustProject(cwd);
 
   if (ctx.cargoTomlDir) {
-    return true;
+    // Only treat as a Cargo project if the manifest has a [package] section.
+    // An empty or package-less Cargo.toml fails closed: source may exist,
+    // but it's not a Cargo project.
+    return Boolean(ctx.cargoToml?.success === true && ctx.cargoToml.data?.package);
   }
   if (ctx.isWorkspace && ctx.workspaceRootDir) {
     return true;
