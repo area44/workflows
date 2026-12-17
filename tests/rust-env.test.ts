@@ -1,3 +1,4 @@
+import { writeFile } from "@tests/helpers/write";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -21,12 +22,6 @@ describe("Rust Environment Detection", () => {
 
   function makeTempDir(prefix: string): string {
     return fs.mkdtempSync(path.join(fixturesDir, prefix));
-  }
-
-  function writeFile(dir: string, name: string, content: string): void {
-    const fullPath = path.join(dir, name);
-    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-    fs.writeFileSync(fullPath, content);
   }
 
   describe("parseToml()", () => {

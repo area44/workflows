@@ -1,4 +1,5 @@
 import { createConsumerProject } from "@tests/helpers/consumer-project/index";
+import { writeFile } from "@tests/helpers/write";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -900,9 +901,7 @@ describe("hasPythonSource() scan limits", () => {
   function createTempProject(structure: Record<string, string>): string {
     const dir = fs.mkdtempSync(path.join(fixturesDir, "py-scan-test-"));
     for (const [filePath, content] of Object.entries(structure)) {
-      const fullPath = path.join(dir, filePath);
-      fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-      fs.writeFileSync(fullPath, content);
+      writeFile(dir, filePath, content);
     }
     return dir;
   }

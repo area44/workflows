@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { isWithin } from "@/utils/directory";
 import { collectDirectoryMatches, type DirectoryScanResult, type ScanResult } from "@/utils/scan";
 
 export interface ProjectDiscoveryResult<TInspection> {
@@ -59,18 +60,13 @@ function sortRoots(a: string, b: string): number {
   return byDepth !== 0 ? byDepth : a.localeCompare(b);
 }
 
-function isWithinDir(filePath: string, dir: string): boolean {
-  const rel = path.relative(dir, filePath);
-  return rel === "" || (!rel.startsWith(`..${path.sep}`) && rel !== ".." && !path.isAbsolute(rel));
-}
-
 function commonAncestorDir(dirs: string[]): string {
   if (dirs.length === 0) {
     return "";
   }
   let common = dirs[0];
   for (const dir of dirs.slice(1)) {
-    while (common && !isWithinDir(dir, common)) {
+    while (common && !isWithin(dir, common)) {
       common = path.dirname(common);
     }
   }
@@ -157,7 +153,7 @@ export function discoverLanguageProjects<TInspection>(
   function nearestManifestDir(filePath: string): string | undefined {
     let best: string | undefined;
     for (const dir of manifestDirs) {
-      if (isWithinDir(filePath, dir) && (!best || depthOf(dir) > depthOf(best))) {
+      if (isWithin(dir, filePath) && (!best || depthOf(dir) > depthOf(best))) {
         best = dir;
       }
     }
