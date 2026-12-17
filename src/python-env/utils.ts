@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { findFirstExistingFile } from "@/utils/directory";
+
 import { findWorkspaceRootContext } from "./uv-workspace";
 
 export function getRelativePath(fromDir: string, toPath: string): string {
@@ -10,13 +12,7 @@ export function getRelativePath(fromDir: string, toPath: string): string {
 }
 
 export function findFirstExistingPath(dirs: string[], filename: string): string | undefined {
-  for (const dir of dirs) {
-    const target = path.join(dir, filename);
-    if (fs.existsSync(target)) {
-      return target;
-    }
-  }
-  return undefined;
+  return findFirstExistingFile(dirs, [filename]);
 }
 
 export function resolveUvLockDir(

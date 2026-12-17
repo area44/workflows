@@ -1,3 +1,4 @@
+import { writeFile, writePkg } from "@tests/helpers/write";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,27 +24,13 @@ afterEach(() => {
   }
 });
 
-function write(relPath: string, content = ""): string {
-  const fullPath = path.join(tempDir, relPath);
-  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-  fs.writeFileSync(fullPath, content, "utf8");
-  return fullPath;
-}
-
-function writePkg(relDir: string, extra: Record<string, unknown> = {}): string {
-  return write(
-    path.join(relDir, "package.json"),
-    JSON.stringify({ name: path.basename(relDir) || "root", ...extra }),
-  );
-}
-
 const ROOT_PKG = '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2021"\n';
 const PYPROJECT = '[project]\nname = "demo"\nversion = "0.1.0"\n';
 
 describe("JavaScript discovery", () => {
   it("finds a root project with sources", () => {
-    writePkg(".");
-    write("src/index.ts", "export {};\n");
+    writePkg(tempDir, ".");
+    writeFile(tempDir, "src/index.ts", "export {};\n");
     const results = discoverJsProjects(tempDir);
     expect(results).toHaveLength(1);
     expect(results[0].rootDir).toBe(tempDir);
@@ -55,10 +42,10 @@ describe("JavaScript discovery", () => {
   });
 
   it("finds nested independent projects and assigns sources to the nearest root", async () => {
-    writePkg(".", { scripts: { "format:write": "prettier --write ." } });
-    write("src/root.ts", "export {};\n");
-    writePkg("nested");
-    write("nested/src/nested.ts", "export {};\n");
+    writePkg(tempDir, ".", { scripts: { "format:write": "prettier --write ." } });
+    writeFile(tempDir, "src/root.ts", "export {};\n");
+    writePkg(tempDir, "nested");
+    writeFile(tempDir, "nested/src/nested.ts", "export {};\n");
 
     const results = discoverJsProjects(tempDir);
     expect(results.map((r) => r.rootDir)).toEqual([tempDir, path.join(tempDir, "nested")]);
@@ -73,11 +60,11 @@ describe("JavaScript discovery", () => {
   });
 
   it("folds workspace members into the workspace root", async () => {
-    writePkg(".", { workspaces: ["packages/*"] });
-    writePkg("packages/web");
-    writePkg("packages/api");
-    write("packages/web/src/index.ts", "export {};\n");
-    write("packages/api/src/index.ts", "export {};\n");
+    writePkg(tempDir, ".", { workspaces: ["packages/*"] });
+    writePkg(tempDir, "packages/web");
+    writePkg(tempDir, "packages/api");
+    writeFile(tempDir, "packages/web/src/index.ts", "export {};\n");
+    writeFile(tempDir, "packages/api/src/index.ts", "export {};\n");
 
     const results = discoverJsProjects(tempDir);
     expect(results).toHaveLength(1);
@@ -97,12 +84,12 @@ describe("JavaScript discovery", () => {
   });
 
   it("does not duplicate script tasks for workspace members", async () => {
-    writePkg(".", {
+    writePkg(tempDir, ".", {
       workspaces: ["packages/*"],
       scripts: { "format:write": "prettier --write ." },
     });
-    writePkg("packages/web", { scripts: { "format:write": "prettier --write ." } });
-    write("packages/web/src/index.ts", "export {};\n");
+    writePkg(tempDir, "packages/web", { scripts: { "format:write": "prettier --write ." } });
+    writeFile(tempDir, "packages/web/src/index.ts", "export {};\n");
 
     const contexts = await buildProjectContexts(tempDir);
     expect(contexts).toHaveLength(1);
@@ -113,7 +100,7 @@ describe("JavaScript discovery", () => {
   });
 
   it("classifies a source-only JavaScript project with no manifest", async () => {
-    write("src/index.ts", "export {};\n");
+    writeFile(tempDir, "src/index.ts", "export {};\n");
     const results = discoverJsProjects(tempDir);
     expect(results).toHaveLength(1);
     expect(results[0].rootDir).toBe(tempDir);
@@ -131,8 +118,8 @@ describe("JavaScript discovery", () => {
   });
 
   it("reports an invalid manifest as present but not a valid project", async () => {
-    write("package.json", "{invalid json");
-    write("src/index.ts", "export {};\n");
+    writeFile(tempDir, "package.json", "{invalid json");
+    writeFile(tempDir, "src/index.ts", "export {};\n");
     const results = discoverJsProjects(tempDir);
     expect(results).toHaveLength(1);
     expect(results[0].hasManifest).toBe(true);
@@ -143,17 +130,17 @@ describe("JavaScript discovery", () => {
   });
 
   it("excludes node_modules and dist from discovery", () => {
-    writePkg("node_modules/pkg");
-    write("node_modules/pkg/index.ts", "export {};\n");
-    write("dist/bundle.js", "console.log(1);\n");
+    writePkg(tempDir, "node_modules/pkg");
+    writeFile(tempDir, "node_modules/pkg/index.ts", "export {};\n");
+    writeFile(tempDir, "dist/bundle.js", "console.log(1);\n");
     expect(discoverJsProjects(tempDir)).toEqual([]);
   });
 });
 
 describe("Python discovery", () => {
   it("finds a root project", () => {
-    write("pyproject.toml", PYPROJECT);
-    write("main.py", "print('hi')\n");
+    writeFile(tempDir, "pyproject.toml", PYPROJECT);
+    writeFile(tempDir, "main.py", "print('hi')\n");
     const results = discoverPythonProjects(tempDir);
     expect(results).toHaveLength(1);
     expect(results[0].rootDir).toBe(tempDir);
@@ -163,10 +150,10 @@ describe("Python discovery", () => {
   });
 
   it("finds nested independent projects", () => {
-    write("pyproject.toml", PYPROJECT);
-    write("main.py", "print('root')\n");
-    write("services/api/pyproject.toml", PYPROJECT);
-    write("services/api/main.py", "print('api')\n");
+    writeFile(tempDir, "pyproject.toml", PYPROJECT);
+    writeFile(tempDir, "main.py", "print('root')\n");
+    writeFile(tempDir, "services/api/pyproject.toml", PYPROJECT);
+    writeFile(tempDir, "services/api/main.py", "print('api')\n");
     const results = discoverPythonProjects(tempDir);
     expect(results.map((r) => r.rootDir)).toEqual([tempDir, path.join(tempDir, "services", "api")]);
     expect(results[0].sourceFiles).toEqual([path.join(tempDir, "main.py")]);
@@ -174,13 +161,14 @@ describe("Python discovery", () => {
   });
 
   it("folds uv workspace members into the workspace root", async () => {
-    write(
+    writeFile(
+      tempDir,
       "pyproject.toml",
       '[project]\nname = "root"\nversion = "0.1.0"\n\n[tool.uv.workspace]\nmembers = ["packages/*"]\n',
     );
-    write("packages/app/pyproject.toml", PYPROJECT);
-    write("packages/app/main.py", "print('app')\n");
-    write("main.py", "print('root')\n");
+    writeFile(tempDir, "packages/app/pyproject.toml", PYPROJECT);
+    writeFile(tempDir, "packages/app/main.py", "print('app')\n");
+    writeFile(tempDir, "main.py", "print('root')\n");
 
     const results = discoverPythonProjects(tempDir);
     expect(results).toHaveLength(1);
@@ -199,7 +187,7 @@ describe("Python discovery", () => {
   });
 
   it("classifies a source-only Python project (no manifest)", async () => {
-    write("src/main.py", "print('hi')\n");
+    writeFile(tempDir, "src/main.py", "print('hi')\n");
     const results = discoverPythonProjects(tempDir);
     expect(results).toHaveLength(1);
     expect(results[0].rootDir).toBe(tempDir);
@@ -215,7 +203,7 @@ describe("Python discovery", () => {
   });
 
   it("reports an invalid pyproject as present but not a valid project", async () => {
-    write("pyproject.toml", "[[invalid toml\n");
+    writeFile(tempDir, "pyproject.toml", "[[invalid toml\n");
     const results = discoverPythonProjects(tempDir);
     expect(results).toHaveLength(1);
     expect(results[0].hasManifest).toBe(true);
@@ -230,14 +218,14 @@ describe("Python discovery", () => {
   });
 
   it("excludes .venv and __pycache__ sources", () => {
-    write(".venv/lib/python3.12/site-packages/mod.py", "x = 1\n");
-    write("__pycache__/cached.py", "x = 1\n");
+    writeFile(tempDir, ".venv/lib/python3.12/site-packages/mod.py", "x = 1\n");
+    writeFile(tempDir, "__pycache__/cached.py", "x = 1\n");
     expect(discoverPythonProjects(tempDir)).toEqual([]);
   });
 
   it("marks the source scan incomplete when the directory limit is hit", () => {
     for (let i = 0; i < 6; i++) {
-      write(`d${i}/sub/main.py`, "print('hi')\n");
+      writeFile(tempDir, `d${i}/sub/main.py`, "print('hi')\n");
     }
     const results = discoverPythonProjects(tempDir, { maxDirs: 2 });
     expect(results).toHaveLength(1);
@@ -261,9 +249,9 @@ describe("Python discovery", () => {
 
 describe("Rust discovery", () => {
   it("finds a root Cargo project and resolves its edition", async () => {
-    write("Cargo.toml", ROOT_PKG);
-    write("Cargo.lock", "");
-    write("src/lib.rs", "pub fn f() {}\n");
+    writeFile(tempDir, "Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "Cargo.lock", "");
+    writeFile(tempDir, "src/lib.rs", "pub fn f() {}\n");
     const results = discoverRustProjects(tempDir);
     expect(results).toHaveLength(1);
     expect(results[0].rootDir).toBe(tempDir);
@@ -288,12 +276,12 @@ describe("Rust discovery", () => {
   });
 
   it("finds nested independent Cargo projects, one task each", async () => {
-    write("backend-a/Cargo.toml", ROOT_PKG);
-    write("backend-a/Cargo.lock", "");
-    write("backend-a/src/lib.rs", "pub fn a() {}\n");
-    write("backend-b/Cargo.toml", ROOT_PKG);
-    write("backend-b/Cargo.lock", "");
-    write("backend-b/src/lib.rs", "pub fn b() {}\n");
+    writeFile(tempDir, "backend-a/Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "backend-a/Cargo.lock", "");
+    writeFile(tempDir, "backend-a/src/lib.rs", "pub fn a() {}\n");
+    writeFile(tempDir, "backend-b/Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "backend-b/Cargo.lock", "");
+    writeFile(tempDir, "backend-b/src/lib.rs", "pub fn b() {}\n");
     const results = discoverRustProjects(tempDir);
     expect(results.map((r) => r.rootDir)).toEqual([
       path.join(tempDir, "backend-a"),
@@ -313,12 +301,12 @@ describe("Rust discovery", () => {
   });
 
   it("folds workspace members into a single workspace-root pass", async () => {
-    write("Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
-    write("Cargo.lock", "");
-    write("crates/app/Cargo.toml", ROOT_PKG);
-    write("crates/app/src/lib.rs", "pub fn app() {}\n");
-    write("crates/other/Cargo.toml", ROOT_PKG);
-    write("crates/other/src/lib.rs", "pub fn other() {}\n");
+    writeFile(tempDir, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n');
+    writeFile(tempDir, "Cargo.lock", "");
+    writeFile(tempDir, "crates/app/Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "crates/app/src/lib.rs", "pub fn app() {}\n");
+    writeFile(tempDir, "crates/other/Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "crates/other/src/lib.rs", "pub fn other() {}\n");
 
     const results = discoverRustProjects(tempDir);
     expect(results).toHaveLength(1);
@@ -341,10 +329,10 @@ describe("Rust discovery", () => {
   });
 
   it("plans a workspace-root pass when discovery starts inside a member", async () => {
-    write("Cargo.toml", '[workspace]\nmembers = ["member-a"]\n');
-    write("Cargo.lock", "");
-    write("member-a/Cargo.toml", ROOT_PKG);
-    write("member-a/src/lib.rs", "pub fn f() {}\n");
+    writeFile(tempDir, "Cargo.toml", '[workspace]\nmembers = ["member-a"]\n');
+    writeFile(tempDir, "Cargo.lock", "");
+    writeFile(tempDir, "member-a/Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "member-a/src/lib.rs", "pub fn f() {}\n");
     const memberDir = path.join(tempDir, "member-a");
     const contexts = await buildProjectContexts(memberDir);
     expect(contexts).toHaveLength(1);
@@ -356,8 +344,8 @@ describe("Rust discovery", () => {
   });
 
   it("requires Cargo.lock for dependency and lint capabilities", async () => {
-    write("Cargo.toml", ROOT_PKG);
-    write("src/lib.rs", "pub fn f() {}\n");
+    writeFile(tempDir, "Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "src/lib.rs", "pub fn f() {}\n");
     const contexts = await buildProjectContexts(tempDir);
     const rust = contexts[0].rust;
     expect(rust?.capabilities.dependency.enabled).toBe(false);
@@ -375,8 +363,8 @@ describe("Rust discovery", () => {
   });
 
   it("formats source-only Rust with the edition from rustfmt.toml", async () => {
-    write("rustfmt.toml", 'edition = "2021"\n');
-    write("src/main.rs", "fn main() {}\n");
+    writeFile(tempDir, "rustfmt.toml", 'edition = "2021"\n');
+    writeFile(tempDir, "src/main.rs", "fn main() {}\n");
     const results = discoverRustProjects(tempDir);
     expect(results).toHaveLength(1);
     expect(results[0].hasManifest).toBe(false);
@@ -402,8 +390,8 @@ describe("Rust discovery", () => {
   });
 
   it("resolves the source-only edition from an ancestor rustfmt config", () => {
-    write("rustfmt.toml", 'edition = "2018"\n');
-    write("proj/src/main.rs", "fn main() {}\n");
+    writeFile(tempDir, "rustfmt.toml", 'edition = "2018"\n');
+    writeFile(tempDir, "proj/src/main.rs", "fn main() {}\n");
     const results = discoverRustProjects(path.join(tempDir, "proj"));
     expect(results).toHaveLength(1);
     expect(results[0].inspection.edition).toBe("2018");
@@ -411,7 +399,7 @@ describe("Rust discovery", () => {
   });
 
   it("skips source-only Rust formatting when no edition is available", async () => {
-    write("src/main.rs", "fn main() {}\n");
+    writeFile(tempDir, "src/main.rs", "fn main() {}\n");
     const contexts = await buildProjectContexts(tempDir);
     const rust = contexts[0].rust;
     expect(rust?.hasSource).toBe(true);
@@ -424,9 +412,9 @@ describe("Rust discovery", () => {
   });
 
   it("excludes target/ sources", () => {
-    write("Cargo.toml", ROOT_PKG);
-    write("Cargo.lock", "");
-    write("target/debug/build.rs", "fn main() {}\n");
+    writeFile(tempDir, "Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "Cargo.lock", "");
+    writeFile(tempDir, "target/debug/build.rs", "fn main() {}\n");
     const results = discoverRustProjects(tempDir);
     expect(results).toHaveLength(1);
     expect(results[0].hasSource).toBe(false);
@@ -450,15 +438,15 @@ describe("Rust discovery", () => {
 
 describe("mixed-language repository", () => {
   it("builds one merged context per logical root with no duplicates", async () => {
-    writePkg(".", { scripts: { "format:write": "prettier --write ." } });
-    write("src/index.ts", "export {};\n");
-    writePkg("packages/web");
-    write("packages/web/src/web.ts", "export {};\n");
-    write("services/api/pyproject.toml", PYPROJECT);
-    write("services/api/main.py", "print('api')\n");
-    write("crates/worker/Cargo.toml", ROOT_PKG);
-    write("crates/worker/Cargo.lock", "");
-    write("crates/worker/src/lib.rs", "pub fn w() {}\n");
+    writePkg(tempDir, ".", { scripts: { "format:write": "prettier --write ." } });
+    writeFile(tempDir, "src/index.ts", "export {};\n");
+    writePkg(tempDir, "packages/web");
+    writeFile(tempDir, "packages/web/src/web.ts", "export {};\n");
+    writeFile(tempDir, "services/api/pyproject.toml", PYPROJECT);
+    writeFile(tempDir, "services/api/main.py", "print('api')\n");
+    writeFile(tempDir, "crates/worker/Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "crates/worker/Cargo.lock", "");
+    writeFile(tempDir, "crates/worker/src/lib.rs", "pub fn w() {}\n");
 
     const contexts = await buildProjectContexts(tempDir);
     const roots = contexts.map((c) => c.cwd);
@@ -503,13 +491,13 @@ describe("mixed-language repository", () => {
   });
 
   it("plans from the built context even if manifests disappear afterwards (no re-scan)", async () => {
-    writePkg(".", { scripts: { "format:write": "prettier --write ." } });
-    write("src/index.ts", "export {};\n");
-    write("pyproject.toml", PYPROJECT);
-    write("main.py", "print('hi')\n");
-    write("Cargo.toml", ROOT_PKG);
-    write("Cargo.lock", "");
-    write("src/lib.rs", "pub fn f() {}\n");
+    writePkg(tempDir, ".", { scripts: { "format:write": "prettier --write ." } });
+    writeFile(tempDir, "src/index.ts", "export {};\n");
+    writeFile(tempDir, "pyproject.toml", PYPROJECT);
+    writeFile(tempDir, "main.py", "print('hi')\n");
+    writeFile(tempDir, "Cargo.toml", ROOT_PKG);
+    writeFile(tempDir, "Cargo.lock", "");
+    writeFile(tempDir, "src/lib.rs", "pub fn f() {}\n");
 
     const contexts = await buildProjectContexts(tempDir);
     expect(contexts).toHaveLength(1);

@@ -1,3 +1,4 @@
+import { writeFile } from "@tests/helpers/write";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,13 +19,6 @@ afterEach(() => {
   }
 });
 
-function write(relPath: string, content = ""): string {
-  const fullPath = path.join(tempDir, relPath);
-  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
-  fs.writeFileSync(fullPath, content, "utf8");
-  return fullPath;
-}
-
 describe("shared scanner (src/utils/scan.ts)", () => {
   it("reports a missing root as not found and complete with zero visited dirs", () => {
     const result = scanDirectory(path.join(tempDir, "does-not-exist"), {
@@ -35,8 +29,8 @@ describe("shared scanner (src/utils/scan.ts)", () => {
   });
 
   it("finds a matching file and stops early", () => {
-    write("a/b/c/target.ts", "export {};");
-    write("x/y/other.ts", "export {};");
+    writeFile(tempDir, "a/b/c/target.ts", "export {};");
+    writeFile(tempDir, "x/y/other.ts", "export {};");
     const result = scanDirectory(tempDir, {
       maxDirs: 100,
       match: (entries) => entries.some((entry) => entry.isFile() && entry.name === "target.ts"),
@@ -49,7 +43,7 @@ describe("shared scanner (src/utils/scan.ts)", () => {
 
   it("reports complete=false when maxDirs is hit before the tree is exhausted", () => {
     for (let i = 0; i < 8; i++) {
-      write(`d${i}/deep/file.txt`, "x");
+      writeFile(tempDir, `d${i}/deep/file.txt`, "x");
     }
     const result = scanDirectory(tempDir, {
       maxDirs: 3,
@@ -60,7 +54,7 @@ describe("shared scanner (src/utils/scan.ts)", () => {
 
   it("collects matches with complete=false at the directory limit", () => {
     for (let i = 0; i < 8; i++) {
-      write(`d${i}/file.txt`, "x");
+      writeFile(tempDir, `d${i}/file.txt`, "x");
     }
     const collected = collectDirectoryMatches<string>(tempDir, {
       maxDirs: 2,
@@ -75,8 +69,8 @@ describe("shared scanner (src/utils/scan.ts)", () => {
   });
 
   it("skips excluded directories entirely", () => {
-    write("node_modules/pkg/index.ts", "export {};");
-    write(".git/objects/blob.ts", "export {};");
+    writeFile(tempDir, "node_modules/pkg/index.ts", "export {};");
+    writeFile(tempDir, ".git/objects/blob.ts", "export {};");
     const result = scanDirectory(tempDir, {
       excludedDirs: ["node_modules", ".git"],
       maxDirs: 100,
@@ -93,8 +87,8 @@ describe("shared scanner (src/utils/scan.ts)", () => {
   });
 
   it("prunes a branch when match returns 'prune'", () => {
-    write("skip/inner/deep.ts", "export {};");
-    write("skip/PRUNE", "");
+    writeFile(tempDir, "skip/inner/deep.ts", "export {};");
+    writeFile(tempDir, "skip/PRUNE", "");
     const result = scanDirectory(tempDir, {
       maxDirs: 100,
       match: (entries) => {
@@ -110,9 +104,9 @@ describe("shared scanner (src/utils/scan.ts)", () => {
   });
 
   it("prunes a branch via the collect prune callback", () => {
-    write("keep/a.txt", "x");
-    write("skip/inner/b.txt", "x");
-    write("skip/PRUNE", "");
+    writeFile(tempDir, "keep/a.txt", "x");
+    writeFile(tempDir, "skip/inner/b.txt", "x");
+    writeFile(tempDir, "skip/PRUNE", "");
     const collected = collectDirectoryMatches<string>(tempDir, {
       maxDirs: 100,
       collect: (entries, currentDir) =>
@@ -125,7 +119,7 @@ describe("shared scanner (src/utils/scan.ts)", () => {
   });
 
   it("honors shouldDescend to prune named branches", () => {
-    write("vendor/pkg/index.ts", "export {};");
+    writeFile(tempDir, "vendor/pkg/index.ts", "export {};");
     const result = scanDirectory(tempDir, {
       maxDirs: 100,
       match: (entries) => entries.some((entry) => entry.isFile() && entry.name === "index.ts"),
@@ -135,8 +129,8 @@ describe("shared scanner (src/utils/scan.ts)", () => {
   });
 
   it("survives unreadable subdirectories and still finds files elsewhere", () => {
-    write("bad/secret.ts", "export {};");
-    write("good/found.ts", "export {};");
+    writeFile(tempDir, "bad/secret.ts", "export {};");
+    writeFile(tempDir, "good/found.ts", "export {};");
     const badDir = path.join(tempDir, "bad");
     const original = fs.readdirSync;
     vi.spyOn(fs, "readdirSync").mockImplementation(((
@@ -176,11 +170,11 @@ describe("shared scanner (src/utils/scan.ts)", () => {
   });
 
   it("collects matches in deterministic breadth-first order", () => {
-    write("z.txt");
-    write("c/mid.txt");
-    write("a/first.txt");
-    write("b/second.txt");
-    write("a/deep/nested.txt");
+    writeFile(tempDir, "z.txt");
+    writeFile(tempDir, "c/mid.txt");
+    writeFile(tempDir, "a/first.txt");
+    writeFile(tempDir, "b/second.txt");
+    writeFile(tempDir, "a/deep/nested.txt");
     const collected = collectDirectoryMatches<string>(tempDir, {
       maxDirs: 100,
       collect: (entries, currentDir) =>
@@ -200,8 +194,8 @@ describe("shared scanner (src/utils/scan.ts)", () => {
   });
 
   it("bounds traversal depth with maxDepth while still collecting immediate matches", () => {
-    write("top.txt");
-    write("sub/nested.txt");
+    writeFile(tempDir, "top.txt");
+    writeFile(tempDir, "sub/nested.txt");
     const collected = collectDirectoryMatches<string>(tempDir, {
       maxDirs: 100,
       maxDepth: 0,
@@ -216,7 +210,7 @@ describe("shared scanner (src/utils/scan.ts)", () => {
   });
 
   it("exposes scanDirectoryCollect as the generic collector alias", () => {
-    write("only.txt");
+    writeFile(tempDir, "only.txt");
     const collected = scanDirectoryCollect<string>(tempDir, {
       maxDirs: 10,
       collect: (entries, currentDir) =>

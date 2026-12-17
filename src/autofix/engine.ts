@@ -2,6 +2,7 @@ import * as io from "@actions/io";
 
 import type { ExecutableResolution, ExecutionTask } from "@/autofix/types";
 
+import { toError } from "@/autofix/errors";
 import { formatCommand, runControlledCommand, runLoggedCommand } from "@/autofix/exec";
 import {
   TaskCancelledError,
@@ -61,10 +62,6 @@ function buildEnv(task: ExecutionTask): Record<string, string> | undefined {
       (entry): entry is [string, string] => entry[1] !== undefined,
     ),
   ) as Record<string, string>;
-}
-
-function toError(value: unknown): Error {
-  return value instanceof Error ? value : new Error(String(value));
 }
 
 export class ExecutionEngine {

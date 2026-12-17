@@ -13,6 +13,7 @@ import {
   PrettierAdapter,
   VitePlusAdapter,
 } from "@/autofix/adapters/javascript/tools";
+import { anySetupFailed, toError } from "@/autofix/errors";
 import { collectErrors, formatCommand, runLoggedCommand } from "@/autofix/exec";
 import {
   provisionTool,
@@ -33,14 +34,6 @@ const JS_SETUP_OUTCOME_VARS = [
   "BUN_SETUP_OUTCOME",
   "PNPM_SETUP_OUTCOME",
 ] as const;
-
-function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
-}
-
-function anySetupFailed(vars: readonly string[]): boolean {
-  return vars.some((name) => process.env[name] === "failure");
-}
 
 /**
  * Resolves the JavaScript package manager, reusing an already-resolved `context.jsPm` when
@@ -149,12 +142,10 @@ async function runJsProvider(
     hasBunLock: false,
   };
 
-  // Check for package.json errors early
   if (jsEnv.hasPackageJson && jsEnv.packageJsonError) {
     return [new Error(jsEnv.packageJsonError)];
   }
 
-  // Resolve tools for each task, handling provisioning per task
   const resolvedTasks: ExecutionTask[] = [];
   const provisioningErrors: Error[] = [];
   let projectInstallRequired = false;
