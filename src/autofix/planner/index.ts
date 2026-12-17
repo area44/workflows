@@ -14,12 +14,12 @@ import {
 } from "@/autofix/capabilities";
 import { buildProjectContexts } from "@/autofix/context-builder";
 
+import { formatExecutionPlanSummary } from "./execution-plan-summary";
 import {
   processCandidateTools,
   processStandaloneAdapters,
   getOrCreateScopeCapabilities,
 } from "./scope-resolver";
-import { formatExecutionPlanSummary } from "./summary-maker";
 
 type ToolRecord = { id: string; name: string; reason?: string; providerId?: string };
 
@@ -253,5 +253,5 @@ export async function planExecution(
 export { filterCandidateTasks } from "./scope-resolver";
 export { processCandidateTools } from "./scope-resolver";
 export { processStandaloneAdapters } from "./scope-resolver";
-export { formatExecutionPlanSummary } from "./summary-maker";
+export { formatExecutionPlanSummary } from "./execution-plan-summary";
 export { deduplicateTasks };

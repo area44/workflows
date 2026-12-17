@@ -218,7 +218,6 @@ export async function provisionTool(
     };
   }
 
-  // Check if tool is declared in project dependencies
   const pkgName = getPackageName(toolId) ?? requiredPackage;
   const pkg = context.javascript?.env.packageJson;
   const declaredInProject =

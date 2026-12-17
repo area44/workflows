@@ -142,12 +142,10 @@ async function runJsProvider(
     hasBunLock: false,
   };
 
-  // Check for package.json errors early
   if (jsEnv.hasPackageJson && jsEnv.packageJsonError) {
     return [new Error(jsEnv.packageJsonError)];
   }
 
-  // Resolve tools for each task, handling provisioning per task
   const resolvedTasks: ExecutionTask[] = [];
   const provisioningErrors: Error[] = [];
   let projectInstallRequired = false;

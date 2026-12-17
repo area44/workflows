@@ -119,9 +119,7 @@ async function runPythonProvider(
     errors.push(new Error("Python runtime or package manager setup failed."));
   }
 
-  // Execute Ruff tasks only when Python source files are present
   if (hasSourceCode) {
-    // Check Ruff setup only when source exists
     if (process.env[RUFF_SETUP_OUTCOME_VAR] === "failure") {
       errors.push(new Error("Ruff setup failed."));
       return errors;
