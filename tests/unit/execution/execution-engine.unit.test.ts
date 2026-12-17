@@ -97,6 +97,33 @@ describe("ExecutionEngine.executeTasks", () => {
     expect(results).toHaveLength(1);
     expect(results[0].error).toBeInstanceOf(TaskCancelledError);
   });
+
+  it("cancellation during first task prevents subsequent tasks", async () => {
+    const controller = new AbortController();
+    const engine = new ExecutionEngine(process.platform, { signal: controller.signal });
+    // First task runs a long-lived node process; abort it mid-flight.
+    const longTask = task({
+      id: "long-running",
+      args: ["-e", "setTimeout(() => process.exit(0), 5000)"],
+      timeoutMs: 10000,
+    });
+    const results = await Promise.all([
+      engine.executeTasks([
+        longTask,
+        task({ id: "should-not-run", args: ["-e", "process.exit(0)"] }),
+      ]),
+      new Promise<void>((resolve) =>
+        setTimeout(() => {
+          controller.abort();
+          resolve();
+        }, 50),
+      ),
+    ]);
+    const taskResults = results[0] as Awaited<ReturnType<ExecutionEngine["executeTasks"]>>;
+    expect(taskResults).toHaveLength(1);
+    expect(taskResults[0].task.id).toBe("long-running");
+    expect(taskResults[0].error).toBeInstanceOf(TaskCancelledError);
+  });
 });
 
 describe("ExecutionEngine executable resolution failures", () => {

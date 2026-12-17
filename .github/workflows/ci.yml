@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
@@ -37,4 +40,9 @@ jobs:
 
       - name: Verify dist consistency
         run: |
-          git diff --exit-code dist/ || (echo "dist/ is out of sync with src/. Run npm run build and commit dist/ changes." && exit 1)
+          if [ -n "$(git status --porcelain --untracked-files=all -- dist/)" ]; then
+            echo "dist/ is out of sync with src/ (untracked or modified files present):"
+            git status --short --untracked-files=all -- dist/
+            git diff -- dist/
+            exit 1
+          fi

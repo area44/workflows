@@ -101,8 +101,12 @@ export function createScenario(options: ScenarioOptions = {}): string {
   });
 
   if (options.files) {
+    const root = path.resolve(target);
     for (const [rel, content] of Object.entries(options.files)) {
-      const filePath = path.join(target, rel);
+      const filePath = path.resolve(root, rel);
+      if (filePath !== root && !filePath.startsWith(`${root}${path.sep}`)) {
+        throw new Error(`Scenario file path escapes project root: ${rel}`);
+      }
       const parent = path.dirname(filePath);
       if (!fs.existsSync(parent)) {
         fs.mkdirSync(parent, { recursive: true });

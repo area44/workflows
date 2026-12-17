@@ -23,6 +23,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const DIST_ENV = path.resolve("dist/environment-resolver.mjs");
 const DIST_AUTOFIX = path.resolve("dist/autofix.mjs");
+function isToolAvailable(tool: string): boolean {
+  try {
+    execSync(process.platform === "win32" ? `where ${tool}` : `command -v ${tool}`, {
+      stdio: "ignore",
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 let createdDirs: string[] = [];
 
@@ -39,22 +49,30 @@ afterEach(() => {
 });
 
 function setEnv(overrides: Record<string, string> = {}): Record<string, string> {
-  return {
-    ...process.env,
-    NODE_ENV: "test",
-    GITHUB_ACTION_PATH: path.resolve("autofix"),
-    GITHUB_OUTPUT: path.join(os.tmpdir(), `autofix-e2e-${process.pid}-${Date.now()}.txt`),
-    RUNNER_TEMP: os.tmpdir(),
-    ...overrides,
-  };
+  const env: Record<string, string> = { ...process.env } as Record<string, string>;
+  // Vitest sets NODE_ENV=test internally; delete it so dist CLI auto-runs its entrypoint.
+  delete env.NODE_ENV;
+  // GITHUB_ACTION_PATH must be a relative "autofix" (not an absolute Windows path).
+  env.GITHUB_ACTION_PATH = "autofix";
+  env.GITHUB_OUTPUT = path.join(os.tmpdir(), `autofix-e2e-${process.pid}-${Date.now()}.txt`);
+  env.RUNNER_TEMP = os.tmpdir();
+  return { ...env, ...overrides };
 }
 
 function readOutput(file: string): Record<string, string> {
   const content = fs.readFileSync(file, "utf8");
   const out: Record<string, string> = {};
+  // GitHub Actions set-output heredoc format: NAME<<DELIMITER\nVALUE\nDELIMITER
+  const heredocRe = /^([A-Za-z0-9_-]+)<<([^\n]+)\n([\s\S]*?)\n\2(?:\n|$)/gm;
+  for (const m of content.matchAll(heredocRe)) {
+    out[m[1]] = m[3].replace(/\r$/, "");
+  }
+  // Also handle simple KEY=VALUE lines.
   for (const line of content.split(/\r?\n/)) {
-    const m = line.match(/^([A-Za-z0-9_-]+)=(.*)$/);
-    if (m) out[m[1]] = m[2];
+    const m2 = line.match(/^([A-Za-z0-9_-]+)=(.*)$/);
+    if (m2) {
+      out[m2[1]] = m2[2].replace(/\r$/, "");
+    }
   }
   return out;
 }
@@ -63,7 +81,28 @@ function runAutofix(
   dir: string,
   env: Record<string, string>,
 ): { code: number; output: Record<string, string> } {
+  const envOutFile = path.join(os.tmpdir(), `autofix-env-${process.pid}-${Date.now()}.txt`);
+  fs.writeFileSync(envOutFile, "");
+  const envFull = { ...env, GITHUB_OUTPUT: envOutFile };
+  // First resolve environment (produces detection outputs via core.setOutput).
+  // Fail closed: if resolution fails, propagate the non-zero exit code.
+  let envCode = 0;
+  try {
+    execSync(`node "${DIST_ENV}"`, { cwd: dir, env: envFull, encoding: "utf8" });
+  } catch (err: any) {
+    envCode = (err as { status?: number }).status ?? 1;
+  }
+  const envOutput = readOutput(envOutFile);
+  fs.unlinkSync(envOutFile);
+
+  // If environment resolution failed closed, skip autofix and return the failure.
+  if (envCode !== 0) {
+    return { code: envCode, output: envOutput };
+  }
+
+  // Then run autofix.
   const outFile = path.join(os.tmpdir(), `autofix-run-${process.pid}-${Date.now()}.txt`);
+  fs.writeFileSync(outFile, "");
   const fullEnv = { ...env, GITHUB_OUTPUT: outFile };
   let code: number;
   try {
@@ -72,7 +111,11 @@ function runAutofix(
   } catch (err: any) {
     code = (err as { status?: number }).status ?? 1;
   }
-  return { code, output: readOutput(outFile) };
+  const runOutput = readOutput(outFile);
+  fs.unlinkSync(outFile);
+
+  // Merge outputs from both steps.
+  return { code, output: { ...envOutput, ...runOutput } };
 }
 
 describe("Autofix E2E — committed dist artifact", () => {
@@ -111,6 +154,9 @@ describe("Autofix E2E — committed dist artifact", () => {
   });
 
   it("python-uv project: detects Python uv and runs without failure", () => {
+    if (!isToolAvailable("uv")) {
+      return;
+    }
     const dir = createScenario(presets.pythonUv());
     createdDirs.push(dir);
     const prev = process.cwd();
@@ -127,6 +173,9 @@ describe("Autofix E2E — committed dist artifact", () => {
   });
 
   it("rust basic project: detects Rust and runs without failure", () => {
+    if (!isToolAvailable("cargo")) {
+      return;
+    }
     const dir = createScenario(presets.rustBasic());
     createdDirs.push(dir);
     const prev = process.cwd();
@@ -142,6 +191,9 @@ describe("Autofix E2E — committed dist artifact", () => {
   });
 
   it("mixed JS + Python: detects both domains independently", () => {
+    if (!isToolAvailable("uv")) {
+      return;
+    }
     const dir = createScenario(presets.mixedJsPython());
     createdDirs.push(dir);
     const prev = process.cwd();
@@ -158,6 +210,9 @@ describe("Autofix E2E — committed dist artifact", () => {
   });
 
   it("all three languages together: detects all domains", () => {
+    if (!isToolAvailable("uv") || !isToolAvailable("cargo")) {
+      return;
+    }
     const dir = createScenario(
       presets.mixedJsPython({
         hasRustProject: true,

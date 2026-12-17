@@ -18,8 +18,8 @@
     "test:unit": "vp test tests/unit",
     "test:integration": "vp test tests/integration",
     "test:security": "vp test tests/security",
-    "test:all": "vp test tests/contract tests/unit tests/integration tests/security",
-    "verify": "vp lint && vp format --check && vp test tests/contract tests/unit tests/integration tests/security",
+    "test:all": "vp test tests/contract tests/unit tests/integration tests/e2e tests/security",
+    "verify": "vp lint && vp format --check && vp test tests/contract tests/unit tests/integration tests/e2e tests/security",
     "changeset": "changeset",
     "version": "changeset version && npm install --package-lock-only && npm run build",
     "release": "changeset git-tag"
