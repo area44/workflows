@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { collectParentDirs, isWithin } from "@/utils/directory";
+import { collectParentDirs, findFirstExistingFile, isWithin } from "@/utils/directory";
 import {
   discoverProjects,
   type DiscoverProjectsOptions,
@@ -94,15 +94,7 @@ function findToolchainInDirs(dirs: string[]): RustToolchainInfo | undefined {
 }
 
 function findConfigInDirs(dirs: string[], filenames: readonly string[]): string | undefined {
-  for (const dir of dirs) {
-    for (const filename of filenames) {
-      const candidate = path.join(dir, filename);
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
-    }
-  }
-  return undefined;
+  return findFirstExistingFile(dirs, filenames);
 }
 
 /**

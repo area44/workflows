@@ -130,11 +130,9 @@ export async function runLoggedCommand(
   throw new TaskTimeoutError(taskId, displayCmd, 0);
 }
 
-const IS_WINDOWS = process.platform === "win32";
+import { toError } from "@/autofix/errors";
 
-function toError(value: unknown): Error {
-  return value instanceof Error ? value : new Error(String(value));
-}
+const IS_WINDOWS = process.platform === "win32";
 
 /** The first termination cause wins; later signals never override it. */
 type TerminationCause = "timeout" | "cancelled";

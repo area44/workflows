@@ -4,6 +4,7 @@ import type { ExecutionEngine } from "@/autofix/engine";
 import type { ExecutionTask, LanguageProvider, ProjectContext, ToolAdapter } from "@/autofix/types";
 
 import { RuffAdapter } from "@/autofix/adapters/python/ruff";
+import { anySetupFailed, toError } from "@/autofix/errors";
 import { collectErrors, formatCommand, runLoggedCommand, TaskCancelledError } from "@/autofix/exec";
 import { validatePythonPmInfoStructure, type PythonPackageManagerInfo } from "@/python-env";
 
@@ -14,14 +15,6 @@ const PYTHON_SETUP_OUTCOME_VARS = [
 ] as const;
 
 const RUFF_SETUP_OUTCOME_VAR = "RUFF_SETUP_OUTCOME";
-
-function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
-}
-
-function anySetupFailed(vars: readonly string[]): boolean {
-  return vars.some((name) => process.env[name] === "failure");
-}
 
 /**
  * Runs a Python install command, resolving the executable on PATH before logging. If the
