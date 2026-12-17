@@ -235,7 +235,7 @@ describe("autofix", () => {
     it("should not modify package-lock.json when npm scripts run without install", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(
         path.join(tempDir, "package-lock.json"),
@@ -263,7 +263,7 @@ describe("autofix", () => {
       process.env.PACKAGE_MANAGER = "pnpm";
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "lockfileVersion: '6.0'");
 
@@ -290,7 +290,7 @@ describe("autofix", () => {
       process.env.PACKAGE_MANAGER = "bun";
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "bun.lock"), "old bun lock content");
 
@@ -371,7 +371,7 @@ describe("autofix", () => {
     it("should execute commands with explicit custom working directory and support paths with spaces", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "package-lock.json"), "{}");
 
@@ -389,7 +389,7 @@ describe("autofix", () => {
       process.env.PACKAGE_MANAGER = "pnpm";
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "");
 
@@ -407,7 +407,7 @@ describe("autofix", () => {
       process.env.PACKAGE_MANAGER = "bun";
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "bun.lock"), "");
 
@@ -442,7 +442,7 @@ describe("autofix", () => {
     it("should skip JS dependency installation for npm scripts and run the script", async () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "package-lock.json"), "{}");
 
@@ -585,7 +585,7 @@ describe("autofix", () => {
       const mixedTempDir = fs.mkdtempSync(path.join(os.tmpdir(), "workflows-autofix-mixed-"));
       fs.writeFileSync(
         path.join(mixedTempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "npm run fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(mixedTempDir, "main.py"), "print('mixed')\n");
       fs.writeFileSync(path.join(mixedTempDir, "requirements.txt"), "requests==2.31.0\n");
@@ -911,7 +911,7 @@ describe("autofix", () => {
         vi.spyOn(io, "which").mockImplementation(async (bin) => `/usr/bin/${bin}`);
         fs.writeFileSync(
           path.join(tempDir, "package.json"),
-          JSON.stringify({ scripts: { fix: "echo fix" } }),
+          JSON.stringify({ scripts: { fix: "prettier --write ." } }),
         );
         // No Python files or configuration
 
@@ -1099,8 +1099,8 @@ describe("autofix", () => {
         name: "fix script delegates to format:write and lint:fix",
         scripts: {
           fix: "npm run format:write && npm run lint:fix",
-          "format:write": "echo format",
-          "lint:fix": "echo lint",
+          "format:write": "prettier --write .",
+          "lint:fix": "eslint --fix .",
         },
         expectedCalls: [["npm", ["run", "fix"]]],
       },
@@ -1137,7 +1137,7 @@ describe("autofix", () => {
       },
       {
         name: "combined fix script fallback",
-        scripts: { fix: "echo fix" },
+        scripts: { fix: "prettier --write ." },
         expectedCalls: [["npm", ["run", "fix"]]],
       },
     ];
@@ -1177,7 +1177,7 @@ describe("autofix", () => {
       vi.spyOn(fs, "readFileSync").mockReturnValue(
         JSON.stringify({
           scripts: {
-            fix: "echo fix",
+            fix: "prettier --write .",
           },
         }) as any,
       );
@@ -1239,7 +1239,7 @@ describe("autofix", () => {
       vi.spyOn(fs, "readFileSync").mockReturnValue(
         JSON.stringify({
           scripts: {
-            fix: "echo pnpm fix",
+            fix: "prettier --write .",
           },
         }) as any,
       );
@@ -1262,7 +1262,7 @@ describe("autofix", () => {
       vi.spyOn(fs, "readFileSync").mockReturnValue(
         JSON.stringify({
           scripts: {
-            fix: "echo bun fix",
+            fix: "prettier --write .",
           },
         }) as any,
       );
@@ -1285,7 +1285,7 @@ describe("autofix", () => {
       vi.spyOn(fs, "readFileSync").mockReturnValue(
         JSON.stringify({
           scripts: {
-            fix: "echo fix",
+            fix: "prettier --write .",
           },
         }) as any,
       );
@@ -1342,7 +1342,7 @@ describe("autofix", () => {
       vi.spyOn(fs, "readFileSync").mockReturnValue(
         JSON.stringify({
           scripts: {
-            fix: "exit 1",
+            fix: "prettier --write .",
           },
         }) as any,
       );
@@ -1485,7 +1485,7 @@ describe("autofix", () => {
       vi.spyOn(io, "which").mockImplementation(async (bin) => `/usr/bin/${bin}`);
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "main.py"), "print('hello')\n");
 
@@ -1514,7 +1514,7 @@ describe("autofix", () => {
       vi.spyOn(io, "which").mockImplementation(async (bin) => `/usr/bin/${bin}`);
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "exit 1" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "main.py"), "print('hello')\n");
 
@@ -1549,7 +1549,7 @@ describe("autofix", () => {
       vi.spyOn(io, "which").mockImplementation(async (bin) => `/usr/bin/${bin}`);
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "main.py"), "print('hello')\n");
 
@@ -1580,7 +1580,7 @@ describe("autofix", () => {
       vi.spyOn(io, "which").mockImplementation(async (bin) => `/usr/bin/${bin}`);
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "exit 1" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "main.py"), "print('hello')\n");
 
@@ -1634,7 +1634,7 @@ describe("autofix", () => {
       process.env.JS_SETUP_OUTCOME = "failure";
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "echo fix" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
       fs.writeFileSync(path.join(tempDir, "main.py"), "print('hello')\n");
 
@@ -1733,7 +1733,7 @@ describe("autofix", () => {
       fs.writeFileSync(userFile, "important user content");
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ scripts: { fix: "exit 1" } }),
+        JSON.stringify({ scripts: { fix: "prettier --write ." } }),
       );
 
       vi.mocked(exec.exec).mockResolvedValueOnce(1);
