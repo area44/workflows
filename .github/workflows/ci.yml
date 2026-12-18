@@ -1,15 +1,20 @@
 name: CI
+
 on:
   push:
-    branches: ["main"]
+    branches: [main]
   pull_request:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  quality-test:
-    name: Quality and unit tests
+  ci:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -18,55 +23,26 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.13.1"
+          node-version: "24"
           cache: "npm"
-          cache-dependency-path: "package-lock.json"
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.5"
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Run lint
+      - name: Lint
         run: npm run lint
 
-      - name: Check formatting
+      - name: Format check
         run: npm run format -- --check
 
-      - name: Run unit tests
-        run: npm test
-
-  check-dist:
-    name: Verify committed dist consistency
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "26.13.1"
-          cache: "npm"
-          cache-dependency-path: "package-lock.json"
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build project artifacts
+      - name: Build dist
         run: npm run build
 
-      - name: Check dist consistency
-        shell: bash
+      - name: Verify dist consistency
         run: |
-          if [ -n "$(git status --porcelain dist/)" ]; then
-            echo "Error: Tracked or untracked files under dist/ are out of sync with src/. Run 'npm run build' and commit changes." >&2
-            echo "Status of dist/:" >&2
-            git status --porcelain dist/ >&2
-            echo "Diff of tracked dist/ files:" >&2
-            git diff dist/ >&2
+          if [ -n "$(git status --porcelain --untracked-files=all -- dist/)" ]; then
+            echo "dist/ is out of sync with src/ (untracked or modified files present):"
+            git status --short --untracked-files=all -- dist/
+            git diff -- dist/
             exit 1
           fi

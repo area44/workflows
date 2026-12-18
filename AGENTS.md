@@ -8,7 +8,7 @@ Reusable GitHub Actions composite actions for the AREA44 ecosystem. Source lives
 2. Make changes in `src/`.
 3. If `src/` changed: rebuild with `npm run build` and commit `dist/` — `check-dist` in CI fails otherwise.
 4. Format/lint/typecheck: `npm run lint` and `npm run format -- --check`. Auto-fix with `npm run format` or `npm run lint -- --fix`.
-5. Test: `npm test`.
+5. Test: `npm run test:all` (contract + unit + integration + security). `npm test` runs all tests.
 
 Do not hand-edit `dist/` — it is generated. Do not add runtime dependencies to published actions without a changeset.
 
@@ -19,12 +19,32 @@ Do not hand-edit `dist/` — it is generated. Do not add runtime dependencies to
 | Install            | `npm ci`                    |
 | Build `dist/`      | `npm run build` (`vp pack`) |
 | Unit + integration | `npm test` (`vp test`)      |
+| Contract tests     | `npm run test:contract`     |
+| Unit tests         | `npm run test:unit`         |
+| Integration tests  | `npm run test:integration`  |
+| Security tests     | `npm run test:security`     |
+| All test layers    | `npm run test:all`          |
 | Lint + typecheck   | `npm run lint` (`vp lint`)  |
 | Format check       | `npm run format -- --check` |
 | Format fix         | `npm run format`            |
+| Verify all gates   | `npm run verify`            |
 | Changeset          | `npm run changeset`         |
 
 Run `npm run <script>` (or `npx vp <task>`) rather than calling `vp` directly unless it is on `PATH`.
+
+## Test Architecture
+
+Tests are organized into five layers around verified public behavioral contracts:
+
+- **`tests/contract/`** — Public API contracts declared in `action.yml` files (inputs/outputs, environment detection, error behavior).
+- **`tests/unit/`** — Unit tests for individual modules (environment resolvers, classification, planning, execution, providers, pages).
+- **`tests/integration/`** — Integration tests against generated consumer projects (JavaScript, Python, Rust, mixed, module integration).
+- **`tests/e2e/`** — End-to-end tests invoking real composite actions via `dist/`.
+- **`tests/security/`** — Security tests (malformed manifests, unsafe commands, path traversal, lockfile integrity, unverified scripts, provider isolation).
+
+Shared scenario factory: `tests/helpers/scenario/index.ts` wraps `tests/helpers/consumer-project/generate-consumer-project.ts` as the single source of truth.
+
+Test runner: invoke directly via `node node_modules/vite-plus/bin/vp test` (PowerShell on this host blocks `npm` scripts and `&&`/`||` shell operators).
 
 ## Completion criteria
 
@@ -32,8 +52,9 @@ A change is done only when:
 
 - `npm run lint` passes with no errors.
 - `npm run format -- --check` passes.
-- `npm test` passes (`tests/generate-consumer-project.test.ts` is intentionally skipped locally — it runs only in GitHub Actions via `GITHUB_ACTIONS`; treat remaining suites as the local gate).
+- `npm run test:all` passes (all 5 test layers: contract, unit, integration, security).
 - If `src/` changed: `npm run build` was run and `dist/` changes are staged.
+- CI workflows (`.github/workflows/ci.yml`, `unit-tests.yml`, `integration-tests.yml`, `action-e2e.yml`, `security-tests.yml`) are updated if test infrastructure changed.
 
 ## Where to look
 
@@ -41,3 +62,4 @@ A change is done only when:
 - Behavior details: [pages/README.md](pages/README.md), [autofix/README.md](autofix/README.md).
 - Environment resolution: [docs/environment-resolution.md](docs/environment-resolution.md).
 - Build/release/test architecture: [docs/maintenance.md](docs/maintenance.md), [docs/integration-testing.md](docs/integration-testing.md).
+- CI workflows: `.github/workflows/` (ci.yml, unit-tests.yml, integration-tests.yml, action-e2e.yml, security-tests.yml).

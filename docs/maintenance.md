@@ -30,16 +30,27 @@ Each action is a root directory with an `action.yml` (inputs, outputs, step guar
 
 ## Quality gates
 
-| Gate               | Command / step                       |
-| ------------------ | ------------------------------------ |
-| Install            | `npm ci`                             |
-| Lint + typecheck   | `npm run lint` (`vp lint`)           |
-| Format check       | `npm run format -- --check`          |
-| Build              | `npm run build` (`vp pack`)          |
-| Unit + integration | `npm test` (`vp test`)               |
-| Action CI matrix   | `.github/workflows/test-actions.yml` |
+| Gate              | Command / step              |
+| ----------------- | --------------------------- |
+| Install           | `npm ci`                    |
+| Lint + typecheck  | `npm run lint` (`vp lint`)  |
+| Format check      | `npm run format -- --check` |
+| Build             | `npm run build` (`vp pack`) |
+| Contract tests    | `npm run test:contract`     |
+| Unit tests        | `npm run test:unit`         |
+| Integration tests | `npm run test:integration`  |
+| Security tests    | `npm run test:security`     |
+| All test layers   | `npm run test:all`          |
+| Verify all gates  | `npm run verify`            |
+| Action CI matrix  | `.github/workflows/`        |
 
-`quality-test` (lint, format, test) and `check-dist` run in parallel on every push to `main` and pull request.
+`quality-test` (lint, format, test) runs on every push to `main` and pull request via:
+
+- `.github/workflows/ci.yml` — lint, format check, build dist, verify dist consistency
+- `.github/workflows/unit-tests.yml` — `npm run test:unit`
+- `.github/workflows/integration-tests.yml` — build dist, `npm run test:integration`
+- `.github/workflows/action-e2e.yml` — build dist, test Pages + Autofix composite actions
+- `.github/workflows/security-tests.yml` — build dist, `npm run test:security`
 
 ## Release
 
