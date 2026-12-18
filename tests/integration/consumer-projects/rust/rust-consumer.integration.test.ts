@@ -12,7 +12,6 @@ import { createScenario, cleanupScenarios, presets } from "@tests/helpers/scenar
  * No composite actions or real `cargo` invocations here; those live in tests/e2e/.
  */
 import fs from "node:fs";
-import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resolveRustEnvironment } from "@/rust-env";

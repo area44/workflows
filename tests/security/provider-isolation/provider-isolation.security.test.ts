@@ -86,11 +86,13 @@ describe("Provider failure isolation", () => {
   });
 
   it("Python source-only project (no installable manifest) skips dependency installation", async () => {
+    // Source-only = Python source files exist, but no project manifest
+    // (no pyproject.toml, requirements.txt, setup.py, setup.cfg, etc.)
     const dir = createScenario(
-      presets.pythonPip({
+      presets.noSource({
         files: {
-          "pyproject.toml": "",
-          "requirements.txt": "",
+          "main.py": "print('hello')\n",
+          "utils.py": "def add(a, b): return a + b\n",
         },
       }),
     );
@@ -104,10 +106,14 @@ describe("Provider failure isolation", () => {
         return;
       }
       const env = setEnv();
-      const { code } = runAutofix(dir, env);
+      const { code, output } = runAutofix(dir, env);
       // Source-only Python project is detected but not an installable project;
       // the action should not attempt dependency installation.
       expect(code).toBe(0);
+      // Verify no dependency installation was attempted
+      expect(output).not.toContain("pip install");
+      expect(output).not.toContain("uv sync");
+      expect(output).not.toContain("poetry install");
     } finally {
       process.chdir(prev);
     }

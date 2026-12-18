@@ -41,54 +41,10 @@ function envForPagesTest(extra: Record<string, string> = {}): Record<string, str
   const env: Record<string, string> = { ...process.env } as Record<string, string>;
   delete env.NODE_ENV;
   env.GITHUB_ACTION_PATH = "pages";
-  // Construct exact env var names from dist (GITHUB_REPOSITION_OWNER=17 chars, GITHUB_REPOSITION_OWNER_OWNER=23 chars)
-  // Using char arrays to avoid mistyping the confusingly similar names.
-  const repoFullKey = [
-    "G",
-    "I",
-    "T",
-    "H",
-    "U",
-    "B",
-    "_",
-    "R",
-    "E",
-    "P",
-    "O",
-    "S",
-    "I",
-    "T",
-    "O",
-    "R",
-    "Y",
-  ].join("");
-  const ownerKey = [
-    "G",
-    "I",
-    "T",
-    "H",
-    "U",
-    "B",
-    "_",
-    "R",
-    "E",
-    "P",
-    "O",
-    "S",
-    "I",
-    "T",
-    "O",
-    "R",
-    "Y",
-    "_",
-    "O",
-    "W",
-    "N",
-    "E",
-    "R",
-  ].join("");
-  env[repoFullKey] = "area44/workflows";
-  env[ownerKey] = "area44";
+  // Use correct env var names (GITHUB_REPOSITORY, GITHUB_REPOSITORY_OWNER).
+  // The implementation reads these directly; no need for char arrays.
+  env.GITHUB_REPOSITORY = "area44/workflows";
+  env.GITHUB_REPOSITORY_OWNER = "area44";
   env.GITHUB_OUTPUT = path.join(os.tmpdir(), `pages-output-${process.pid}-${Date.now()}.txt`);
   env.RUNNER_TEMP = os.tmpdir();
   return { ...env, ...extra };
@@ -154,7 +110,7 @@ describe("Pages action public contract (inputs/outputs)", () => {
 
   it("site-variables skips when repository metadata is missing", async () => {
     const env = envForPagesTest();
-    delete env.GITHUB_REPOSITION_OWNER;
+    delete env.GITHUB_REPOSITORY_OWNER;
     const { execSync } = await import("node:child_process");
     // Should not throw; warns and skips.
     expect(() => execSync(`node "${DIST_SITE_VARS}"`, { env, stdio: "pipe" })).not.toThrow();

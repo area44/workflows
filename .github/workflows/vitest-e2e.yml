@@ -34,6 +34,11 @@ jobs:
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> $GITHUB_PATH
 
+      - name: Install Ruff (Python linter/formatter)
+        run: |
+          "$HOME/.local/bin/uv" tool install ruff@latest
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 

@@ -12,12 +12,12 @@
  * Uses `resolution: "passthrough"` so `node` runs directly without project-binary
  * resolution (which would fail since `node` isn't in node_modules/.bin).
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { ExecutionTask } from "@/autofix/types";
 
 import { ExecutionEngine } from "@/autofix/engine";
-import { TaskCancelledError, TaskTimeoutError } from "@/autofix/exec";
+import { TaskCancelledError } from "@/autofix/exec";
 
 function task(overrides: Partial<ExecutionTask> = {}): ExecutionTask {
   return {

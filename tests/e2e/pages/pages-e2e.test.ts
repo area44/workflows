@@ -197,53 +197,9 @@ describe("Pages E2E — committed dist artifacts", () => {
 
   it("site-variables produces SITE/BASE/BASE_URL from repository metadata", () => {
     const env = setEnv({});
-    // Construct exact env var names from dist using char arrays.
-    const repoFullKey = [
-      "G",
-      "I",
-      "T",
-      "H",
-      "U",
-      "B",
-      "_",
-      "R",
-      "E",
-      "P",
-      "O",
-      "S",
-      "I",
-      "T",
-      "O",
-      "R",
-      "Y",
-    ].join("");
-    const ownerKey = [
-      "G",
-      "I",
-      "T",
-      "H",
-      "U",
-      "B",
-      "_",
-      "R",
-      "E",
-      "P",
-      "O",
-      "S",
-      "I",
-      "T",
-      "O",
-      "R",
-      "Y",
-      "_",
-      "O",
-      "W",
-      "N",
-      "E",
-      "R",
-    ].join("");
-    env[repoFullKey] = "area44/workflows";
-    env[ownerKey] = "area44";
+    // Use correct env var names (GITHUB_REPOSITORY, GITHUB_REPOSITORY_OWNER).
+    env.GITHUB_REPOSITORY = "area44/workflows";
+    env.GITHUB_REPOSITORY_OWNER = "area44";
     const stdout = execSync(`node "${DIST_SITE_VARS}"`, { env, encoding: "utf8" }) as string;
     const getOutput = (name: string) => {
       const m = stdout.match(new RegExp(`::set-env name=${name}::(.+)`));

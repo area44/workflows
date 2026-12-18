@@ -32,10 +32,43 @@ jobs:
       - name: Build dist
         run: npm run build
 
-      - name: Test Pages composite action
+      - name: Create Pages consumer fixture (Vite+)
+        run: |
+          mkdir -p consumer/pages-vite-plus/dist
+          cat > consumer/pages-vite-plus/package.json <<'EOF'
+          {
+            "name": "pages-vite-plus-consumer",
+            "version": "0.0.0",
+            "private": true,
+            "scripts": {
+              "build": "vp build"
+            },
+            "devDependencies": {
+              "vite-plus": "1.8.0"
+            }
+          }
+          EOF
+          cat > consumer/pages-vite-plus/vite.config.ts <<'EOF'
+          import { defineConfig } from "vite-plus";
+          export default defineConfig({});
+          EOF
+          cat > consumer/pages-vite-plus/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html>
+            <head><title>Pages Consumer</title></head>
+            <body><h1>Hello Pages</h1></body>
+          </html>
+          EOF
+          cat > consumer/pages-vite-plus/src/main.ts <<'EOF'
+          console.log("Pages consumer entry");
+          EOF
+
+      - name: Test Pages composite action (Vite+ consumer)
         uses: ./pages
         with:
           path: "dist"
+          build-command: "vp build"
+        working-directory: consumer/pages-vite-plus
 
   autofix-e2e:
     runs-on: ubuntu-latest
@@ -55,5 +88,27 @@ jobs:
       - name: Build dist
         run: npm run build
 
-      - name: Test Autofix composite action
+      - name: Create Autofix consumer fixture (JS npm)
+        run: |
+          mkdir -p consumer/autofix-js-npm
+          cat > consumer/autofix-js-npm/package.json <<'EOF'
+          {
+            "name": "autofix-js-consumer",
+            "version": "1.0.0",
+            "private": true,
+            "scripts": {
+              "lint": "vp lint --fix",
+              "format": "vp fmt"
+            },
+            "devDependencies": {
+              "vite-plus": "1.8.0"
+            }
+          }
+          EOF
+          cat > consumer/autofix-js-npm/index.js <<'EOF'
+          console.log("Hello Autofix");
+          EOF
+
+      - name: Test Autofix composite action (JS npm consumer)
         uses: ./autofix
+        working-directory: consumer/autofix-js-npm

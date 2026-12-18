@@ -257,7 +257,7 @@ describe("Autofix E2E — committed dist artifact", () => {
     process.chdir(dir);
     try {
       const env = setEnv({ PACKAGE_MANAGER: "npm" });
-      const { code, output } = runAutofix(dir, env);
+      const { output } = runAutofix(dir, env);
       // Detection must succeed regardless of whether the package manager binary exists.
       expect(output["javascript-detected"]).toBe("true");
     } finally {
