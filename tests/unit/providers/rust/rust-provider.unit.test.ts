@@ -12,12 +12,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import type {
-  ExecutionEngine,
-  ExecutionResult,
-  ExecutionTask,
-  ProjectContext,
-} from "@/autofix/engine";
+import type { ExecutionEngine, ExecutionResult } from "@/autofix/engine";
+import type { ExecutionTask, ProjectContext } from "@/autofix/types";
 
 import { RustLanguageProvider } from "@/autofix/providers/rust";
 

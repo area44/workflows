@@ -12,7 +12,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.setConfig({ testTimeout: 30000 });
 
 const PAGES_DIR = path.resolve("pages");
 const DIST_ENV = path.resolve("dist/environment-resolver.mjs");

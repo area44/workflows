@@ -13,12 +13,11 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import type {
-  ExecutionEngine,
-  ExecutionResult,
-  ExecutionTask,
-  ProjectContext,
-} from "@/autofix/engine";
+vi.mock("@actions/io");
+import * as io from "@actions/io";
+
+import type { ExecutionEngine, ExecutionResult } from "@/autofix/engine";
+import type { ExecutionTask, ProjectContext } from "@/autofix/types";
 
 import { PythonLanguageProvider } from "@/autofix/providers/python";
 
@@ -185,7 +184,7 @@ describe("PythonLanguageProvider", () => {
 
     it("dependency installation failure blocks Ruff execution (early return)", async () => {
       const provider = new PythonLanguageProvider();
-      // Use a project with install commands that will fail (uv not in PATH)
+      // Use a project with install commands that will fail
       const ctx = projectContext({
         packageManager: {
           name: "uv",
@@ -196,6 +195,8 @@ describe("PythonLanguageProvider", () => {
       });
       const engine = mockEngine([]);
       process.env.PYTHON_SETUP_OUTCOME = "success";
+      // Mock io.which to simulate uv not being available in PATH
+      const whichSpy = vi.spyOn(io, "which").mockResolvedValue("");
       try {
         const errors = await provider.run(ctx, [mockTask()], engine);
         // Should have dependency error and NOT execute Ruff tasks
@@ -203,6 +204,7 @@ describe("PythonLanguageProvider", () => {
         expect(errors[0].message).toContain("uv");
         expect(engine.executeTasks).not.toHaveBeenCalled();
       } finally {
+        whichSpy.mockRestore();
         delete process.env.PYTHON_SETUP_OUTCOME;
       }
     });
