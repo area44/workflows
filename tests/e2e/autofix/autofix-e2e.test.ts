@@ -273,10 +273,19 @@ describe("Autofix E2E — committed dist artifact", () => {
     const prev = process.cwd();
     process.chdir(dir);
     try {
-      const env = setEnv({ PACKAGE_MANAGER: "npm" });
+      // Build a PATH that has Node.js but NOT npm.
+      const originalPath = process.env.PATH || "";
+      const pathEntries = originalPath.split(path.delimiter);
+      // Filter out any entry containing "npm" (case-insensitive).
+      const filteredPath = pathEntries.filter((p) => !/npm/i.test(p)).join(path.delimiter);
+      const env = setEnv({ PACKAGE_MANAGER: "npm", PATH: filteredPath });
       const { output } = runAutofix(dir, env);
       // Detection must succeed regardless of whether the package manager binary exists.
+      // The execution result depends on the configured toolchain (e.g., npx vite-plus
+      // may still work via global cache). The key assertion is detection independence.
       expect(output["javascript-detected"]).toBe("true");
+      expect(output["javascript-runtime"]).toBe("node");
+      expect(output["javascript-package-manager"]).toBe("npm");
     } finally {
       process.chdir(prev);
     }

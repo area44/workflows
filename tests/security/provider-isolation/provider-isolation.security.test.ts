@@ -1,4 +1,3 @@
-import { which } from "@actions/io";
 import { createScenario, cleanupScenarios, presets } from "@tests/helpers/scenario";
 import { execSync } from "node:child_process";
 /**
