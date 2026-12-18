@@ -23,6 +23,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const DIST_ENV = path.resolve("dist/environment-resolver.mjs");
 const DIST_AUTOFIX = path.resolve("dist/autofix.mjs");
+
+/** True when running in CI (GitHub Actions, GitLab CI, etc.). */
+const isCI = process.env.CI === "true";
+
+/** Check if a tool is available on PATH. */
 function isToolAvailable(tool: string): boolean {
   try {
     execSync(process.platform === "win32" ? `where ${tool}` : `command -v ${tool}`, {
@@ -31,6 +36,26 @@ function isToolAvailable(tool: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Conditionally skip a test if a required tool is missing.
+ * - In CI: fail if tool is missing (CI must have full toolchain).
+ * - Locally: skip gracefully if tool is missing.
+ */
+function itIfToolAvailable(name: string, tool: string, fn: () => Promise<void> | void): void {
+  const available = isToolAvailable(tool);
+  if (isCI && !available) {
+    // In CI, fail fast with a clear error message.
+    it(name, () => {
+      throw new Error(`Required tool "${tool}" not found in PATH. CI must install ${tool} before running E2E tests.`);
+    });
+  } else if (!available) {
+    // Locally, skip gracefully.
+    it.skip(name, fn);
+  } else {
+    it(name, fn);
   }
 }
 
@@ -153,10 +178,7 @@ describe("Autofix E2E — committed dist artifact", () => {
     }
   });
 
-  it("python-uv project: detects Python uv and runs without failure", () => {
-    if (!isToolAvailable("uv")) {
-      return;
-    }
+  itIfToolAvailable("python-uv project: detects Python uv and runs without failure", "uv", () => {
     const dir = createScenario(presets.pythonUv());
     createdDirs.push(dir);
     const prev = process.cwd();
@@ -172,10 +194,7 @@ describe("Autofix E2E — committed dist artifact", () => {
     }
   });
 
-  it("rust basic project: detects Rust and runs without failure", () => {
-    if (!isToolAvailable("cargo")) {
-      return;
-    }
+  itIfToolAvailable("rust basic project: detects Rust and runs without failure", "cargo", () => {
     const dir = createScenario(presets.rustBasic());
     createdDirs.push(dir);
     const prev = process.cwd();
@@ -190,10 +209,7 @@ describe("Autofix E2E — committed dist artifact", () => {
     }
   });
 
-  it("mixed JS + Python: detects both domains independently", () => {
-    if (!isToolAvailable("uv")) {
-      return;
-    }
+  itIfToolAvailable("mixed JS + Python: detects both domains independently", "uv", () => {
     const dir = createScenario(presets.mixedJsPython());
     createdDirs.push(dir);
     const prev = process.cwd();
@@ -209,10 +225,7 @@ describe("Autofix E2E — committed dist artifact", () => {
     }
   });
 
-  it("all three languages together: detects all domains", () => {
-    if (!isToolAvailable("uv") || !isToolAvailable("cargo")) {
-      return;
-    }
+  itIfToolAvailable("all three languages together: detects all domains", "uv", () => {
     const dir = createScenario(
       presets.mixedJsPython({
         hasRustProject: true,
