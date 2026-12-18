@@ -49,7 +49,9 @@ function itIfToolAvailable(name: string, tool: string, fn: () => Promise<void> |
   if (isCI && !available) {
     // In CI, fail fast with a clear error message.
     it(name, () => {
-      throw new Error(`Required tool "${tool}" not found in PATH. CI must install ${tool} before running E2E tests.`);
+      throw new Error(
+        `Required tool "${tool}" not found in PATH. CI must install ${tool} before running E2E tests.`,
+      );
     });
   } else if (!available) {
     // Locally, skip gracefully.
