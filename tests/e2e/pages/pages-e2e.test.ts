@@ -51,7 +51,29 @@ function setEnv(overrides: Record<string, string> = {}): Record<string, string> 
   env.GITHUB_ACTION_PATH = "pages";
   env.GITHUB_OUTPUT = path.join(os.tmpdir(), `pages-e2e-${process.pid}-${Date.now()}.txt`);
   env.RUNNER_TEMP = os.tmpdir();
+  // Provide a dedicated GITHUB_ENV file for core.exportVariable to write to.
+  // This mirrors GitHub Actions behavior and avoids reading from stdout.
+  env.GITHUB_ENV = path.join(os.tmpdir(), `pages-env-${process.pid}-${Date.now()}.txt`);
   return { ...env, ...overrides };
+}
+
+function readEnvFile(file: string): Record<string, string> {
+  const content = fs.readFileSync(file, "utf8");
+  const out: Record<string, string> = {};
+  // GITHUB_ENV format (core.exportVariable): NAME<<DELIMITER\nVALUE\nDELIMITER
+  const heredocRe = /^([A-Za-z0-9_-]+)<<([^\n]+)\n([\s\S]*?)\n\2(?:\n|$)/gm;
+  for (const m of content.matchAll(heredocRe)) {
+    out[m[1]] = m[3].replace(/\r$/, "");
+  }
+  // Also handle simple KEY=VALUE lines (fallback).
+  for (const line of content.split(/\r?\n/)) {
+    if (!line) continue;
+    const idx = line.indexOf("=");
+    if (idx > 0) {
+      out[line.slice(0, idx)] = line.slice(idx + 1).replace(/\r$/, "");
+    }
+  }
+  return out;
 }
 
 function readOutput(file: string): Record<string, string> {
@@ -200,13 +222,17 @@ describe("Pages E2E — committed dist artifacts", () => {
     // Use correct env var names (GITHUB_REPOSITORY, GITHUB_REPOSITORY_OWNER).
     env.GITHUB_REPOSITORY = "area44/workflows";
     env.GITHUB_REPOSITORY_OWNER = "area44";
-    const stdout = execSync(`node "${DIST_SITE_VARS}"`, { env, encoding: "utf8" }) as string;
-    const getOutput = (name: string) => {
-      const m = stdout.match(new RegExp(`::set-env name=${name}::(.+)`));
-      return m ? m[1] : undefined;
-    };
-    expect(getOutput("SITE")).toBe("https://area44.github.io");
-    expect(getOutput("BASE")).toBe("/workflows/");
-    expect(getOutput("BASE_URL")).toBe("/workflows/");
+    // Create the GITHUB_ENV file before running.
+    fs.writeFileSync(env.GITHUB_ENV as string, "");
+    try {
+      execSync(`node "${DIST_SITE_VARS}"`, { env, encoding: "utf8" });
+      // Read from GITHUB_ENV file (core.exportVariable writes here).
+      const envVars = readEnvFile(env.GITHUB_ENV as string);
+      expect(envVars.SITE).toBe("https://area44.github.io");
+      expect(envVars.BASE).toBe("/workflows/");
+      expect(envVars.BASE_URL).toBe("/workflows/");
+    } finally {
+      fs.unlinkSync(env.GITHUB_ENV as string);
+    }
   });
 });

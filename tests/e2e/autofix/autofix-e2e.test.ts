@@ -43,21 +43,31 @@ function isToolAvailable(tool: string): boolean {
  * Conditionally skip a test if a required tool is missing.
  * - In CI: fail if tool is missing (CI must have full toolchain).
  * - Locally: skip gracefully if tool is missing.
+ * @param timeoutMs Optional per-test timeout in milliseconds.
  */
-function itIfToolAvailable(name: string, tool: string, fn: () => Promise<void> | void): void {
+function itIfToolAvailable(
+  name: string,
+  tool: string,
+  fn: () => Promise<void> | void,
+  timeoutMs?: number,
+): void {
   const available = isToolAvailable(tool);
   if (isCI && !available) {
     // In CI, fail fast with a clear error message.
-    it(name, () => {
-      throw new Error(
-        `Required tool "${tool}" not found in PATH. CI must install ${tool} before running E2E tests.`,
-      );
-    });
+    it(
+      name,
+      () => {
+        throw new Error(
+          `Required tool "${tool}" not found in PATH. CI must install ${tool} before running E2E tests.`,
+        );
+      },
+      timeoutMs,
+    );
   } else if (!available) {
     // Locally, skip gracefully.
     it.skip(name, fn);
   } else {
-    it(name, fn);
+    it(name, fn, timeoutMs);
   }
 }
 
@@ -211,21 +221,28 @@ describe("Autofix E2E — committed dist artifact", () => {
     }
   });
 
-  itIfToolAvailable("mixed JS + Python: detects both domains independently", "uv", () => {
-    const dir = createScenario(presets.mixedJsPython());
-    createdDirs.push(dir);
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = setEnv({ PACKAGE_MANAGER: "npm" });
-      const { code, output } = runAutofix(dir, env);
-      expect(code).toBe(0);
-      expect(output["javascript-detected"]).toBe("true");
-      expect(output["python-detected"]).toBe("true");
-    } finally {
-      process.chdir(prev);
-    }
-  });
+  // Mixed JS + Python takes longer due to provisioning both toolchains;
+  // allow up to 20s instead of the default 5s.
+  itIfToolAvailable(
+    "mixed JS + Python: detects both domains independently",
+    "uv",
+    () => {
+      const dir = createScenario(presets.mixedJsPython());
+      createdDirs.push(dir);
+      const prev = process.cwd();
+      process.chdir(dir);
+      try {
+        const env = setEnv({ PACKAGE_MANAGER: "npm" });
+        const { code, output } = runAutofix(dir, env);
+        expect(code).toBe(0);
+        expect(output["javascript-detected"]).toBe("true");
+        expect(output["python-detected"]).toBe("true");
+      } finally {
+        process.chdir(prev);
+      }
+    },
+    20_000,
+  );
 
   itIfToolAvailable("all three languages together: detects all domains", "uv", () => {
     const dir = createScenario(

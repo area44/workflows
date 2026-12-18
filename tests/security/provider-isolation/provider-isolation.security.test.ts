@@ -19,6 +19,27 @@ const DIST_AUTOFIX = path.resolve("dist/autofix.mjs");
 
 let createdDirs: string[] = [];
 
+/**
+ * Creates a mock Ruff executable in a temporary directory and returns the
+ * directory path. The mock accepts any arguments and exits 0, simulating
+ * a successful ruff run without requiring the real tool to be installed.
+ * The caller is responsible for cleaning up the temp directory.
+ */
+function createMockRuffDir(): string {
+  const mockDir = fs.mkdtempSync(path.join(os.tmpdir(), `mock-ruff-${process.pid}-`));
+  const ruffScript = process.platform === "win32" ? "ruff.cmd" : "ruff";
+  const ruffPath = path.join(mockDir, ruffScript);
+  if (process.platform === "win32") {
+    // Windows batch file that exits 0
+    fs.writeFileSync(ruffPath, "@echo off\necho [mock-ruff] args: %*\nexit /b 0\r\n", "utf8");
+  } else {
+    // POSIX shell script that exits 0
+    fs.writeFileSync(ruffPath, '#!/bin/sh\necho "[mock-ruff] args: $*"\nexit 0\n', "utf8");
+    fs.chmodSync(ruffPath, 0o755);
+  }
+  return mockDir;
+}
+
 beforeEach(() => {
   vi.restoreAllMocks();
 });
@@ -100,20 +121,27 @@ describe("Provider failure isolation", () => {
     const prev = process.cwd();
     process.chdir(dir);
     try {
-      // Skip if pip is not available in this environment
-      const pipPath = await which("pip", false);
-      if (!pipPath) {
-        return;
+      // Provision a mock Ruff so the Python provider can execute lint/format
+      // without requiring the real tool. This isolates the test from CI toolchain.
+      const mockRuffDir = createMockRuffDir();
+      try {
+        const env = setEnv();
+        // Prepend mock Ruff dir to PATH so it's found first.
+        env.PATH = `${mockRuffDir}${path.delimiter}${env.PATH}`;
+        const { code, output } = runAutofix(dir, env);
+        // Source-only Python project is detected but not an installable project;
+        // the action should not attempt dependency installation.
+        expect(code).toBe(0);
+        // Verify no dependency installation was attempted
+        expect(output).not.toContain("pip install");
+        expect(output).not.toContain("uv sync");
+        expect(output).not.toContain("poetry install");
+        // Verify Ruff was invoked (lint and/or format)
+        expect(output).toContain("[mock-ruff]");
+      } finally {
+        // Clean up mock Ruff directory
+        fs.rmSync(mockRuffDir, { recursive: true, force: true });
       }
-      const env = setEnv();
-      const { code, output } = runAutofix(dir, env);
-      // Source-only Python project is detected but not an installable project;
-      // the action should not attempt dependency installation.
-      expect(code).toBe(0);
-      // Verify no dependency installation was attempted
-      expect(output).not.toContain("pip install");
-      expect(output).not.toContain("uv sync");
-      expect(output).not.toContain("poetry install");
     } finally {
       process.chdir(prev);
     }
