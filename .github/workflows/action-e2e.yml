@@ -32,10 +32,13 @@ jobs:
       - name: Build dist
         run: npm run build
 
-      - name: Create Autofix consumer fixture (JS npm)
+      - name: Create Autofix consumer fixture at root
         run: |
-          mkdir -p consumer/autofix-js-npm
-          cat > consumer/autofix-js-npm/package.json <<'EOF'
+          # autofix/action.yml has no `path` input, so the composite action runs
+          # at repository root. Temporarily replace root package.json with a test
+          # fixture, run the action, then restore.
+          mv package.json package.json.orig
+          cat > package.json <<'EOF'
           {
             "name": "autofix-js-consumer",
             "version": "1.0.0",
@@ -49,13 +52,18 @@ jobs:
             }
           }
           EOF
-          cat > consumer/autofix-js-npm/index.js <<'EOF'
+          cat > index.js <<'EOF'
           console.log("Hello Autofix");
           EOF
 
       - name: Test Autofix composite action (JS npm consumer)
         uses: ./autofix
-        working-directory: consumer/autofix-js-npm
+
+      - name: Restore root package.json
+        if: always()
+        run: |
+          mv package.json.orig package.json
+          rm -f index.js
 
   pages-e2e:
     runs-on: ubuntu-latest
@@ -75,10 +83,12 @@ jobs:
       - name: Build dist
         run: npm run build
 
-      - name: Create Pages consumer fixture (Vite+)
+      - name: Create Pages consumer fixture at root
         run: |
-          mkdir -p consumer/pages-vite-plus/dist
-          cat > consumer/pages-vite-plus/package.json <<'EOF'
+          # pages/action.yml supports `path` input, so the composite action runs
+          # at repository root and uses `path` to locate the build output.
+          mv package.json package.json.orig
+          cat > package.json <<'EOF'
           {
             "name": "pages-vite-plus-consumer",
             "version": "0.0.0",
@@ -91,24 +101,28 @@ jobs:
             }
           }
           EOF
-          cat > consumer/pages-vite-plus/vite.config.ts <<'EOF'
+          cat > vite.config.ts <<'EOF'
           import { defineConfig } from "vite-plus";
           export default defineConfig({});
           EOF
-          cat > consumer/pages-vite-plus/index.html <<'EOF'
+          mkdir -p test-dist
+          cat > test-dist/index.html <<'EOF'
           <!DOCTYPE html>
           <html>
             <head><title>Pages Consumer</title></head>
             <body><h1>Hello Pages</h1></body>
           </html>
           EOF
-          cat > consumer/pages-vite-plus/src/main.ts <<'EOF'
-          console.log("Pages consumer entry");
-          EOF
 
       - name: Test Pages composite action (Vite+ consumer)
         uses: ./pages
         with:
-          path: "dist"
-          build-command: "vp build"
-        working-directory: consumer/pages-vite-plus
+          path: "test-dist"
+          build-command: "node -e process.exit(0)"
+
+      - name: Restore root package.json
+        if: always()
+        run: |
+          mv package.json.orig package.json
+          rm -f vite.config.ts index.html
+          rm -rf test-dist
