@@ -29,21 +29,24 @@ Factory dimensions (options): `action` (`pages`/`autofix`), `runtime` (`node`/`b
 npm run test:contract          # contract layer (inputs/outputs against dist/)
 npm run test:unit              # unit layer (modules against src/)
 npm run test:integration       # integration layer (consumer projects via scenario factory)
+npm run test:e2e               # E2E layer (real composite actions via dist/)
 npm run test:security          # security layer (fail-closed, unsafe inputs, traversal, lockfiles)
-npm run test:all               # all four local layers (contract + unit + integration + security)
+npm run test:all               # all five test layers (contract + unit + integration + e2e + security)
 npm run verify                 # lint + format check + all test layers
 npm test                       # full Vitest suite (vp test)
 ```
 
 ## CI workflows
 
-| Workflow                                  | Trigger           | What it runs                                            |
-| ----------------------------------------- | ----------------- | ------------------------------------------------------- |
-| `.github/workflows/ci.yml`                | push/PR to `main` | lint, format check, build dist, verify dist consistency |
-| `.github/workflows/unit-tests.yml`        | push/PR to `main` | `npm run test:unit`                                     |
-| `.github/workflows/integration-tests.yml` | push/PR to `main` | build dist, `npm run test:integration`                  |
-| `.github/workflows/action-e2e.yml`        | push/PR to `main` | build dist, test Pages + Autofix composite actions      |
-| `.github/workflows/security-tests.yml`    | push/PR to `main` | build dist, `npm run test:security`                     |
+| Workflow                                  | Trigger           | What it runs                                                   |
+| ----------------------------------------- | ----------------- | -------------------------------------------------------------- |
+| `.github/workflows/ci.yml`                | push/PR to `main` | lint, format check, build dist, verify dist consistency        |
+| `.github/workflows/contract-tests.yml`    | push/PR to `main` | `npm run test:contract`                                        |
+| `.github/workflows/unit-tests.yml`        | push/PR to `main` | `npm run test:unit`                                            |
+| `.github/workflows/integration-tests.yml` | push/PR to `main` | build dist, `npm run test:integration`                         |
+| `.github/workflows/action-e2e.yml`        | push/PR to `main` | build dist, test Pages + Autofix composite actions             |
+| `.github/workflows/vitest-e2e.yml`        | push/PR to `main` | install uv/Ruff/Rust toolchain, build dist, `npm run test:e2e` |
+| `.github/workflows/security-tests.yml`    | push/PR to `main` | build dist, `npm run test:security`                            |
 
 All workflows use pinned action versions, run on push to `main` and pull requests, and fail closed.
 

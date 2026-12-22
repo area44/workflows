@@ -85,28 +85,15 @@ jobs:
 
       - name: Create Pages consumer fixture at root
         run: |
-          # pages/action.yml supports `path` input, so the composite action runs
-          # at repository root and uses `path` to locate the build output.
-          mv package.json package.json.orig
-          cat > package.json <<'EOF'
-          {
-            "name": "pages-vite-plus-consumer",
-            "version": "0.0.0",
-            "private": true,
-            "scripts": {
-              "build": "vp build"
-            },
-            "devDependencies": {
-              "vite-plus": "1.8.0"
-            }
-          }
-          EOF
+          # pages/action.yml runs at repository root when no working-directory is set.
+          # The root package.json already declares vite-plus as a devDependency, so
+          # npm ci has installed it. Add Vite+ config and entry file, then run the
+          # composite action with a real `vp build`.
           cat > vite.config.ts <<'EOF'
           import { defineConfig } from "vite-plus";
           export default defineConfig({});
           EOF
-          mkdir -p test-dist
-          cat > test-dist/index.html <<'EOF'
+          cat > index.html <<'EOF'
           <!DOCTYPE html>
           <html>
             <head><title>Pages Consumer</title></head>
@@ -117,12 +104,11 @@ jobs:
       - name: Test Pages composite action (Vite+ consumer)
         uses: ./pages
         with:
-          path: "test-dist"
-          build-command: "node -e process.exit(0)"
+          path: "dist"
+          build-command: "vp build"
 
-      - name: Restore root package.json
+      - name: Restore root files
         if: always()
         run: |
-          mv package.json.orig package.json
           rm -f vite.config.ts index.html
-          rm -rf test-dist
+          rm -rf dist
