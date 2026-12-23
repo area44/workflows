@@ -45,11 +45,9 @@ describe("path traversal — build output validation", () => {
     const prev = process.cwd();
     process.chdir(dir);
     try {
-      // A path like `../` escapes cwd; validation uses path.resolve(cwd, target)
-      // so `../dist` resolves outside cwd and should fail existence or be rejected.
-      expect(() => validateBuildOutput("../dist", dir)).toThrow(
-        /Configured build output directory '\.\.\/dist' does not exist/,
-      );
+      // A path like `../` escapes cwd; validation now rejects it before
+      // checking existence, since the resolved path is outside project root.
+      expect(() => validateBuildOutput("../dist", dir)).toThrow(/escapes project root/);
     } finally {
       process.chdir(prev);
     }

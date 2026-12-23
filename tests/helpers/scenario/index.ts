@@ -102,10 +102,42 @@ export function createScenario(options: ScenarioOptions = {}): string {
 
   if (options.files) {
     const root = path.resolve(target);
+    const rootReal = fs.realpathSync(root);
+    // Resolve the canonical path of a directory by walking up until an
+    // existing ancestor is found, then following symlinks. This prevents
+    // symlink traversal where a directory inside root is a symlink to
+    // a location outside root.
+    function getCanonicalParent(dir: string): string {
+      let current = dir;
+      while (true) {
+        try {
+          return fs.realpathSync(current);
+        } catch {
+          const parent = path.dirname(current);
+          if (parent === current) {
+            return current; // Reached filesystem root
+          }
+          current = parent;
+        }
+      }
+    }
     for (const [rel, content] of Object.entries(options.files)) {
       const filePath = path.resolve(root, rel);
       if (filePath !== root && !filePath.startsWith(`${root}${path.sep}`)) {
         throw new Error(`Scenario file path escapes project root: ${rel}`);
+      }
+      // Canonical check: resolve symlinks in the parent chain to prevent
+      // symlink traversal where a directory inside root points outside root.
+      const parentReal = getCanonicalParent(path.dirname(filePath));
+      const canonicalFilePath = path.join(
+        parentReal,
+        path.relative(path.dirname(filePath), filePath),
+      );
+      if (
+        canonicalFilePath !== rootReal &&
+        !canonicalFilePath.startsWith(`${rootReal}${path.sep}`)
+      ) {
+        throw new Error(`Scenario file path escapes project root via symlink: ${rel}`);
       }
       const parent = path.dirname(filePath);
       if (!fs.existsSync(parent)) {

@@ -193,6 +193,10 @@ export function validateBuildOutput(
   const targetPath = resolveBuildOutputPath(outputPath);
   const targetDir = path.resolve(cwd, targetPath);
 
+  if (!isPathWithinDirectory(targetDir, cwd)) {
+    throw new Error(`Configured build output directory '${targetPath}' escapes project root.`);
+  }
+
   let stat: fs.Stats;
   try {
     if (!fs.existsSync(targetDir)) {
@@ -224,6 +228,11 @@ export function validateBuildOutput(
   }
 
   return targetPath;
+}
+
+function isPathWithinDirectory(child: string, parent: string): boolean {
+  const relative = path.relative(parent, child);
+  return !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
 function handleBuildFailure(message: string, exitCode: number, exitOnFailure: boolean): number {

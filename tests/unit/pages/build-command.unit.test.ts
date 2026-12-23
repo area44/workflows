@@ -176,6 +176,30 @@ describe("validateBuildOutput", () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("fails closed when the output path escapes project root via ..", () => {
+    const dir = tempDir();
+    const sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), "escape-shared-"));
+    fs.writeFileSync(path.join(sharedDir, "file.txt"), "escape", "utf8");
+    try {
+      expect(() => validateBuildOutput("../escape-shared", dir)).toThrow("escapes project root");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(sharedDir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the output path escapes project root via absolute path", () => {
+    const dir = tempDir();
+    const sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), "escape-abs-"));
+    fs.writeFileSync(path.join(sharedDir, "file.txt"), "escape", "utf8");
+    try {
+      expect(() => validateBuildOutput(sharedDir, dir)).toThrow("escapes project root");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(sharedDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("runBuildCommand", () => {
