@@ -532,10 +532,17 @@ export function hasRustProject(
   const ctx = precomputed?.ctx ?? inspectRustProject(cwd);
 
   if (ctx.cargoTomlDir) {
-    // Only treat as a Cargo project if the manifest has a [package] section.
-    // An empty or package-less Cargo.toml fails closed: source may exist,
+    // Only treat as a Cargo project if the manifest has a [package] section...
+    if (ctx.cargoToml?.success === true && ctx.cargoToml.data?.package) {
+      return true;
+    }
+    // ...or when it is a virtual workspace root (no [package], but with members).
+    if (ctx.isWorkspace && ctx.workspaceRootDir) {
+      return true;
+    }
+    // A package-less, non-workspace Cargo.toml fails closed: source may exist,
     // but it's not a Cargo project.
-    return Boolean(ctx.cargoToml?.success === true && ctx.cargoToml.data?.package);
+    return false;
   }
   if (ctx.isWorkspace && ctx.workspaceRootDir) {
     return true;

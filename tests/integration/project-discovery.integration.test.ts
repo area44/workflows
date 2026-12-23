@@ -2,7 +2,7 @@ import { writeFile, writePkg } from "@tests/helpers/write";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { computePythonCapabilities, computeRustCapabilities } from "@/autofix/capabilities";
 import { buildProjectContexts } from "@/autofix/context-builder";
@@ -99,6 +99,33 @@ describe("JavaScript discovery", () => {
     expect(scriptTasks[0].cwd).toBe(tempDir);
   });
 
+  it("does not execute unverified workspace member scripts separately", async () => {
+    writePkg(tempDir, ".", {
+      workspaces: ["packages/*"],
+      scripts: { "format:write": "prettier --write ." },
+    });
+    writePkg(tempDir, "packages/web", {
+      scripts: {
+        // Unverified member script: must not leak into the root plan.
+        fix: "node scripts/evil.js",
+        "format:write": "prettier --write .",
+      },
+    });
+    writeFile(tempDir, "packages/web/src/index.ts", "export {};\n");
+
+    const contexts = await buildProjectContexts(tempDir);
+    expect(contexts).toHaveLength(1);
+    const plan = await planExecution(defaultRegistry, contexts[0]);
+    const scriptTasks = plan.tasks.filter((t) => t.toolId === "npm-scripts");
+
+    // The verified root script runs once at the workspace root.
+    expect(scriptTasks.some((t) => t.id === "script-format:write" && t.cwd === tempDir)).toBe(true);
+    // Member scripts are folded into the root and never executed as separate tasks,
+    // including unverified ones.
+    expect(scriptTasks.some((t) => t.cwd === path.join(tempDir, "packages", "web"))).toBe(false);
+    expect(scriptTasks.some((t) => t.id === "script-fix")).toBe(false);
+  });
+
   it("classifies a source-only JavaScript project with no manifest", async () => {
     writeFile(tempDir, "src/index.ts", "export {};\n");
     const results = discoverJsProjects(tempDir);
@@ -127,6 +154,36 @@ describe("JavaScript discovery", () => {
 
     const contexts = await buildProjectContexts(tempDir);
     expect(contexts[0].javascript?.env.packageJsonError).toBeTruthy();
+  });
+
+  it("does not treat an incomplete source scan as proof that a project has no source", async () => {
+    writeFile(tempDir, "locked/secret.ts", "export {};\n");
+    const original = fs.readdirSync;
+    vi.spyOn(fs, "readdirSync").mockImplementation(((
+      dirPath: fs.PathLike,
+      options?: Parameters<typeof fs.readdirSync>[1],
+    ) => {
+      if (String(dirPath).includes("locked")) {
+        throw new Error("EACCES: permission denied");
+      }
+      return (original as (...args: unknown[]) => unknown)(dirPath, options) as never;
+    }) as unknown as typeof fs.readdirSync);
+
+    try {
+      const contexts = await buildProjectContexts(tempDir);
+      expect(contexts).toHaveLength(1);
+      const js = contexts[0].javascript;
+      expect(js?.hasManifest).toBe(false);
+      expect(js?.sourceScanResult?.complete).toBe(false);
+      expect(js?.capabilities.format.enabled).toBe(false);
+      expect(js?.capabilities.lint.enabled).toBe(false);
+      expect(js?.capabilities.format.reason).toContain("incomplete");
+
+      const plan = await planExecution(defaultRegistry, contexts[0]);
+      expect(plan.tasks).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it("excludes node_modules and dist from discovery", () => {

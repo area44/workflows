@@ -5,17 +5,6 @@ import {
   extractShellWrapperScript,
 } from "./shell-parser";
 
-function hasWriteFlag(tokens: string[]): boolean {
-  const [exe] = tokens;
-  return tokens.some(
-    (t) =>
-      t === "-w" ||
-      t === "--write" ||
-      t.startsWith("--write=") ||
-      ((t === "--fix" || t.startsWith("--fix=")) && !(exe === "eslint" && t === "--fix-dry-run")),
-  );
-}
-
 function isPrettierWrite(tokens: string[]): boolean {
   const [exe] = tokens;
   if (exe !== "prettier") return false;
@@ -252,10 +241,6 @@ function classifyInvocation(
 ): ScriptClassification {
   if (tokens.length === 0) return "unknown";
 
-  if (hasWriteFlag(tokens)) {
-    return "write-capable";
-  }
-
   const wrappedScript = extractShellWrapperScript(tokens);
   if (wrappedScript !== undefined) {
     return classifyScriptInternal(wrappedScript, scripts, activePath);
@@ -264,7 +249,7 @@ function classifyInvocation(
   const target = extractDelegatedTarget(tokens);
   if (target) {
     if (activePath.has(target)) return "unknown";
-    const targetScript = scripts[target];
+    const targetScript = expandScriptWithHooks(target, scripts);
     if (!targetScript) return "unknown";
     activePath.add(target);
     try {
@@ -297,8 +282,8 @@ function classifyScriptInternal(
 
   if (commands.length === 0) return "unknown";
 
+  let hasWrite = false;
   let hasReadOnly = false;
-  let allWriteCapable = true;
 
   for (const cmd of commands) {
     const inspection = inspectAndTokenizeCommandLine(cmd);
@@ -312,16 +297,17 @@ function classifyScriptInternal(
     if (classification === "unknown") {
       return "unknown";
     }
-    if (classification === "read-only") {
+    if (classification === "write-capable") {
+      hasWrite = true;
+    } else {
       hasReadOnly = true;
-      allWriteCapable = false;
     }
   }
 
-  if (allWriteCapable) {
-    return "write-capable";
-  }
-  return hasReadOnly ? "read-only" : "unknown";
+  // A script is write-capable when any verified invocation writes. It is read-only
+  // only when every verified invocation is read-only. Mixed chains are write-capable,
+  // never read-only: a write in the chain must not be hidden by an adjacent check.
+  return hasWrite ? "write-capable" : hasReadOnly ? "read-only" : "unknown";
 }
 
 export function classifyScript(
@@ -329,6 +315,26 @@ export function classifyScript(
   scripts: Record<string, string> = {},
 ): ScriptClassification {
   return classifyScriptInternal(command, scripts, new Set());
+}
+
+/**
+ * Expands a script name to the exact command line npm/pnpm/yarn/bun would run,
+ * including the `pre<name>` and `post<name>` lifecycle hooks. Verification must
+ * cover hooks because the adapter executes the script by name and the package
+ * manager runs the hooks automatically.
+ */
+export function expandScriptWithHooks(
+  scriptName: string,
+  scripts: Record<string, string>,
+): string | undefined {
+  const body = scripts[scriptName];
+  if (body === undefined) return undefined;
+  const pre = scripts[`pre${scriptName}`];
+  const post = scripts[`post${scriptName}`];
+  if (pre === undefined && post === undefined) return body;
+  return [pre, body, post]
+    .filter((part): part is string => part !== undefined && part !== "")
+    .join("\n");
 }
 
 function hasVerifiedFormattingCommand(
@@ -344,7 +350,7 @@ function hasVerifiedFormattingCommand(
     const target = extractDelegatedTarget(tokens);
     if (target) {
       if (activePath.has(target)) return false;
-      const targetScript = scripts[target];
+      const targetScript = expandScriptWithHooks(target, scripts);
       if (!targetScript) return false;
       activePath.add(target);
       try {
@@ -379,7 +385,7 @@ function hasVerifiedLintingCommand(
     const target = extractDelegatedTarget(tokens);
     if (target) {
       if (activePath.has(target)) return false;
-      const targetScript = scripts[target];
+      const targetScript = expandScriptWithHooks(target, scripts);
       if (!targetScript) return false;
       activePath.add(target);
       try {
@@ -411,7 +417,7 @@ function hasVerifiedFullCheckCommand(
     const target = extractDelegatedTarget(tokens);
     if (target) {
       if (activePath.has(target)) return false;
-      const targetScript = scripts[target];
+      const targetScript = expandScriptWithHooks(target, scripts);
       if (!targetScript) return false;
       activePath.add(target);
       try {
@@ -474,7 +480,7 @@ function getDelegatedCapabilities(
   const target = extractDelegatedTarget(tokens);
   if (target) {
     if (activePath.has(target)) return null;
-    const targetScript = scripts[target];
+    const targetScript = expandScriptWithHooks(target, scripts);
     if (!targetScript) return null;
     activePath.add(target);
     try {
@@ -557,7 +563,8 @@ export type ScriptClassification = "read-only" | "write-capable" | "unknown";
 export function resolveFormatFixCandidate(scripts: Record<string, string>): string | undefined {
   const candidates = ["format:write", "format:fix", "format", "fmt"];
   for (const name of candidates) {
-    if (scripts[name] && hasVerifiedFormattingCommand(scripts[name], scripts)) {
+    const body = expandScriptWithHooks(name, scripts);
+    if (body && hasVerifiedFormattingCommand(body, scripts)) {
       return name;
     }
   }
@@ -565,10 +572,12 @@ export function resolveFormatFixCandidate(scripts: Record<string, string>): stri
 }
 
 export function resolveFormatCheckCandidate(scripts: Record<string, string>): string | undefined {
-  if (scripts["format:check"] && classifyScript(scripts["format:check"], scripts) === "read-only") {
+  const formatCheck = expandScriptWithHooks("format:check", scripts);
+  if (formatCheck && classifyScript(formatCheck, scripts) === "read-only") {
     return "format:check";
   }
-  if (scripts["fmt:check"] && classifyScript(scripts["fmt:check"], scripts) === "read-only") {
+  const fmtCheck = expandScriptWithHooks("fmt:check", scripts);
+  if (fmtCheck && classifyScript(fmtCheck, scripts) === "read-only") {
     return "fmt:check";
   }
   return undefined;
@@ -581,7 +590,8 @@ export function resolveFormatScript(scripts: Record<string, string>): string | u
 export function resolveLintScript(scripts: Record<string, string>): string | undefined {
   const candidates = ["lint:fix", "lint:write"];
   for (const name of candidates) {
-    if (scripts[name] && hasVerifiedLintingCommand(scripts[name], scripts)) {
+    const body = expandScriptWithHooks(name, scripts);
+    if (body && hasVerifiedLintingCommand(body, scripts)) {
       return name;
     }
   }

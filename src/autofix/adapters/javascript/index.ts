@@ -22,6 +22,7 @@ export { hasVitePlusCommand, hasVitePlusScript } from "./vite-plus-detector";
 
 export {
   classifyScript,
+  expandScriptWithHooks,
   resolveFormatScript,
   resolveLintScript,
   resolveFormatFixCandidate,

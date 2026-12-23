@@ -1160,7 +1160,7 @@ describe("environment-resolver", () => {
 
   describe("API Contract Consistency (Legacy Output Detection)", () => {
     it("should ensure public action definitions and README tables do not expose legacy output names", () => {
-      const repoRoot = path.resolve(__dirname, "..");
+      const repoRoot = path.resolve(__dirname, "../../..");
       const pagesActionYml = fs.readFileSync(path.join(repoRoot, "pages/action.yml"), "utf8");
       const autofixActionYml = fs.readFileSync(path.join(repoRoot, "autofix/action.yml"), "utf8");
       const rootReadme = fs.readFileSync(path.join(repoRoot, "README.md"), "utf8");

@@ -24,17 +24,18 @@ export function extractDelegatedTarget(tokens: string[]): string | undefined {
   const [first, second, third] = tokens;
   if (
     (first === "npm" || first === "pnpm" || first === "yarn" || first === "bun") &&
-    second === "run" &&
-    third
+    second === "run"
   ) {
-    return third;
+    // Reject trailing arguments/flags: they are passed through to the target script
+    // and can change its behavior, so the invocation is not fully verifiable.
+    return tokens.length === 3 ? third : undefined;
   }
   if (
     (first === "pnpm" || first === "bun" || first === "yarn") &&
     second &&
     !second.startsWith("-")
   ) {
-    return second;
+    return tokens.length === 2 ? second : undefined;
   }
   return undefined;
 }

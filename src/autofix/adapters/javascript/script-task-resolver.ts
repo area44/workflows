@@ -8,6 +8,7 @@ export interface ScriptMapping {
 
 import { delegatesToScript } from "./delegation-analyzer";
 import {
+  expandScriptWithHooks,
   resolveFormatScript,
   resolveLintScript,
   hasVerifiedFormattingCommand,
@@ -51,8 +52,14 @@ function createFixScriptMappings(
     hasVerifiedLintingCommand(b, scripts),
   );
   const isFull = hasVerifiedFullCheckCommand(body, scripts);
+  const isCombined = hasVerifiedCombinedFixCommand(body, scripts);
 
   if (isFormat && isLint) {
+    return [{ capability: "format", capabilities: ["format", "lint"], scriptName: fixScript }];
+  }
+  if (isCombined) {
+    // A `fix` body may itself combine formatter and linter invocations even when
+    // the package.json has no separate `format`/`lint` scripts.
     return [{ capability: "format", capabilities: ["format", "lint"], scriptName: fixScript }];
   }
   if (isFormat && !isFull) {
@@ -73,7 +80,8 @@ function createFallbackFormatMapping(
   formatScript: string,
   scripts: Record<string, string>,
 ): ScriptMapping | undefined {
-  const isVerified = hasVerifiedFormattingCommand(scripts[formatScript], scripts);
+  const body = expandScriptWithHooks(formatScript, scripts);
+  const isVerified = body ? hasVerifiedFormattingCommand(body, scripts) : false;
   return isVerified ? { capability: "format", scriptName: formatScript } : undefined;
 }
 
@@ -81,7 +89,8 @@ function createFallbackLintMapping(
   lintScript: string,
   scripts: Record<string, string>,
 ): ScriptMapping | undefined {
-  const isVerified = hasVerifiedLintingCommand(scripts[lintScript], scripts);
+  const body = expandScriptWithHooks(lintScript, scripts);
+  const isVerified = body ? hasVerifiedLintingCommand(body, scripts) : false;
   return isVerified ? { capability: "lint", scriptName: lintScript } : undefined;
 }
 
@@ -122,7 +131,7 @@ function appendIndependentFixTasks(
 function resolveVerifiedFixScript(scripts: Record<string, string>): string | undefined {
   const candidates = ["fix", "check:fix"];
   for (const name of candidates) {
-    const body = scripts[name];
+    const body = expandScriptWithHooks(name, scripts);
     if (!body) continue;
     if (
       hasVerifiedFormattingCommand(body, scripts) ||
@@ -145,7 +154,7 @@ export function resolveFixScriptTasks(scripts: Record<string, string>): ScriptMa
     return resolveFixlessTasks(formatScript, lintScript, scripts);
   }
 
-  const fixBody = scripts[fixScript] || "";
+  const fixBody = expandScriptWithHooks(fixScript, scripts) || scripts[fixScript] || "";
   const mappings = createFixScriptMappings(scripts, fixBody, fixScript, formatScript, lintScript);
   appendIndependentFixTasks(mappings, scripts, fixScript, formatScript, lintScript);
   return mappings;

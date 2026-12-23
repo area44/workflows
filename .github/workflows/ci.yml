@@ -46,3 +46,6 @@ jobs:
             git diff -- dist/
             exit 1
           fi
+
+      - name: Run full test suite
+        run: npm run test:all

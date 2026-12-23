@@ -1,302 +1,615 @@
-/**
- * Unit tests for JavaScript environment resolution (`src/javascript-env/environment.ts`).
- *
- * Validates observable behavior, not internal implementation details:
- * - package.json presence drives `detected`
- * - package manager precedence: packageManager field → devEngines → lockfiles → default npm
- * - runtime precedence: devEngines → version files → package manager → node
- * - toolchain resolution from `vite-plus` input or vite-plus dependency
- * - runtime/package-manager compatibility validation (bun + npm is rejected)
- * - Fail-closed on unsupported package manager names
- *
- * Each test creates an isolated temp directory and restores `process.cwd()`.
- */
+import * as core from "@actions/core";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { resolveJsEnvironment } from "@/javascript-env/environment";
+import {
+  hasDevEngineRuntime,
+  getJsInstallationPlan,
+  inspectJsProjectEnvironment,
+  isSupportedRuntime,
+  resolveJsEnvironment,
+  resolveJsPackageManager,
+  resolveRuntime,
+  resolveToolchain,
+  sanitizePackageManager,
+  selectAutofixScripts,
+  validateRuntimePackageManagerCompatibility,
+} from "@/javascript-env";
 
-let originalCwd: string;
-let tempDirs: string[] = [];
+vi.mock("@actions/core");
 
-function tempDir(): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `js-env-${process.pid}-`));
-  tempDirs.push(dir);
-  return dir;
-}
+describe("javascript-env", () => {
+  const originalCwd = process.cwd();
+  let tempDir: string;
 
-function writePkg(dir: string, pkg: Record<string, unknown>): void {
-  fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(pkg), "utf8");
-}
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "temp-js-env-"));
+    process.chdir(tempDir);
+  });
 
-function writeLockfile(
-  dir: string,
-  name: "package-lock.json" | "pnpm-lock.yaml" | "bun.lock",
-): void {
-  fs.writeFileSync(path.join(dir, name), "{}", "utf8");
-}
-
-function writeVersionFile(
-  dir: string,
-  name: ".bun-version" | ".node-version" | ".nvmrc",
-  content: string,
-): void {
-  fs.writeFileSync(path.join(dir, name), content, "utf8");
-}
-
-afterEach(() => {
-  process.chdir(originalCwd);
-  vi.restoreAllMocks();
-  for (const dir of tempDirs) {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-  tempDirs = [];
-});
-
-beforeAll(() => {
-  originalCwd = process.cwd();
-});
-
-describe("resolveJsEnvironment — detection", () => {
-  it("reports not detected when no package.json exists", () => {
-    const dir = tempDir();
-    fs.writeFileSync(path.join(dir, "README.md"), "# empty\n", "utf8");
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.detected).toBe(false);
-      expect(env.runtime.name).toBe("node");
-      expect(env.packageManager.name).toBe("npm");
-    } finally {
-      process.chdir(prev);
+  afterEach(() => {
+    process.chdir(originalCwd);
+    if (fs.existsSync(tempDir)) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });
 
-  it("reports detected and defaults to node + npm when only package.json exists", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.detected).toBe(true);
-      expect(env.runtime.name).toBe("node");
-      expect(env.packageManager.name).toBe("npm");
-      expect(env.toolchain).toBeUndefined();
-    } finally {
-      process.chdir(prev);
-    }
-  });
-});
-
-describe("resolveJsEnvironment — package manager precedence", () => {
-  it("uses the packageManager field when present", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true, packageManager: "pnpm@9.0.0" });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.packageManager.name).toBe("pnpm");
-    } finally {
-      process.chdir(prev);
-    }
-  });
-
-  it("falls back to lockfiles when no packageManager field", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true });
-    writeLockfile(dir, "pnpm-lock.yaml");
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.packageManager.name).toBe("pnpm");
-    } finally {
-      process.chdir(prev);
-    }
-  });
-
-  it("pnpm lockfile wins over package-lock when both present (priority precedence)", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true });
-    writeLockfile(dir, "package-lock.json");
-    writeLockfile(dir, "pnpm-lock.yaml");
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.packageManager.name).toBe("pnpm");
-    } finally {
-      process.chdir(prev);
-    }
-  });
-
-  it("defaults to npm when no manifest field or lockfile", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.packageManager.name).toBe("npm");
-    } finally {
-      process.chdir(prev);
-    }
-  });
-
-  it("fails closed on unsupported package manager name", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true, packageManager: "yarn@4.0.0" });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      expect(() => resolveJsEnvironment()).toThrow(
-        /Supported package managers are npm, pnpm, and bun/,
+  describe("resolveJsEnvironment", () => {
+    it("should resolve full JS environment for a project with package.json and pnpm lockfile", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ name: "app", packageManager: "pnpm@9.1.0" }),
       );
-    } finally {
-      process.chdir(prev);
-    }
-  });
-});
 
-describe("resolveJsEnvironment — runtime precedence", () => {
-  it("uses devEngines runtime declaration", () => {
-    const dir = tempDir();
-    writePkg(dir, {
-      name: "demo",
-      version: "1.0.0",
-      private: true,
-      packageManager: "bun",
-      devEngines: { runtime: [{ name: "bun", version: ">=1.0.0" }] },
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(true);
+      expect(res.packageManager).toEqual({ name: "pnpm" });
+      expect(res.runtime).toEqual({ name: "node" });
+      expect(res.toolchain).toBeUndefined();
     });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.runtime.name).toBe("bun");
-    } finally {
-      process.chdir(prev);
-    }
-  });
 
-  it("uses .bun-version file over default node", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true, packageManager: "bun" });
-    writeVersionFile(dir, ".bun-version", "1.2.0\n");
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.runtime.name).toBe("bun");
-    } finally {
-      process.chdir(prev);
-    }
-  });
+    it("should resolve Bun runtime for Bun project using pnpm with .bun-version file", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ name: "bun-pnpm-app", packageManager: "pnpm@9.1.0" }),
+      );
+      fs.writeFileSync(path.join(tempDir, ".bun-version"), "1.2.0\n");
 
-  it("uses .node-version file to select node", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true, packageManager: "npm" });
-    writeVersionFile(dir, ".node-version", "20.0.0\n");
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.runtime.name).toBe("node");
-    } finally {
-      process.chdir(prev);
-    }
-  });
-
-  it("package manager bun implies bun runtime", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true, packageManager: "bun" });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.runtime.name).toBe("bun");
-    } finally {
-      process.chdir(prev);
-    }
-  });
-
-  it("returns bun runtime when packageManager is bun (compatibility validation occurs at aggregate level)", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true, packageManager: "bun" });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.runtime.name).toBe("bun");
-      expect(env.packageManager.name).toBe("bun");
-    } finally {
-      process.chdir(prev);
-    }
-  });
-
-  it("fails closed on conflicting devEngines runtimes", () => {
-    const dir = tempDir();
-    writePkg(dir, {
-      name: "demo",
-      version: "1.0.0",
-      private: true,
-      devEngines: { runtime: [{ name: "node" }, { name: "bun" }] },
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(true);
+      expect(res.packageManager).toEqual({ name: "pnpm" });
+      expect(res.runtime).toEqual({ name: "bun" });
     });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      expect(() => resolveJsEnvironment()).toThrow(/both Node.js and Bun runtimes are specified/);
-    } finally {
-      process.chdir(prev);
-    }
-  });
-});
 
-describe("resolveJsEnvironment — toolchain", () => {
-  it("resolves vite-plus toolchain from explicit input", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment("vite-plus");
-      expect(env.toolchain).toBe("vite-plus");
-    } finally {
-      process.chdir(prev);
-    }
-  });
-
-  it("resolves vite-plus toolchain from vite-plus dependency", () => {
-    const dir = tempDir();
-    writePkg(dir, {
-      name: "demo",
-      version: "1.0.0",
-      private: true,
-      devDependencies: { "vite-plus": "^1.8.0" },
+    it("should suppress JS detection logs when package.json is absent", () => {
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(false);
+      expect(core.info).not.toHaveBeenCalledWith("Detected JavaScript/TypeScript project.");
+      expect(core.info).not.toHaveBeenCalledWith(
+        expect.stringContaining("Package manager not specified"),
+      );
     });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = resolveJsEnvironment();
-      expect(env.toolchain).toBe("vite-plus");
-    } finally {
-      process.chdir(prev);
-    }
+
+    it("should suppress JS warnings and logs in Python-only project", () => {
+      fs.writeFileSync(path.join(tempDir, "main.py"), "print('hello')");
+
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(false);
+      expect(core.info).not.toHaveBeenCalledWith("Detected JavaScript/TypeScript project.");
+      expect(core.warning).not.toHaveBeenCalled();
+    });
   });
 
-  it("rejects unsupported toolchain input values", () => {
-    const dir = tempDir();
-    writePkg(dir, { name: "demo", version: "1.0.0", private: true });
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      expect(() => resolveJsEnvironment("webpack")).toThrow(/unsupported value/);
-    } finally {
-      process.chdir(prev);
-    }
+  describe("isSupportedRuntime & validateRuntimePackageManagerCompatibility", () => {
+    it("should identify supported runtimes", () => {
+      expect(isSupportedRuntime("node")).toBe(true);
+      expect(isSupportedRuntime("bun")).toBe(true);
+      expect(isSupportedRuntime("deno")).toBe(false);
+      expect(isSupportedRuntime("python")).toBe(false);
+    });
+
+    it("should validate valid runtime and package manager combinations", () => {
+      expect(() => validateRuntimePackageManagerCompatibility("node", "npm")).not.toThrow();
+      expect(() => validateRuntimePackageManagerCompatibility("node", "pnpm")).not.toThrow();
+      expect(() => validateRuntimePackageManagerCompatibility("node", "bun")).not.toThrow();
+      expect(() => validateRuntimePackageManagerCompatibility("bun", "bun")).not.toThrow();
+      expect(() => validateRuntimePackageManagerCompatibility("bun", "pnpm")).not.toThrow();
+    });
+
+    it("should throw for unsupported runtime", () => {
+      expect(() => validateRuntimePackageManagerCompatibility("deno", "npm")).toThrow(
+        'Unsupported runtime "deno"',
+      );
+    });
+
+    it("should throw for unsupported package manager", () => {
+      expect(() => validateRuntimePackageManagerCompatibility("node", "yarn")).toThrow(
+        'Unsupported package manager "yarn"',
+      );
+    });
+
+    it("should throw when bun runtime is paired with npm", () => {
+      expect(() => validateRuntimePackageManagerCompatibility("bun", "npm")).toThrow(
+        "Bun runtime does not support npm package manager",
+      );
+    });
+  });
+
+  describe("resolveToolchain", () => {
+    it("should resolve toolchain correctly and reject unsupported toolchain inputs", () => {
+      expect(resolveToolchain("vite-plus")).toBe("vite-plus");
+      expect(resolveToolchain("auto")).toBeUndefined();
+      expect(() => resolveToolchain("vite")).toThrow(
+        'Invalid toolchain input: unsupported value. Supported values are "auto" or "vite-plus".',
+      );
+
+      const sensitiveToolchainInput = "invalid_toolchain_token_xyz123";
+      let err: Error | undefined;
+      try {
+        resolveToolchain(sensitiveToolchainInput);
+      } catch (e) {
+        err = e as Error;
+      }
+      expect(err).toBeDefined();
+      expect(err?.message).not.toContain(sensitiveToolchainInput);
+      expect(err?.message).toBe(
+        'Invalid toolchain input: unsupported value. Supported values are "auto" or "vite-plus".',
+      );
+    });
+  });
+
+  describe("resolveRuntime", () => {
+    it("should fail when packageManager indicates Bun and both devEngines.node and devEngines.bun are declared", () => {
+      const project = {
+        hasPackageJson: true,
+        packageJson: { devEngines: { node: "22.0.0", bun: "1.4.0" } },
+        hasBunVersionFile: false,
+        hasNodeVersionFile: false,
+        hasPnpmLock: false,
+        hasPackageLock: false,
+        hasBunLock: true,
+      };
+      expect(() => resolveRuntime({ name: "bun" }, project)).toThrow(
+        "Conflicting runtime configuration in package.json devEngines: both Node.js and Bun runtimes are specified.",
+      );
+    });
+
+    it("should fail when packageManager indicates Bun but Node.js runtime is explicitly declared in devEngines", () => {
+      const project = {
+        hasPackageJson: true,
+        packageJson: { devEngines: { node: "22.0.0" } },
+        hasBunVersionFile: false,
+        hasNodeVersionFile: false,
+        hasPnpmLock: false,
+        hasPackageLock: false,
+        hasBunLock: true,
+      };
+      expect(() => resolveRuntime({ name: "bun" }, project)).toThrow(
+        "Conflicting runtime configuration: packageManager indicates Bun but package.json devEngines specifies Node.js runtime.",
+      );
+    });
+
+    it("should fail when packageManager indicates Bun but a Node.js version file is present", () => {
+      const project = {
+        hasPackageJson: true,
+        hasBunVersionFile: false,
+        hasNodeVersionFile: true,
+        nodeFileVersionFile: ".nvmrc",
+        hasPnpmLock: false,
+        hasPackageLock: false,
+        hasBunLock: true,
+      };
+      expect(() => resolveRuntime({ name: "bun" }, project)).toThrow(
+        "Conflicting runtime configuration: packageManager indicates Bun but Node.js version file (.nvmrc) specifies Node.js runtime.",
+      );
+    });
+
+    it("should fail when both devEngines.node and devEngines.bun are declared", () => {
+      const project = {
+        hasPackageJson: true,
+        packageJson: { devEngines: { node: "22.0.0", bun: "1.4.0" } },
+        hasBunVersionFile: false,
+        hasNodeVersionFile: false,
+        hasPnpmLock: false,
+        hasPackageLock: true,
+        hasBunLock: false,
+      };
+      expect(() => resolveRuntime({ name: "npm" }, project)).toThrow(
+        "Conflicting runtime configuration in package.json devEngines: both Node.js and Bun runtimes are specified.",
+      );
+    });
+
+    it("should fail when both .bun-version and .nvmrc are present without explicit devEngines", () => {
+      const project = {
+        hasPackageJson: true,
+        hasBunVersionFile: true,
+        hasNodeVersionFile: true,
+        nodeFileVersionFile: ".nvmrc",
+        hasPnpmLock: true,
+        hasPackageLock: false,
+        hasBunLock: false,
+      };
+      expect(() => resolveRuntime({ name: "pnpm" }, project)).toThrow(
+        "Conflicting runtime version files detected: found both .bun-version and Node.js version file (.nvmrc).",
+      );
+    });
+
+    it("should resolve Bun when only devEngines.bun is declared", () => {
+      const project = {
+        hasPackageJson: true,
+        packageJson: { devEngines: { bun: "1.4.0" } },
+        hasBunVersionFile: false,
+        hasNodeVersionFile: false,
+        hasPnpmLock: true,
+        hasPackageLock: false,
+        hasBunLock: false,
+      };
+      expect(resolveRuntime({ name: "pnpm" }, project)).toBe("bun");
+    });
+
+    it("should resolve Bun for a project using pnpm with a .bun-version file", () => {
+      const project = {
+        hasPackageJson: true,
+        hasBunVersionFile: true,
+        hasNodeVersionFile: false,
+        hasPnpmLock: true,
+        hasPackageLock: false,
+        hasBunLock: false,
+      };
+      expect(resolveRuntime({ name: "pnpm" }, project)).toBe("bun");
+    });
+
+    it("should resolve Node.js when only devEngines.node is declared", () => {
+      const project = {
+        hasPackageJson: true,
+        packageJson: { devEngines: { node: "22.0.0" } },
+        hasBunVersionFile: false,
+        hasNodeVersionFile: false,
+        hasPnpmLock: false,
+        hasPackageLock: true,
+        hasBunLock: false,
+      };
+      expect(resolveRuntime({ name: "npm" }, project)).toBe("node");
+    });
+
+    it("should resolve Node.js when a Node.js version file (.nvmrc or .node-version) is present", () => {
+      const projectNvm = {
+        hasPackageJson: true,
+        hasBunVersionFile: false,
+        hasNodeVersionFile: true,
+        nodeFileVersionFile: ".nvmrc",
+        hasPnpmLock: false,
+        hasPackageLock: true,
+        hasBunLock: false,
+      };
+      expect(resolveRuntime({ name: "npm" }, projectNvm)).toBe("node");
+
+      const projectNodeVer = {
+        hasPackageJson: true,
+        hasBunVersionFile: false,
+        hasNodeVersionFile: true,
+        nodeFileVersionFile: ".node-version",
+        hasPnpmLock: false,
+        hasPackageLock: true,
+        hasBunLock: false,
+      };
+      expect(resolveRuntime({ name: "npm" }, projectNodeVer)).toBe("node");
+    });
+
+    it("should infer Bun when packageManager is Bun with no conflicting declarations", () => {
+      const project = {
+        hasPackageJson: true,
+        hasBunVersionFile: false,
+        hasNodeVersionFile: false,
+        hasPnpmLock: false,
+        hasPackageLock: false,
+        hasBunLock: true,
+      };
+      expect(resolveRuntime({ name: "bun" }, project)).toBe("bun");
+    });
+
+    it("should resolve default node runtime when no explicit runtime declaration is present", () => {
+      const project = {
+        hasPackageJson: true,
+        hasBunVersionFile: false,
+        hasNodeVersionFile: false,
+        hasPnpmLock: false,
+        hasPackageLock: true,
+        hasBunLock: false,
+      };
+      expect(resolveRuntime({ name: "npm" }, project)).toBe("node");
+    });
+  });
+
+  describe("sanitizePackageManager", () => {
+    it("should allow valid package manager names", () => {
+      expect(sanitizePackageManager("npm")).toBe("npm");
+      expect(sanitizePackageManager("pnpm")).toBe("pnpm");
+      expect(sanitizePackageManager("bun")).toBe("bun");
+      expect(sanitizePackageManager("pnpm-10")).toBe("pnpm-10");
+    });
+
+    it("should sanitize untrusted input containing shell injection", () => {
+      expect(sanitizePackageManager("npm; calc")).toBe("npm");
+      expect(sanitizePackageManager("pnpm && echo hack")).toBe("npm");
+      expect(sanitizePackageManager("bun || rm -rf /")).toBe("npm");
+    });
+  });
+
+  describe("inspectJsProjectEnvironment", () => {
+    it("should detect package.json, .bun-version, .nvmrc, .node-version, and lockfiles", () => {
+      fs.writeFileSync(path.join(tempDir, "package.json"), JSON.stringify({ name: "test-pkg" }));
+      fs.writeFileSync(path.join(tempDir, ".bun-version"), "1.2.0\n");
+      fs.writeFileSync(path.join(tempDir, ".nvmrc"), "20.10.0\n");
+
+      const env = inspectJsProjectEnvironment(tempDir);
+      expect(env.hasPackageJson).toBe(true);
+      expect(env.packageJson?.name).toBe("test-pkg");
+      expect(env.hasBunVersionFile).toBe(true);
+      expect(env.hasNodeVersionFile).toBe(true);
+      expect(env.nodeFileVersionFile).toBe(".nvmrc");
+    });
+
+    it("should detect pnpm-lock.yaml", () => {
+      fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+      const env = inspectJsProjectEnvironment(tempDir);
+      expect(env.hasPnpmLock).toBe(true);
+      expect(env.hasPackageLock).toBe(false);
+      expect(env.hasBunLock).toBe(false);
+    });
+
+    it("should detect package-lock.json", () => {
+      fs.writeFileSync(path.join(tempDir, "package-lock.json"), "{}");
+      const env = inspectJsProjectEnvironment(tempDir);
+      expect(env.hasPackageLock).toBe(true);
+      expect(env.hasPnpmLock).toBe(false);
+    });
+
+    it("should detect bun.lock and ignore bun.lockb", () => {
+      fs.writeFileSync(path.join(tempDir, "bun.lock"), "");
+      const env = inspectJsProjectEnvironment(tempDir);
+      expect(env.hasBunLock).toBe(true);
+
+      fs.rmSync(path.join(tempDir, "bun.lock"));
+      fs.writeFileSync(path.join(tempDir, "bun.lockb"), "");
+      const env2 = inspectJsProjectEnvironment(tempDir);
+      expect(env2.hasBunLock).toBe(false);
+    });
+
+    it("should capture JSON parsing errors in packageJsonError and packageJsonErrorCause", () => {
+      fs.writeFileSync(path.join(tempDir, "package.json"), "{ invalid json ");
+      const env = inspectJsProjectEnvironment(tempDir);
+      expect(env.hasPackageJson).toBe(true);
+      expect(env.packageJson).toBeUndefined();
+      expect(env.packageJsonError).toContain("Failed to parse package.json:");
+      expect(env.packageJsonErrorType).toBe("parse");
+      expect(env.packageJsonErrorCause).toBeDefined();
+    });
+
+    it("should capture read/file access errors in packageJsonError and packageJsonErrorCause", () => {
+      fs.writeFileSync(path.join(tempDir, "package.json"), "{}");
+      vi.spyOn(fs, "readFileSync").mockImplementation(() => {
+        throw new Error("EACCES: permission denied");
+      });
+
+      const env = inspectJsProjectEnvironment(tempDir);
+      expect(env.hasPackageJson).toBe(true);
+      expect(env.packageJson).toBeUndefined();
+      expect(env.packageJsonError).toContain(
+        "Failed to read package.json: EACCES: permission denied",
+      );
+      expect(env.packageJsonErrorType).toBe("read");
+      expect(env.packageJsonErrorCause).toBeDefined();
+    });
+  });
+
+  describe("resolveJsPackageManager", () => {
+    it("should resolve packageManager field from package.json", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ packageManager: "pnpm@9.5.0" }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "pnpm", source: "packageManager" });
+    });
+
+    it("should preserve name in packageManager field for pnpm and npm", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ packageManager: "pnpm@latest" }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "pnpm", source: "packageManager" });
+
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ packageManager: "npm@latest" }),
+      );
+      const projectNpm = inspectJsProjectEnvironment(tempDir);
+      const pmNpm = resolveJsPackageManager(projectNpm);
+      expect(pmNpm).toEqual({ name: "npm", source: "packageManager" });
+    });
+
+    it("should trim whitespace and normalize uppercase in packageManager field", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ packageManager: "  PNPM@9.5.0  " }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "pnpm", source: "packageManager" });
+    });
+
+    it("should resolve packageManager from devEngines if packageManager field is missing", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ devEngines: { packageManager: "bun@1.2.0" } }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "bun", source: "devEngines" });
+    });
+
+    it("should trim whitespace and normalize uppercase in devEngines.packageManager", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ devEngines: { packageManager: [" Yarn@3.0 ", "  PNPM@9.1.0  "] } }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "pnpm", source: "devEngines" });
+    });
+
+    it("should resolve fallback package manager from lockfile when package.json does not specify packageManager", () => {
+      fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "");
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "pnpm", source: "lockfile" });
+    });
+
+    it("should log a core warning when multiple conflicting lockfiles exist in workspace while using deterministic precedence", () => {
+      fs.writeFileSync(path.join(tempDir, "package.json"), "{}");
+      fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "");
+      fs.writeFileSync(path.join(tempDir, "package-lock.json"), "{}");
+      fs.writeFileSync(path.join(tempDir, "bun.lock"), "");
+
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+
+      expect(pm).toEqual({ name: "pnpm", source: "lockfile" });
+      expect(core.warning).toHaveBeenCalledWith(
+        "Multiple conflicting lockfiles found (pnpm-lock.yaml, package-lock.json, bun lockfile). Selecting 'pnpm-lock.yaml' (pnpm) based on priority precedence.",
+      );
+    });
+
+    it("should detect devEngines runtime declarations", () => {
+      const pkgWithoutVersions = {
+        devEngines: {
+          runtime: ["NODE", " bun "],
+        },
+      };
+      expect(hasDevEngineRuntime(pkgWithoutVersions, "node")).toBe(true);
+      expect(hasDevEngineRuntime(pkgWithoutVersions, "bun")).toBe(true);
+
+      const pkgObjectsWithoutVersions = {
+        devEngines: {
+          runtime: [{ name: "NODE" }, { name: "bun" }],
+        },
+      };
+      expect(hasDevEngineRuntime(pkgObjectsWithoutVersions, "node")).toBe(true);
+      expect(hasDevEngineRuntime(pkgObjectsWithoutVersions, "bun")).toBe(true);
+    });
+
+    it("should strictly enforce packageManager precedence: packageManager field > devEngines > lockfile", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({
+          packageManager: "npm@11.0.0",
+          devEngines: { packageManager: "bun@1.4.0" },
+        }),
+      );
+      fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "");
+
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+
+      // Should pick explicit packageManager field, not lockfile or devEngines
+      expect(pm).toEqual({ name: "npm", source: "packageManager" });
+    });
+
+    it("should enforce devEngines.packageManager precedence over lockfiles when packageManager field is absent", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({
+          devEngines: { packageManager: "bun@1.4.0" },
+        }),
+      );
+      fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "");
+
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+
+      // Should pick devEngines.packageManager over lockfile
+      expect(pm).toEqual({ name: "bun", source: "devEngines" });
+    });
+
+    it("should default to npm if no packageManager or lockfile is found", () => {
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "npm", source: "default" });
+    });
+
+    it("should throw an Error if an unsupported package manager is specified in packageManager field", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ packageManager: "yarn@3.0.0" }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      expect(() => resolveJsPackageManager(project)).toThrow(Error);
+      expect(() => resolveJsPackageManager(project)).toThrow(/Unsupported package manager 'yarn'/);
+    });
+  });
+
+  describe("getJsInstallationPlan", () => {
+    const planCases = [
+      { pm: "npm", expected: { packageManager: "npm", command: "npm", args: ["install"] } },
+      {
+        pm: "pnpm",
+        expected: {
+          packageManager: "pnpm",
+          command: "pnpm",
+          args: ["install", "--no-frozen-lockfile"],
+        },
+      },
+      { pm: "bun", expected: { packageManager: "bun", command: "bun", args: ["install"] } },
+    ];
+
+    it.each(planCases)("should return expected installation plan for $pm", ({ pm, expected }) => {
+      const plan = getJsInstallationPlan(pm);
+      expect(plan).toEqual(expected);
+    });
+
+    it("should throw Error for unsupported package manager", () => {
+      expect(() => getJsInstallationPlan("yarn")).toThrow(Error);
+      expect(() => getJsInstallationPlan("yarn")).toThrow(/Unsupported package manager 'yarn'/);
+    });
+  });
+
+  describe("selectAutofixScripts", () => {
+    it("should prioritize 'fix' script over format, lint, and check", () => {
+      const scripts = {
+        fix: "eslint --fix .",
+        format: "prettier -w .",
+        lint: "eslint .",
+        check: "vp check",
+      };
+      expect(selectAutofixScripts(scripts)).toEqual(["fix"]);
+    });
+
+    it("should prioritize 'fix' script when check is also present", () => {
+      const scripts = { fix: "npm run fix", check: "npm run check" };
+      expect(selectAutofixScripts(scripts)).toEqual(["fix"]);
+    });
+
+    it("should select 'format' and 'lint' when both are defined and 'fix' is missing", () => {
+      const scripts = { format: "prettier -w .", lint: "eslint .", check: "vp check" };
+      expect(selectAutofixScripts(scripts)).toEqual(["format", "lint"]);
+    });
+
+    it("should select 'fmt' and 'lint' when 'format' is missing but 'fmt' is defined", () => {
+      const scripts = { fmt: "cargo fmt", lint: "eslint ." };
+      expect(selectAutofixScripts(scripts)).toEqual(["fmt", "lint"]);
+    });
+
+    it("should select single 'format' script when lint is missing", () => {
+      const scripts = { format: "prettier -w ." };
+      expect(selectAutofixScripts(scripts)).toEqual(["format"]);
+    });
+
+    it("should select single 'fmt' script when lint and format are missing", () => {
+      const scripts = { fmt: "cargo fmt" };
+      expect(selectAutofixScripts(scripts)).toEqual(["fmt"]);
+    });
+
+    it("should select single 'lint' script when format/fmt are missing", () => {
+      const scripts = { lint: "eslint ." };
+      expect(selectAutofixScripts(scripts)).toEqual(["lint"]);
+    });
+
+    it("should not select 'check' script when fix/format/lint are missing", () => {
+      const scripts = { check: "vp check" };
+      // Check scripts are not selected
+      expect(selectAutofixScripts(scripts)).toEqual([]);
+    });
+
+    it("should return empty array when no matching scripts exist", () => {
+      expect(selectAutofixScripts({ test: "vitest", build: "tsc" })).toEqual([]);
+      expect(selectAutofixScripts(undefined)).toEqual([]);
+    });
   });
 });

@@ -205,6 +205,54 @@ export class VitePlusAdapter extends BaseToolAdapter {
   }
 }
 
+interface BiomeSectionCapabilities {
+  format: boolean;
+  lint: boolean;
+  assist: boolean;
+}
+
+function parseJsonc(content: string): unknown {
+  const stripped = content
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1")
+    .replace(/,(\s*[}\]])/g, "$1");
+  return JSON.parse(stripped);
+}
+
+function readBiomeCapabilities(cwd: string): BiomeSectionCapabilities {
+  const configFile = ["biome.json", "biome.jsonc"].find((file) =>
+    fs.existsSync(path.join(cwd, file)),
+  );
+  if (!configFile) return { format: true, lint: true, assist: false };
+
+  let parsed: unknown;
+  try {
+    parsed = parseJsonc(fs.readFileSync(path.join(cwd, configFile), "utf8"));
+  } catch {
+    // Unreadable/invalid configuration: keep the legacy behavior of allowing
+    // Biome to report its own capabilities rather than silently dropping tasks.
+    return { format: true, lint: true, assist: false };
+  }
+
+  if (!parsed || typeof parsed !== "object") {
+    return { format: true, lint: true, assist: false };
+  }
+
+  const config = parsed as Record<string, unknown>;
+  const sectionEnabled = (section: unknown): boolean => {
+    if (section === undefined) return false;
+    if (section === null) return false;
+    if (typeof section !== "object") return true;
+    return (section as { enabled?: unknown }).enabled !== false;
+  };
+
+  return {
+    format: sectionEnabled(config.formatter),
+    lint: sectionEnabled(config.linter),
+    assist: sectionEnabled(config.assists),
+  };
+}
+
 const biomeConfig: AdapterConfig = {
   id: "biome",
   name: "Biome",
@@ -241,6 +289,17 @@ const biomeConfig: AdapterConfig = {
 export class BiomeAdapter extends BaseToolAdapter {
   constructor() {
     super(biomeConfig);
+  }
+
+  public async plan(context: ProjectContext): Promise<ExecutionTask[]> {
+    const capabilities = readBiomeCapabilities(context.cwd);
+    const enabled: Record<string, boolean> = {
+      format: capabilities.format,
+      lint: capabilities.lint,
+      assist: capabilities.assist,
+    };
+    const tasks = await super.plan(context);
+    return tasks.filter((task) => enabled[task.capability] !== false);
   }
 }
 
