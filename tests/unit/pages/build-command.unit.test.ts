@@ -772,6 +772,37 @@ function blockingFileSystem(blocked: BlockingPaths): OutputDirFileSystem {
   };
 }
 
+/**
+ * Filesystem seam that fails the clean-output preparation in controlled ways: `failMkdir`
+ * throws when recreating the output directory after the rename, and `failRollbackRename`
+ * fails the rename that moves the backup back (after the initial move).
+ */
+function prepareFailureFileSystem(options: {
+  failMkdir: boolean;
+  failRollbackRename: boolean;
+  outputDir: string;
+}): OutputDirFileSystem {
+  const base = blockingFileSystem({ dirs: new Set(), files: new Set() });
+  const output = path.resolve(options.outputDir);
+  let renames = 0;
+  return {
+    ...base,
+    mkdir: (target) => {
+      if (options.failMkdir && path.resolve(target) === output) {
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      }
+      base.mkdir(target);
+    },
+    rename: (from, to) => {
+      renames += 1;
+      if (options.failRollbackRename && renames > 1) {
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      }
+      base.rename(from, to);
+    },
+  };
+}
+
 describe("captureOutputDirState incomplete snapshots fail closed", () => {
   it("throws when a nested directory cannot be listed", () => {
     const dir = tempDir();
@@ -886,6 +917,79 @@ describe("stale-artifact protection with unreadable output (build fails closed)"
       );
       expect(log).toContain("cannot read 'locked.txt'");
       expect(log).toContain("Refusing to redeploy stale artifacts");
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("clean output preparation rollback", () => {
+  it("restores the previous output when recreating the clean output directory fails", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "stale-index.html"), "<html>old</html>", "utf8");
+    const marker = path.join(dir, "build-ran.txt");
+    const buildScript = path.join(dir, "build.js");
+    fs.writeFileSync(
+      buildScript,
+      `require('node:fs').writeFileSync(${JSON.stringify(marker)}, "ran");`,
+      "utf8",
+    );
+    process.env.BUILD_COMMAND = `node "${buildScript}"`;
+    const fsImpl = prepareFailureFileSystem({
+      failMkdir: true,
+      failRollbackRename: false,
+      outputDir: path.join(dir, "dist"),
+    });
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommandWithOutputDirFs({ exitOnFailure: false }, fsImpl);
+      expect(code).not.toBe(0);
+      // The build never ran; the old output was restored in place and no backup remains.
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.readdirSync(path.join(dir, "dist"))).toEqual(["stale-index.html"]);
+      expect(fs.readFileSync(path.join(dir, "dist/stale-index.html"), "utf8")).toBe(
+        "<html>old</html>",
+      );
+      expect(fs.readdirSync(dir).sort()).toEqual(["build.js", "dist"]);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports both failures when restoring the previous output also fails", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "stale-index.html"), "<html>old</html>", "utf8");
+    process.env.RUNNER_TEMP = dir;
+    const fsImpl = prepareFailureFileSystem({
+      failMkdir: true,
+      failRollbackRename: true,
+      outputDir: path.join(dir, "dist"),
+    });
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommandWithOutputDirFs({ exitOnFailure: false }, fsImpl);
+      expect(code).not.toBe(0);
+      const log = fs.readFileSync(path.join(dir, "pages_build_error.log"), "utf8");
+      expect(log).toContain("Unable to recreate build output directory 'dist'");
+      expect(log).toContain("Unable to restore the previous build output directory 'dist'");
+
+      // Rollback is impossible here, so the old output remains in the hidden backup and the
+      // error points at it rather than leaving the failure silent.
+      const backups = fs.readdirSync(dir).filter((entry) => entry.startsWith(".dist.before-"));
+      expect(backups).toHaveLength(1);
+      expect(fs.readFileSync(path.join(dir, backups[0], "stale-index.html"), "utf8")).toBe(
+        "<html>old</html>",
+      );
+      expect(fs.existsSync(path.join(dir, "dist"))).toBe(false);
+      expect(log).toContain(backups[0]);
     } finally {
       process.chdir(prev);
       fs.rmSync(dir, { recursive: true, force: true });

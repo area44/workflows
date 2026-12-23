@@ -522,8 +522,9 @@ function assertOutputPathIsSafe(resolvedPath: string, fileSystem: OutputDirFileS
 /**
  * Moves the current output directory aside so the build starts from a clean state.
  * Returns the backup path, or undefined when there was no previous output directory.
- * All containment/symlink checks happen before the first filesystem mutation; throws when
- * the path is unsafe or cannot be moved.
+ * All containment/symlink checks happen before the first filesystem mutation. If recreating
+ * the output directory fails, the previous output is restored; if that rollback also fails,
+ * the thrown error includes both failures and the backup location.
  */
 function prepareCleanOutputDir(
   resolvedPath: string,
@@ -536,9 +537,24 @@ function prepareCleanOutputDir(
     `.${path.basename(resolvedPath)}.before-${process.pid}-${Date.now()}`,
   );
   fileSystem.rename(resolvedPath, backupPath);
-  // Recreate an empty output directory so build commands that expect the path to exist
-  // still work; it contains no stale content from the previous build.
-  fileSystem.mkdir(resolvedPath);
+
+  try {
+    // Recreate an empty output directory so build commands that expect the path to exist
+    // still work; it contains no stale content from the previous build.
+    fileSystem.mkdir(resolvedPath);
+  } catch (err) {
+    try {
+      fileSystem.rename(backupPath, resolvedPath);
+    } catch (rollbackErr) {
+      throw new Error(
+        `Unable to recreate build output directory '${resolvedPath}': ${errorMessage(err)}. ` +
+          `Unable to restore the previous build output directory '${resolvedPath}': ${errorMessage(rollbackErr)}. ` +
+          `The previous output may still be present at '${backupPath}'.`,
+      );
+    }
+    throw err;
+  }
+
   return backupPath;
 }
 
