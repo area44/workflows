@@ -1,0 +1,299 @@
+/**
+ * Unit tests for the Pages build command (`src/pages/build-command.ts`).
+ *
+ * Validates observable behavior, not internal implementation details:
+ * - Custom `build-command` input wins over defaults
+ * - `vp build` default falls back to `vpr build` when `vp` is unavailable
+ * - Fails closed when neither `vp` nor `vpr` is available for Vite+ projects
+ * - Defaults to `<package-manager> run build` when no toolchain/default
+ * - Command tokenization respects quotes and escapes (no shell expansion)
+ * - Build output path defaults to `dist`
+ * - Output must exist, be a directory, and be non-empty (fail-closed)
+ * - Non-zero build exit codes fail with the documented message
+ * - Failure messages are written to `${RUNNER_TEMP}/pages_build_error.log`
+ *
+ * `process.env` is snapshotted and restored in `beforeEach`/`afterEach`.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  parseCommand,
+  resolveBuildCommandToParse,
+  resolveBuildOutputPath,
+  validateBuildOutput,
+  runBuildCommand,
+} from "@/pages/build-command";
+
+const origEnv = { ...process.env };
+
+beforeEach(() => {
+  process.env = { ...origEnv, NODE_ENV: "test" };
+  delete process.env.BUILD_COMMAND;
+  delete process.env.DEFAULT_BUILD_COMMAND;
+  delete process.env.PACKAGE_MANAGER;
+  delete process.env.BUILD_PATH;
+  delete process.env.RUNNER_TEMP;
+  vi.restoreAllMocks();
+});
+
+afterEach(() => {
+  process.env = { ...origEnv };
+});
+
+function tempDir(): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), `pages-build-${process.pid}-`));
+}
+
+describe("resolveBuildCommandToParse", () => {
+  it("returns the custom build command when set", async () => {
+    const cmd = await resolveBuildCommandToParse("npm run custom-build");
+    expect(cmd).toBe("npm run custom-build");
+  });
+
+  it("falls back to `vpr build` when `vp` is missing but `vpr` exists", async () => {
+    const check = async (cmd: string) => cmd !== "vp";
+    const result = await resolveBuildCommandToParse(undefined, "vp build", "npm", check);
+    expect(result).toBe("vpr build");
+  });
+
+  it("throws when neither `vp` nor `vpr` is available for Vite+ default", async () => {
+    const check = async () => false;
+    await expect(resolveBuildCommandToParse(undefined, "vp build", "npm", check)).rejects.toThrow(
+      'Primary Vite+ executable "vp" and fallback executable "vpr" are both unavailable',
+    );
+  });
+
+  it("defaults to `<pm> run build` when no custom or default command", async () => {
+    const cmd = await resolveBuildCommandToParse(undefined, undefined, "pnpm");
+    expect(cmd).toBe("pnpm run build");
+  });
+});
+
+describe("parseCommand", () => {
+  it("splits a simple command into executable and args", () => {
+    expect(parseCommand("npm run build")).toEqual({ command: "npm", args: ["run", "build"] });
+  });
+
+  it("respects double-quoted arguments", () => {
+    expect(parseCommand('npm run --script="my script"')).toEqual({
+      command: "npm",
+      args: ["run", "--script=my script"],
+    });
+  });
+
+  it("respects single-quoted arguments", () => {
+    expect(parseCommand("npm run --script='my script'")).toEqual({
+      command: "npm",
+      args: ["run", "--script=my script"],
+    });
+  });
+
+  it("handles escaped characters", () => {
+    expect(parseCommand("npm run build\\ --flag")).toEqual({
+      command: "npm",
+      args: ["run", "build --flag"],
+    });
+  });
+
+  it("throws on empty command", () => {
+    expect(() => parseCommand("")).toThrow("Build command string is empty.");
+    expect(() => parseCommand("   ")).toThrow("Build command string is empty.");
+  });
+
+  it("throws on unterminated quotes", () => {
+    expect(() => parseCommand('npm run "build')).toThrow(
+      "Unterminated quote in build command string.",
+    );
+    expect(() => parseCommand("npm run 'build")).toThrow(
+      "Unterminated quote in build command string.",
+    );
+  });
+});
+
+describe("resolveBuildOutputPath", () => {
+  it("defaults to `dist` when no path", () => {
+    expect(resolveBuildOutputPath()).toBe("dist");
+    expect(resolveBuildOutputPath(undefined)).toBe("dist");
+  });
+
+  it("defaults to `dist` when path is whitespace-only", () => {
+    expect(resolveBuildOutputPath("   ")).toBe("dist");
+  });
+
+  it("returns the trimmed path otherwise", () => {
+    expect(resolveBuildOutputPath("out")).toBe("out");
+    expect(resolveBuildOutputPath("  out  ")).toBe("out");
+  });
+});
+
+describe("validateBuildOutput", () => {
+  it("fails closed when the output directory does not exist", () => {
+    const dir = tempDir();
+    try {
+      expect(() => validateBuildOutput("dist", dir)).toThrow(
+        "Configured build output directory 'dist' does not exist.",
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the output path is a file, not a directory", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, "dist"), "not a directory", "utf8");
+    try {
+      expect(() => validateBuildOutput("dist", dir)).toThrow(
+        "Configured build output path 'dist' is not a directory.",
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the output directory is empty", () => {
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    try {
+      expect(() => validateBuildOutput("dist", dir)).toThrow(
+        "Configured build output directory 'dist' is empty.",
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes when the output directory exists, is a directory, and is non-empty", () => {
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html></html>", "utf8");
+    try {
+      // validateBuildOutput returns the trimmed targetPath, not the absolute dir.
+      expect(validateBuildOutput("dist", dir)).toBe("dist");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the output path escapes project root via ..", () => {
+    const dir = tempDir();
+    const sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), "escape-shared-"));
+    fs.writeFileSync(path.join(sharedDir, "file.txt"), "escape", "utf8");
+    try {
+      expect(() => validateBuildOutput("../escape-shared", dir)).toThrow("escapes project root");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(sharedDir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the output path escapes project root via absolute path", () => {
+    const dir = tempDir();
+    const sharedDir = fs.mkdtempSync(path.join(os.tmpdir(), "escape-abs-"));
+    fs.writeFileSync(path.join(sharedDir, "file.txt"), "escape", "utf8");
+    try {
+      expect(() => validateBuildOutput(sharedDir, dir)).toThrow("escapes project root");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(sharedDir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when a symlink inside project points outside root", () => {
+    const dir = tempDir();
+    // Create a real dist inside the project so it passes other checks.
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html></html>", "utf8");
+
+    // Check if symlinks are supported in this environment.
+    let symlinkSupported = false;
+    try {
+      const linkTarget = fs.mkdtempSync(path.join(os.tmpdir(), "symlink-target-"));
+      const linkPath = path.join(dir, "external-link");
+      fs.symlinkSync(linkTarget, linkPath, "dir");
+      symlinkSupported = true;
+      fs.rmSync(linkTarget, { recursive: true, force: true });
+      fs.rmSync(linkPath, { recursive: true, force: true });
+    } catch {
+      // Symlinks not supported (e.g., Windows without developer mode).
+    }
+
+    if (!symlinkSupported) {
+      // Cannot test symlink traversal without symlink support.
+      return;
+    }
+
+    // Create a symlink inside project that points outside root.
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "outside-root-"));
+    fs.writeFileSync(path.join(outsideDir, "file.txt"), "escape", "utf8");
+    const symlinkPath = path.join(dir, "dist-link");
+    fs.symlinkSync(outsideDir, symlinkPath, "dir");
+
+    try {
+      expect(() => validateBuildOutput("dist-link", dir)).toThrow("escapes project root");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("runBuildCommand", () => {
+  it("returns the command's non-zero exit code when exitOnFailure is false", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    process.env.BUILD_COMMAND = "node -e process.exit(2)";
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html></html>", "utf8");
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).toBe(2);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("writes the failure message to pages_build_error.log when RUNNER_TEMP is set", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    process.env.BUILD_COMMAND = "node -e process.exit(2)";
+    process.env.RUNNER_TEMP = os.tmpdir();
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html></html>", "utf8");
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      await runBuildCommand({ exitOnFailure: false });
+      const log = fs.readFileSync(path.join(os.tmpdir(), "pages_build_error.log"), "utf8");
+      expect(log).toContain("Build command execution failed with exit code 2.");
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+      try {
+        fs.unlinkSync(path.join(os.tmpdir(), "pages_build_error.log"));
+      } catch {}
+    }
+  });
+
+  it("returns 0 when the build succeeds and output validates", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    process.env.BUILD_COMMAND = "node -e process.exit(0)";
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html></html>", "utf8");
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).toBe(0);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

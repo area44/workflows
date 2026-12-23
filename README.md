@@ -77,12 +77,32 @@ Requires Node.js (this repo builds with Vite+ / `vp`).
 ```bash
 npm ci            # install locked dependencies
 npm run build     # bundle src/ -> dist/ (vp pack)
-npm test          # run unit + integration tests (vp test)
-npm run lint      # lint (vp lint)
+npm test          # run all Vitest tests (vp test)
+npm run test:contract   # contract layer (public API contracts)
+npm run test:unit       # unit layer (modules against src/)
+npm run test:integration  # integration layer (consumer projects via scenario factory)
+npm run test:security   # security layer (fail-closed, unsafe inputs, traversal, lockfiles)
+npm run test:all        # all local test layers
+npm run lint            # lint (vp lint)
 npm run format -- --check   # formatting check (vp fmt --check)
+npm run verify          # lint + format check + all test layers
 ```
 
-The committed `dist/` must match `src/`. `check-dist` in `.github/workflows/ci.yml` fails the build if `npm run build` produces any diff under `dist/`, so run `npm run build` and commit the result whenever you change `src/`.
+The committed `dist/` must match `src/`. CI fails the build if `npm run build` produces any diff under `dist/`, so run `npm run build` and commit the result whenever you change `src/`.
+
+## Test Architecture
+
+Tests are organized into five layers around verified public behavioral contracts:
+
+| Layer       | Directory                                                                                                       |
+| ----------- | --------------------------------------------------------------------------------------------------------------- |
+| Contract    | `tests/contract/{inputs-outputs,environment-detection,errors,security}`                                         |
+| Unit        | `tests/unit/{environment-resolvers,classification,planning,execution,providers/{javascript,python,rust},pages}` |
+| Integration | `tests/integration/{consumer-projects/{javascript,python,rust,mixed},module-integration}`                       |
+| E2E         | `tests/e2e/{pages,autofix}`                                                                                     |
+| Security    | `tests/security/{manifests,commands,path-traversal,lockfiles,unverified-scripts,provider-isolation}`            |
+
+Shared scenario factory: `tests/helpers/scenario/index.ts` wraps `tests/helpers/consumer-project/generate-consumer-project.ts` as the single source of truth for consumer project generation.
 
 ## Documentation
 

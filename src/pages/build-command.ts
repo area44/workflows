@@ -193,6 +193,10 @@ export function validateBuildOutput(
   const targetPath = resolveBuildOutputPath(outputPath);
   const targetDir = path.resolve(cwd, targetPath);
 
+  if (!isPathWithinDirectory(targetDir, cwd)) {
+    throw new Error(`Configured build output directory '${targetPath}' escapes project root.`);
+  }
+
   let stat: fs.Stats;
   try {
     if (!fs.existsSync(targetDir)) {
@@ -224,6 +228,23 @@ export function validateBuildOutput(
   }
 
   return targetPath;
+}
+
+function isPathWithinDirectory(child: string, parent: string): boolean {
+  const canonicalParent = fs.realpathSync(parent);
+
+  // Try to resolve the canonical path of child. If it doesn't exist yet,
+  // fall back to a lexical check (no symlink can exist on a nonexistent path).
+  let canonicalChild: string;
+  try {
+    canonicalChild = fs.realpathSync(child);
+  } catch {
+    const relative = path.relative(canonicalParent, child);
+    return !relative.startsWith("..") && !path.isAbsolute(relative);
+  }
+
+  const relative = path.relative(canonicalParent, canonicalChild);
+  return !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 
 function handleBuildFailure(message: string, exitCode: number, exitOnFailure: boolean): number {
