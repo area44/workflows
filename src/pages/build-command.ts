@@ -1,6 +1,7 @@
 import * as core from "@actions/core";
 import * as exec from "@actions/exec";
 import * as io from "@actions/io";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -11,16 +12,36 @@ export interface ParsedCommand {
   args: string[];
 }
 
+/**
+ * A single file's identity in the output directory, keyed by its path RELATIVE to the
+ * output root. The content hash (SHA-256 of the file bytes) is what proves the build
+ * actually produced new output; mtime/size alone can be spoofed by metadata-only
+ * changes (e.g. `touch`), so content hash is the primary signal.
+ */
 export interface OutputDirEntry {
-  mtimeMs: number;
+  /** SHA-256 hex of the file content (empty when the file could not be read). */
+  contentHash: string;
+  /** Byte size, kept as a cheap pre-check but not sufficient on its own. */
   size: number;
 }
 
+/** Reads a file and returns a SHA-256 hex digest of its bytes. */
+function hashFileContent(fullPath: string): string {
+  try {
+    const content = fs.readFileSync(fullPath);
+    return crypto.createHash("sha256").update(content).digest("hex");
+  } catch {
+    // Unreadable file: record an empty hash so it is distinguishable and re-detected.
+    return "";
+  }
+}
+
 /**
- * Captures a snapshot of the files directly inside the output directory.
- * Returns an empty map when the directory does not exist. Only regular files
- * are recorded (symlinks are resolved to their targets for comparison, but
- * the directory itself is never deleted or modified by this function).
+ * Recursively snapshots every regular file under the output directory, keyed by its path
+ * relative to the output root (forward-slash separated). Returns an empty map when the
+ * directory does not exist. Directories and symlinks are traversed/skipped as follows:
+ * subdirectories are recursed; symlinks are skipped (not build content). The directory
+ * itself is never deleted or modified by this function.
  */
 export function captureOutputDirState(
   outputPath: string,
@@ -36,20 +57,30 @@ export function captureOutputDirState(
     if (!stat.isDirectory()) {
       return state;
     }
-    const files = fs.readdirSync(targetDir);
-    for (const file of files) {
-      const full = path.join(targetDir, file);
+    const walk = (dir: string, relPrefix: string): void => {
+      let entries: fs.Dirent[];
       try {
-        const fileStat = fs.statSync(full);
-        if (fileStat.isFile()) {
-          state.set(file, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
-        }
+        entries = fs.readdirSync(dir, { withFileTypes: true });
       } catch {
-        // Skip files that cannot be stat'ed; they are still part of the dir listing
-        // and will be detected as a change if they appear/disappear.
-        state.set(file, { mtimeMs: 0, size: 0 });
+        return;
       }
-    }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) {
+          walk(full, rel);
+        } else if (entry.isFile()) {
+          try {
+            const fileStat = fs.statSync(full);
+            state.set(rel, { contentHash: hashFileContent(full), size: fileStat.size });
+          } catch {
+            state.set(rel, { contentHash: "", size: 0 });
+          }
+        }
+        // Symlinks are intentionally skipped (not build content we deploy).
+      }
+    };
+    walk(targetDir, "");
   } catch {
     // Directory inaccessible: treat as empty state.
   }
@@ -57,8 +88,11 @@ export function captureOutputDirState(
 }
 
 /**
- * Compares two output-directory snapshots. Returns `true` when the set of files
- * and their sizes/mtimes are identical, meaning the build produced no new output.
+ * Compares two recursive output-directory snapshots. Returns `true` when the set of
+ * relative file paths AND their content hashes are identical, meaning the build produced
+ * no new output content. Metadata-only changes (mtime, or rewriting identical bytes)
+ * do NOT count as new output, so `touch` or an idempotent rebuild cannot bypass the
+ * stale-artifact guard.
  */
 export function outputDirStatesEqual(
   before: Map<string, OutputDirEntry>,
@@ -67,12 +101,12 @@ export function outputDirStatesEqual(
   if (before.size !== after.size) {
     return false;
   }
-  for (const [file, entry] of before) {
-    const other = after.get(file);
+  for (const [rel, entry] of before) {
+    const other = after.get(rel);
     if (!other) {
       return false;
     }
-    if (entry.mtimeMs !== other.mtimeMs || entry.size !== other.size) {
+    if (entry.contentHash !== other.contentHash) {
       return false;
     }
   }

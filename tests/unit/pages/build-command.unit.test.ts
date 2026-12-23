@@ -402,6 +402,83 @@ describe("runBuildCommand", () => {
     }
   });
 
+  it("fails closed when the build only touches a file (metadata-only change, no content change)", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const dir = tempDir();
+    const buildScript = path.join(dir, "build.js");
+    // `touch`-equivalent: bumps mtime but leaves the content bytes untouched. A snapshot
+    // based on mtime/size alone would see a change and treat this as new output.
+    fs.writeFileSync(
+      buildScript,
+      "const fs = require('node:fs'); const now = new Date(); fs.utimesSync('dist/index.html', now, now);",
+      "utf8",
+    );
+    process.env.BUILD_COMMAND = `node "${buildScript}"`;
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html>same</html>", "utf8");
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      // Content unchanged -> must be treated as stale, NOT a successful build.
+      expect(code).not.toBe(0);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes when the build updates a file inside a subdirectory (nested assets)", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const dir = tempDir();
+    const buildScript = path.join(dir, "build.js");
+    // Only updates a nested asset; root index.html content is unchanged. A flat,
+    // non-recursive snapshot would miss this and wrongly reject the build.
+    fs.writeFileSync(
+      buildScript,
+      "const fs = require('node:fs'); fs.writeFileSync('dist/assets/app.js', 'console.log(2);', 'utf8');",
+      "utf8",
+    );
+    process.env.BUILD_COMMAND = `node "${buildScript}"`;
+    fs.mkdirSync(path.join(dir, "dist", "assets"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html>same</html>", "utf8");
+    fs.writeFileSync(path.join(dir, "dist", "assets", "app.js"), "console.log(1);", "utf8");
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).toBe(0);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the build updates a nested file but restores identical content", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const dir = tempDir();
+    const buildScript = path.join(dir, "build.js");
+    // Rewrites nested asset with IDENTICAL content (metadata-only change).
+    fs.writeFileSync(
+      buildScript,
+      "const fs = require('node:fs'); fs.mkdirSync('dist/assets', { recursive: true }); fs.writeFileSync('dist/assets/app.js', 'console.log(1);', 'utf8');",
+      "utf8",
+    );
+    process.env.BUILD_COMMAND = `node "${buildScript}"`;
+    fs.mkdirSync(path.join(dir, "dist", "assets"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html>same</html>", "utf8");
+    fs.writeFileSync(path.join(dir, "dist", "assets", "app.js"), "console.log(1);", "utf8");
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).not.toBe(0);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   describe("captureOutputDirState", () => {
     it("returns an empty map when the output directory does not exist", () => {
       const dir = tempDir();
@@ -412,7 +489,7 @@ describe("runBuildCommand", () => {
       }
     });
 
-    it("captures file names, sizes, and mtimes", () => {
+    it("captures content hashes and relative paths for top-level files", () => {
       const dir = tempDir();
       const outDir = path.join(dir, "dist");
       fs.mkdirSync(outDir, { recursive: true });
@@ -421,9 +498,10 @@ describe("runBuildCommand", () => {
       try {
         const state = captureOutputDirState("dist", dir);
         expect(state.size).toBe(2);
+        expect(state.get("a.html")!.contentHash).toHaveLength(64); // SHA-256 hex
         expect(state.get("a.html")!.size).toBe(5);
         expect(state.get("b.html")!.size).toBe(5);
-        expect(typeof state.get("a.html")!.mtimeMs).toBe("number");
+        expect(state.has("a.html")).toBe(true);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }
@@ -438,43 +516,61 @@ describe("runBuildCommand", () => {
         fs.rmSync(dir, { recursive: true, force: true });
       }
     });
+
+    it("recurses into subdirectories and keys by relative path", () => {
+      const dir = tempDir();
+      const outDir = path.join(dir, "dist");
+      fs.mkdirSync(path.join(outDir, "assets", "js"), { recursive: true });
+      fs.writeFileSync(path.join(outDir, "index.html"), "<html></html>", "utf8");
+      fs.writeFileSync(path.join(outDir, "assets", "app.js"), "console.log(1)", "utf8");
+      fs.writeFileSync(path.join(outDir, "assets", "js", "lib.js"), "export {} ;", "utf8");
+      try {
+        const state = captureOutputDirState("dist", dir);
+        expect(state.has("index.html")).toBe(true);
+        expect(state.has("assets/app.js")).toBe(true);
+        expect(state.has("assets/js/lib.js")).toBe(true);
+        expect(state.size).toBe(3);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
   });
 
   describe("outputDirStatesEqual", () => {
-    it("returns true for identical states", () => {
-      const a = new Map<string, { mtimeMs: number; size: number }>([
-        ["index.html", { mtimeMs: 1000, size: 10 }],
+    it("returns true for identical content hashes", () => {
+      const a = new Map<string, { contentHash: string; size: number }>([
+        ["index.html", { contentHash: "abc", size: 10 }],
       ]);
-      const b = new Map<string, { mtimeMs: number; size: number }>([
-        ["index.html", { mtimeMs: 1000, size: 10 }],
+      const b = new Map<string, { contentHash: string; size: number }>([
+        ["index.html", { contentHash: "abc", size: 10 }],
       ]);
       expect(outputDirStatesEqual(a, b)).toBe(true);
     });
 
     it("returns false when file count differs", () => {
-      const a = new Map<string, { mtimeMs: number; size: number }>([
-        ["index.html", { mtimeMs: 1000, size: 10 }],
+      const a = new Map<string, { contentHash: string; size: number }>([
+        ["index.html", { contentHash: "abc", size: 10 }],
       ]);
-      const b = new Map<string, { mtimeMs: number; size: number }>();
+      const b = new Map<string, { contentHash: string; size: number }>();
       expect(outputDirStatesEqual(a, b)).toBe(false);
     });
 
-    it("returns false when file size differs", () => {
-      const a = new Map<string, { mtimeMs: number; size: number }>([
-        ["index.html", { mtimeMs: 1000, size: 10 }],
+    it("returns false when content hash differs", () => {
+      const a = new Map<string, { contentHash: string; size: number }>([
+        ["index.html", { contentHash: "abc", size: 10 }],
       ]);
-      const b = new Map<string, { mtimeMs: number; size: number }>([
-        ["index.html", { mtimeMs: 1000, size: 20 }],
+      const b = new Map<string, { contentHash: string; size: number }>([
+        ["index.html", { contentHash: "xyz", size: 10 }],
       ]);
       expect(outputDirStatesEqual(a, b)).toBe(false);
     });
 
-    it("returns false when mtime differs", () => {
-      const a = new Map<string, { mtimeMs: number; size: number }>([
-        ["index.html", { mtimeMs: 1000, size: 10 }],
+    it("returns false when relative path set differs (nested vs flat)", () => {
+      const a = new Map<string, { contentHash: string; size: number }>([
+        ["index.html", { contentHash: "abc", size: 10 }],
       ]);
-      const b = new Map<string, { mtimeMs: number; size: number }>([
-        ["index.html", { mtimeMs: 2000, size: 10 }],
+      const b = new Map<string, { contentHash: string; size: number }>([
+        ["assets/app.js", { contentHash: "abc", size: 10 }],
       ]);
       expect(outputDirStatesEqual(a, b)).toBe(false);
     });

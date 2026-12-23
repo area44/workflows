@@ -10,11 +10,14 @@
  * Flakiness controls:
  * - The timeout is generous (2s) and the fixture writes its grandchild PID to disk before
  *   any timeout can fire, so the test does not depend on a short startup window.
- * - "gone" is determined by `waitForExit`, which polls until the PID can no longer be
- *   reaped; on Linux it also rejects zombie states (state 'Z') so a zombie is not mistaken
- *   for a live process.
- * - `afterEach` kills any leftover processes if an assertion fails, preventing leaks.
+ * - "gone" is determined by `waitForExitOrZombie`, which polls until the PID can no longer
+ *   be reaped. Zombies are detected via /proc/<pid>/stat on Linux and `ps -o stat=` on
+ *   macOS/BSD, so a zombie is never mistaken for a live process (or vice versa).
+ * - `afterEach` scans every `*.pid` file the fixture wrote (not hard-coded names) and kills
+ *   the whole process group plus the direct pid, so leftovers are cleaned even when an
+ *   assertion fails mid-test.
  */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,18 +43,28 @@ setInterval(() => {}, 1000);
 `;
 
 /**
- * Returns the process state from /proc/<pid>/stat on Linux, or undefined when unavailable.
+ * Returns the process state string (e.g. "S", "Sl", "Z") for `pid`, or undefined when it
+ * cannot be determined. Linux reads /proc/<pid>/stat; macOS/BSD use `ps -o stat=`.
  * Zombies are distinguished from running processes: a zombie still passes kill(pid, 0) but
  * is not executing.
  */
 const getProcessState = (pid: number): string | undefined => {
-  if (process.platform !== "linux") return undefined;
+  if (process.platform === "linux") {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      // Format: pid (comm) state ...  — state is the char after the last ')'.
+      const rp = stat.lastIndexOf(")");
+      if (rp === -1) return undefined;
+      return stat.slice(rp + 2, rp + 3).trim();
+    } catch {
+      return undefined;
+    }
+  }
   try {
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-    // Format: pid (comm) state ...  — state is the char after the last ')'.
-    const rp = stat.lastIndexOf(")");
-    if (rp === -1) return undefined;
-    return stat.slice(rp + 2, rp + 3).trim();
+    const state = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
+      encoding: "utf8",
+    }).trim();
+    return state || undefined;
   } catch {
     return undefined;
   }
@@ -77,14 +90,45 @@ const waitForExitOrZombie = async (
     }
     if (!killable) return "gone";
     const state = getProcessState(pid);
-    if (state === "Z") return "zombie";
+    if (state?.startsWith("Z")) return "zombie";
     if (Date.now() - start > timeoutMs) return "still-running";
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 };
 
+/**
+ * Returns the process group id of `pid`, or undefined when it cannot be determined.
+ * Linux reads /proc/<pid>/stat; macOS/BSD use `ps -o pgid=`.
+ */
+const getProcessGroupId = (pid: number): number | undefined => {
+  if (process.platform === "linux") {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      const rp = stat.lastIndexOf(")");
+      if (rp === -1) return undefined;
+      const fields = stat
+        .slice(rp + 2)
+        .trim()
+        .split(/\s+/);
+      // fields[0]=state, fields[1]=ppid, fields[2]=pgrp
+      const pgrp = Number(fields[2]);
+      return Number.isFinite(pgrp) ? pgrp : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  try {
+    const pgid = Number(
+      execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim(),
+    );
+    return Number.isFinite(pgid) ? pgid : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 describe("process-tree termination (POSIX)", () => {
-  let tempDir: string;
+  let tempDir = "";
   const originalCwd = process.cwd();
 
   beforeEach(() => {
@@ -92,19 +136,34 @@ describe("process-tree termination (POSIX)", () => {
   });
 
   afterEach(() => {
-    // Cleanup: kill any leftover process group members from a failed assertion.
-    for (const pidFile of ["pid", "pid2"]) {
-      const file = path.join(tempDir, pidFile);
-      if (fs.existsSync(file)) {
-        const pid = Number(fs.readFileSync(file, "utf8"));
+    // Cleanup: kill any leftover process group members from a failed assertion. The
+    // fixture writes `*.pid` files for the tree root and the grandchild; scan all of
+    // them instead of hard-coding names so cleanup works regardless of what the test
+    // created before it failed. Only the group leader (pgid == pid) gets a group kill;
+    // every pid is also signalled directly as a fallback.
+    if (tempDir && fs.existsSync(tempDir)) {
+      const pidFiles = fs
+        .readdirSync(tempDir)
+        .filter((file) => file.endsWith(".pid"))
+        .map((file) => path.join(tempDir, file));
+      const pids = pidFiles
+        .map((pidFile) => Number(fs.readFileSync(pidFile, "utf8").trim()))
+        .filter((pid) => Number.isFinite(pid) && pid > 0);
+      const groupLeaders = pids.filter((pid) => getProcessGroupId(pid) === pid);
+      for (const leader of groupLeaders) {
         try {
-          process.kill(-pid, "SIGKILL");
+          process.kill(-leader, "SIGKILL");
         } catch {
           // Group already gone.
         }
       }
-    }
-    if (fs.existsSync(tempDir)) {
+      for (const pid of pids) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {
+          // Process already gone.
+        }
+      }
       fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
     process.chdir(originalCwd);
