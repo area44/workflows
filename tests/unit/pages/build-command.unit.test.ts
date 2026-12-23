@@ -51,6 +51,21 @@ function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `pages-build-${process.pid}-`));
 }
 
+function canCreateSymlinks(): boolean {
+  try {
+    const dir = tempDir();
+    const target = path.join(dir, "target");
+    fs.mkdirSync(target);
+    fs.symlinkSync(target, path.join(dir, "link"), "dir");
+    fs.rmSync(dir, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const symlinksSupported = canCreateSymlinks();
+
 describe("resolveBuildCommandToParse", () => {
   it("returns the custom build command when set", async () => {
     const cmd = await resolveBuildCommandToParse("npm run custom-build");
@@ -282,6 +297,144 @@ describe("validateBuildOutput", () => {
   });
 });
 
+describe("output path safety before build", () => {
+  function createEscapeFixture(): { root: string; project: string; outside: string } {
+    const root = tempDir();
+    const project = path.join(root, "project");
+    const outside = path.join(root, "outside");
+    fs.mkdirSync(project, { recursive: true });
+    fs.mkdirSync(outside, { recursive: true });
+    fs.writeFileSync(path.join(outside, "old.html"), "<html>old</html>", "utf8");
+    return { root, project, outside };
+  }
+
+  function installBuildScript(project: string, marker: string): void {
+    const buildScript = path.join(project, "build.js");
+    fs.writeFileSync(
+      buildScript,
+      `require('node:fs').writeFileSync(${JSON.stringify(marker)}, "ran");`,
+      "utf8",
+    );
+    process.env.BUILD_COMMAND = `node "${buildScript}"`;
+  }
+
+  it("refuses an output path that escapes the project via '..' without moving or building", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const { root, project, outside } = createEscapeFixture();
+    const marker = path.join(project, "build-ran.txt");
+    installBuildScript(project, marker);
+    process.env.BUILD_PATH = "../outside";
+    const prev = process.cwd();
+    process.chdir(project);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).not.toBe(0);
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.readFileSync(path.join(outside, "old.html"), "utf8")).toBe("<html>old</html>");
+      expect(fs.readdirSync(outside)).toEqual(["old.html"]);
+      // The previous output was not moved aside (no backup left next to it).
+      expect(fs.readdirSync(root).sort()).toEqual(["outside", "project"]);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an absolute output path outside the project without moving or building", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const { root, project, outside } = createEscapeFixture();
+    const marker = path.join(project, "build-ran.txt");
+    installBuildScript(project, marker);
+    process.env.BUILD_PATH = outside;
+    const prev = process.cwd();
+    process.chdir(project);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).not.toBe(0);
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.readFileSync(path.join(outside, "old.html"), "utf8")).toBe("<html>old</html>");
+      expect(fs.readdirSync(root).sort()).toEqual(["outside", "project"]);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a non-directory output path without moving or building", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const { root, project } = createEscapeFixture();
+    const marker = path.join(project, "build-ran.txt");
+    installBuildScript(project, marker);
+    const fileOutput = path.join(project, "dist");
+    fs.writeFileSync(fileOutput, "old output", "utf8");
+    process.env.BUILD_PATH = "dist";
+    const prev = process.cwd();
+    process.chdir(project);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).not.toBe(0);
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.readFileSync(fileOutput, "utf8")).toBe("old output");
+      expect(fs.readdirSync(project).sort()).toEqual(["build.js", "dist"]);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a symlink output directory without moving or building", async (context) => {
+    if (!symlinksSupported) {
+      context.skip();
+      return;
+    }
+    process.env.PACKAGE_MANAGER = "npm";
+    const { root, project, outside } = createEscapeFixture();
+    const marker = path.join(project, "build-ran.txt");
+    installBuildScript(project, marker);
+    fs.symlinkSync(outside, path.join(project, "dist"), "dir");
+    process.env.BUILD_PATH = "dist";
+    const prev = process.cwd();
+    process.chdir(project);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).not.toBe(0);
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.lstatSync(path.join(project, "dist")).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(path.join(outside, "old.html"), "utf8")).toBe("<html>old</html>");
+      expect(fs.readdirSync(project).sort()).toEqual(["build.js", "dist"]);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an output path through a symlinked parent that escapes the project", async (context) => {
+    if (!symlinksSupported) {
+      context.skip();
+      return;
+    }
+    process.env.PACKAGE_MANAGER = "npm";
+    const { root, project, outside } = createEscapeFixture();
+    const marker = path.join(project, "build-ran.txt");
+    installBuildScript(project, marker);
+    fs.symlinkSync(outside, path.join(project, "link"), "dir");
+    process.env.BUILD_PATH = "link/dist";
+    const prev = process.cwd();
+    process.chdir(project);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).not.toBe(0);
+      expect(fs.existsSync(marker)).toBe(false);
+      expect(fs.lstatSync(path.join(project, "link")).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(path.join(outside, "old.html"), "utf8")).toBe("<html>old</html>");
+      expect(fs.readdirSync(project).sort()).toEqual(["build.js", "link"]);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("runBuildCommand", () => {
   it("returns the command's non-zero exit code when exitOnFailure is false", async () => {
     process.env.PACKAGE_MANAGER = "npm";
@@ -383,6 +536,28 @@ describe("runBuildCommand", () => {
       expect(fs.readdirSync(path.join(dir, "dist"))).toEqual(["stale-index.html"]);
     } finally {
       process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("restores the previous output before exiting when exitOnFailure is true", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    process.env.BUILD_COMMAND = "node -e process.exit(2)";
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "stale-index.html"), "<html>old</html>", "utf8");
+    const exit = vi.spyOn(process, "exit").mockImplementation((code?: string | number | null) => {
+      throw new Error(`process.exit:${String(code)}`);
+    });
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      await expect(runBuildCommand()).rejects.toThrow("process.exit:2");
+      expect(exit).toHaveBeenCalledWith(2);
+      expect(fs.readdirSync(path.join(dir, "dist"))).toEqual(["stale-index.html"]);
+    } finally {
+      process.chdir(prev);
+      vi.restoreAllMocks();
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -589,6 +764,8 @@ function blockingFileSystem(blocked: BlockingPaths): OutputDirFileSystem {
       return fs.readFileSync(file);
     },
     stat: (file) => fs.statSync(file),
+    lstat: (file) => fs.lstatSync(file),
+    realpath: (file) => fs.realpathSync(file),
     rename: (oldPath, newPath) => fs.renameSync(oldPath, newPath),
     remove: (filePath) => fs.rmSync(filePath, { recursive: true, force: true }),
     mkdir: (dir) => fs.mkdirSync(dir, { recursive: true }),

@@ -10,7 +10,8 @@
  * - Parentheses, `true`/`false`, and single/double-quoted string literals.
  * - `steps.<id>.outcome`, `steps.<id>.outputs.<name>`, `inputs.<name>`; missing outputs and
  *   inputs evaluate to the empty string, matching Actions.
- * - `==` and `!=` (string/string or boolean/boolean); `cancelled()` and `success()`.
+ * - `==` and `!=` (string/string case-insensitive, mixed boolean/string numeric coercion,
+ *   boolean/boolean strict); `cancelled()` and `success()`.
  *
  * Relational operators (`<`, `>`, `<=`, `>=`), ternary, and functions such as `hashFiles`/
  * `startsWith` are NOT supported: the tokenizer/parser throws instead of guessing, so adding
@@ -158,29 +159,48 @@ function toBooleanValue(value: Scalar): boolean {
 }
 
 /**
- * GitHub Actions loose equality for the supported scalar types: string/string comparisons
- * are case-insensitive, and booleans compare case-insensitively against "true"/"false".
- * Numeric literals are outside the supported subset and throw in the parser, so numeric
- * coercion is not guessed here.
+ * Casts a scalar to a number the way GitHub Actions does when the two sides of a loose
+ * equality have different types: booleans become 0/1, strings are parsed as JSON numbers
+ * (the empty string is 0), and anything else is NaN. Numeric literals are outside the
+ * supported subset, so only boolean/string inputs reach this.
+ */
+function scalarToNumber(value: Scalar): number {
+  if (typeof value === "boolean") return value ? 1 : 0;
+  if (value === "") return 0;
+  try {
+    const parsed = JSON.parse(value);
+    return typeof parsed === "number" ? parsed : Number.NaN;
+  } catch {
+    return Number.NaN;
+  }
+}
+
+/**
+ * GitHub Actions equality for the supported scalars: two strings compare case-insensitively,
+ * two booleans compare strictly, and mixed boolean/string operands coerce both sides to
+ * numbers before comparing (boolean -> 0/1, string -> JSON number or NaN). Numeric literals,
+ * relational operators, and other unsupported syntax throw in the parser instead of guessing.
  */
 function looseEqual(left: Scalar, right: Scalar): boolean {
-  if (typeof left === "boolean") {
-    return typeof right === "boolean" ? left === right : left === (right.toLowerCase() === "true");
+  if (typeof left === "string" && typeof right === "string") {
+    return left.toLowerCase() === right.toLowerCase();
   }
-  if (typeof right === "boolean") return right === (left.toLowerCase() === "true");
-  return left.toLowerCase() === right.toLowerCase();
+  if (typeof left === "boolean" && typeof right === "boolean") {
+    return left === right;
+  }
+  return scalarToNumber(left) === scalarToNumber(right);
 }
 
 /**
  * Minimal evaluator for the GitHub Actions expression subset used by pages/action.yml.
  * Supports boolean logic, comparisons, step outcomes/outputs, inputs, and the
  * `cancelled()`/`success()` functions. Equality uses GitHub Actions loose-equality
- * semantics for the supported scalars: strings compare case-insensitively and booleans
- * compare with "true"/"false" strings. Anything outside that subset — numeric literals,
- * relational operators, ternary, and other functions — throws rather than being guessed,
- * so a future condition using unsupported syntax fails the test instead of silently
- * diverging from GitHub Actions. The real composite action delegates evaluation to
- * GitHub Actions natively; this evaluator is test-only.
+ * semantics for the supported scalars: strings compare case-insensitively, booleans compare
+ * strictly, and mixed boolean/string operands coerce both sides to numbers. Anything outside
+ * that subset — numeric literals, relational operators, ternary, and other functions — throws
+ * rather than being guessed, so a future condition using unsupported syntax fails the test
+ * instead of silently diverging from GitHub Actions. The real composite action delegates
+ * evaluation to GitHub Actions natively; this evaluator is test-only.
  */
 class GhaExpressionEvaluator {
   private readonly tokens: Token[];
@@ -244,11 +264,12 @@ class GhaExpressionEvaluator {
 
   /**
    * Equality (`==` / `!=`) with GitHub Actions loose-equality semantics for the supported
-   * scalars (case-insensitive strings, boolean/string coercion). This matches Actions
-   * precedence: `!` binds tighter than comparisons and `&&` tighter than `||, so
-   * `!a == b` parses as `(!a) == b`. Relational operators (`<`, `>`, `<=`, `>=`) and
-   * numeric literals are intentionally unsupported (the action file does not use them);
-   * they surface as tokenizer/parser errors instead of guessing.
+   * scalars: string/string is case-insensitive, boolean/boolean is strict, and mixed
+   * boolean/string operands coerce both sides to numbers. This matches Actions precedence:
+   * `!` binds tighter than comparisons and `&&` tighter than `||, so `!a == b` parses as
+   * `(!a) == b`. Relational operators (`<`, `>`, `<=`, `>=`) and numeric literals are
+   * intentionally unsupported (the action file does not use them); they surface as
+   * tokenizer/parser errors instead of guessing.
    */
   private parseEquality(): boolean {
     let value: Scalar = this.parseRelationship();
@@ -727,10 +748,17 @@ describe("GhaExpressionEvaluator semantics", () => {
     ).toBe(false);
   });
 
-  it("coerces booleans and strings with loose equality, like Actions", () => {
-    expect(GhaExpressionEvaluator.evaluate(emptyContext, "success() == 'true'")).toBe(true);
-    expect(GhaExpressionEvaluator.evaluate(emptyContext, "success() != 'TRUE'")).toBe(false);
-    expect(GhaExpressionEvaluator.evaluate(emptyContext, "cancelled() == 'false'")).toBe(true);
+  it("coerces mixed boolean/string operands to numbers like Actions", () => {
+    // success() is a boolean, so comparing it with a string is a mixed-type comparison:
+    // both sides coerce to numbers, and 'true' is not a JSON number (NaN).
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "success() == 'true'")).toBe(false);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "success() != 'true'")).toBe(true);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "success() == '1'")).toBe(true);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "success() == '0'")).toBe(false);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "cancelled() == 'false'")).toBe(false);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "cancelled() == '0'")).toBe(true);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "cancelled() == 'no'")).toBe(false);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "cancelled() == ''")).toBe(true);
     expect(GhaExpressionEvaluator.evaluate(emptyContext, "cancelled() == false")).toBe(true);
   });
 

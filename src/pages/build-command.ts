@@ -34,6 +34,8 @@ export interface OutputDirFileSystem {
   readdir(dir: string): fs.Dirent[];
   readFile(filePath: string): Buffer;
   stat(filePath: string): fs.Stats;
+  lstat(filePath: string): fs.Stats;
+  realpath(filePath: string): string;
   rename(oldPath: string, newPath: string): void;
   remove(filePath: string): void;
   mkdir(dir: string): void;
@@ -43,6 +45,8 @@ const realOutputDirFileSystem: OutputDirFileSystem = {
   readdir: (dir) => fs.readdirSync(dir, { withFileTypes: true }),
   readFile: (filePath) => fs.readFileSync(filePath),
   stat: (filePath) => fs.statSync(filePath),
+  lstat: (filePath) => fs.lstatSync(filePath),
+  realpath: (filePath) => fs.realpathSync(filePath),
   rename: (oldPath, newPath) => fs.renameSync(oldPath, newPath),
   remove: (filePath) => fs.rmSync(filePath, { recursive: true, force: true }),
   mkdir: (dir) => fs.mkdirSync(dir, { recursive: true }),
@@ -449,26 +453,83 @@ async function prepareBuildCommand(
 }
 
 /**
+ * Validates the output path before anything is moved or recreated. Rejects paths that escape
+ * the project root (including through symlinks) and refuses to replace a symlink at the output
+ * path itself, so a previous output is never silently swapped for a new directory. Returns
+ * whether an output directory currently exists at the path.
+ */
+function assertOutputPathIsSafe(resolvedPath: string, fileSystem: OutputDirFileSystem): boolean {
+  const cwd = process.cwd();
+  const projectRoot = fileSystem.realpath(cwd);
+  const targetDir = path.resolve(cwd, resolvedPath);
+
+  const lexicalRelative = path.relative(cwd, targetDir);
+  if (lexicalRelative.startsWith("..") || path.isAbsolute(lexicalRelative)) {
+    throw new Error(`Configured build output directory '${resolvedPath}' escapes project root.`);
+  }
+
+  let targetStat: fs.Stats | undefined;
+  try {
+    targetStat = fileSystem.lstat(targetDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+      throw new Error(
+        `Unable to inspect build output path '${resolvedPath}': ${errorMessage(err)}`,
+      );
+    }
+  }
+
+  // Never replace a symlink at the output path itself, even if it points inside the project:
+  // moving it aside and recreating a directory would silently change what the path means.
+  if (targetStat?.isSymbolicLink()) {
+    throw new Error(`Build output path '${resolvedPath}' is a symbolic link; refusing to move it.`);
+  }
+
+  // Canonicalize the nearest existing ancestor. This catches symlinks in parent components
+  // before any rename/mkdir.
+  let existing = targetDir;
+  for (;;) {
+    try {
+      fileSystem.lstat(existing);
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw new Error(
+          `Unable to inspect build output path '${resolvedPath}': ${errorMessage(err)}`,
+        );
+      }
+      const parent = path.dirname(existing);
+      if (parent === existing) {
+        throw new Error(`Unable to resolve build output path '${resolvedPath}'.`);
+      }
+      existing = parent;
+    }
+  }
+
+  const canonicalExisting = fileSystem.realpath(existing);
+  const canonicalRelative = path.relative(projectRoot, canonicalExisting);
+  if (canonicalRelative.startsWith("..") || path.isAbsolute(canonicalRelative)) {
+    throw new Error(`Configured build output directory '${resolvedPath}' escapes project root.`);
+  }
+
+  if (targetStat && !targetStat.isDirectory()) {
+    throw new Error(`Build output path '${resolvedPath}' exists but is not a directory.`);
+  }
+
+  return targetStat !== undefined;
+}
+
+/**
  * Moves the current output directory aside so the build starts from a clean state.
  * Returns the backup path, or undefined when there was no previous output directory.
- * Throws when the path exists but is not a directory or cannot be inspected/moved.
+ * All containment/symlink checks happen before the first filesystem mutation; throws when
+ * the path is unsafe or cannot be moved.
  */
 function prepareCleanOutputDir(
   resolvedPath: string,
   fileSystem: OutputDirFileSystem,
 ): string | undefined {
-  let targetStat: fs.Stats;
-  try {
-    targetStat = fileSystem.stat(resolvedPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw new Error(
-      `Unable to inspect build output directory '${resolvedPath}': ${errorMessage(err)}`,
-    );
-  }
-  if (!targetStat.isDirectory()) {
-    throw new Error(`Build output path '${resolvedPath}' exists but is not a directory.`);
-  }
+  if (!assertOutputPathIsSafe(resolvedPath, fileSystem)) return undefined;
 
   const backupPath = path.join(
     path.dirname(resolvedPath),
@@ -541,70 +602,88 @@ export async function runBuildCommandWithOutputDirFs(
   const resolvedPath = resolveBuildOutputPath(process.env.BUILD_PATH);
 
   let backupPath: string | undefined;
+  let buildSucceeded = false;
+  let outputRestored = false;
+
+  const restoreOutput = (): void => {
+    if (outputRestored) return;
+    restorePreviousOutput(resolvedPath, backupPath, fileSystem);
+    outputRestored = true;
+  };
+
   try {
-    backupPath = prepareCleanOutputDir(resolvedPath, fileSystem);
-  } catch (err) {
-    return handleBuildFailure(
-      `Unable to prepare a clean build output directory '${resolvedPath}': ${errorMessage(err)}. Refusing to redeploy stale artifacts.`,
-      1,
-      exitOnFailure,
-    );
-  }
+    try {
+      backupPath = prepareCleanOutputDir(resolvedPath, fileSystem);
+    } catch (err) {
+      restoreOutput();
+      return handleBuildFailure(
+        `Unable to prepare a clean build output directory '${resolvedPath}': ${errorMessage(err)}. Refusing to redeploy stale artifacts.`,
+        1,
+        exitOnFailure,
+      );
+    }
 
-  // Build against a clean output directory. The previous output is restored if the build
-  // fails or produces nothing deployable, so stale/partial artifacts are never published.
-  // Content hashes alone cannot distinguish "rebuilt byte-identical output" from "the build
-  // produced nothing", which is why the output directory is cleaned before building.
-  let exitCode: number;
-  try {
-    exitCode = await executeParsedCommand(parsed);
-  } catch (err) {
-    restorePreviousOutput(resolvedPath, backupPath, fileSystem);
-    return handleBuildFailure(
-      `Failed to execute build command: ${errorMessage(err)}`,
-      1,
-      exitOnFailure,
-    );
-  }
+    // Build against a clean output directory. The previous output is restored if the build
+    // fails or produces nothing deployable, so stale/partial artifacts are never published.
+    // Content hashes alone cannot distinguish "rebuilt byte-identical output" from "the build
+    // produced nothing", which is why the output directory is cleaned before building.
+    let exitCode: number;
+    try {
+      exitCode = await executeParsedCommand(parsed);
+    } catch (err) {
+      restoreOutput();
+      return handleBuildFailure(
+        `Failed to execute build command: ${errorMessage(err)}`,
+        1,
+        exitOnFailure,
+      );
+    }
 
-  if (exitCode !== 0) {
-    restorePreviousOutput(resolvedPath, backupPath, fileSystem);
-    return handleBuildFailure(
-      `Build command execution failed with exit code ${exitCode}.`,
-      exitCode,
-      exitOnFailure,
-    );
-  }
+    if (exitCode !== 0) {
+      restoreOutput();
+      return handleBuildFailure(
+        `Build command execution failed with exit code ${exitCode}.`,
+        exitCode,
+        exitOnFailure,
+      );
+    }
 
-  let afterBuildState: Map<string, OutputDirEntry>;
-  try {
-    afterBuildState = captureOutputDirState(resolvedPath, process.cwd(), fileSystem);
-  } catch (err) {
-    restorePreviousOutput(resolvedPath, backupPath, fileSystem);
-    return handleBuildFailure(
-      `Unable to fully inspect build output directory '${resolvedPath}' after the build: ${errorMessage(err)}. Refusing to redeploy stale artifacts.`,
-      1,
-      exitOnFailure,
-    );
-  }
+    let afterBuildState: Map<string, OutputDirEntry>;
+    try {
+      afterBuildState = captureOutputDirState(resolvedPath, process.cwd(), fileSystem);
+    } catch (err) {
+      restoreOutput();
+      return handleBuildFailure(
+        `Unable to fully inspect build output directory '${resolvedPath}' after the build: ${errorMessage(err)}. Refusing to redeploy stale artifacts.`,
+        1,
+        exitOnFailure,
+      );
+    }
 
-  if (afterBuildState.size === 0) {
-    restorePreviousOutput(resolvedPath, backupPath, fileSystem);
-    return handleBuildFailure(
-      `Build command succeeded but produced no output in '${resolvedPath}'. Refusing to redeploy stale artifacts.`,
-      1,
-      exitOnFailure,
-    );
-  }
+    if (afterBuildState.size === 0) {
+      restoreOutput();
+      return handleBuildFailure(
+        `Build command succeeded but produced no output in '${resolvedPath}'. Refusing to redeploy stale artifacts.`,
+        1,
+        exitOnFailure,
+      );
+    }
 
-  const published = validateAndPublish(resolvedPath);
-  if (!published.ok) {
-    restorePreviousOutput(resolvedPath, backupPath, fileSystem);
-    return handleBuildFailure(published.message, 1, exitOnFailure);
-  }
+    const published = validateAndPublish(resolvedPath);
+    if (!published.ok) {
+      restoreOutput();
+      return handleBuildFailure(published.message, 1, exitOnFailure);
+    }
 
-  discardPreviousOutput(backupPath, fileSystem);
-  return 0;
+    buildSucceeded = true;
+    discardPreviousOutput(backupPath, fileSystem);
+    return 0;
+  } finally {
+    // Restore the previous output unless the new build was validated and published. The
+    // explicit restore above also runs before handleBuildFailure exits when exitOnFailure
+    // is true; this is the safety net for unexpected throws.
+    if (!buildSucceeded) restoreOutput();
+  }
 }
 
 if (process.env.NODE_ENV !== "test" && isMain(import.meta.url)) {
