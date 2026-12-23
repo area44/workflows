@@ -11,7 +11,31 @@
  * The decision logic here mirrors `pages/action.yml` (Install dependencies and
  * Build site steps). Keep it in sync with that file.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+
+const ACTION_YML_PATH = path.join(__dirname, "..", "..", "..", "pages", "action.yml");
+
+function readActionYml(): string {
+  return fs.readFileSync(ACTION_YML_PATH, "utf8");
+}
+
+function extractStepIfCondition(actionYml: string, stepName: string): string | null {
+  const lines = actionYml.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].includes(`name: ${stepName}`)) {
+      // Look forward for the `if:` line belonging to this step (it comes after `name:`).
+      for (let j = i; j < lines.length; j++) {
+        const match = lines[j].match(/^\s+if:\s*(.*)/);
+        if (match) {
+          return match[1].trim();
+        }
+      }
+    }
+  }
+  return null;
+}
 
 /**
  * Mirrors the Install dependencies step condition in pages/action.yml.
@@ -242,5 +266,43 @@ describe("Pages build site condition", () => {
         buildCommand: "hugo --minify",
       }),
     ).toBe(false);
+  });
+});
+
+describe("Pages action.yml step-condition sync", () => {
+  it("Install dependencies step condition requires javascript-detected == 'true'", () => {
+    const actionYml = readActionYml();
+    const installIf = extractStepIfCondition(actionYml, "Install dependencies");
+    expect(installIf).not.toBeNull();
+    expect(installIf).toContain("javascript-detected == 'true'");
+    expect(installIf).toContain("javascript-toolchain != 'vite-plus'");
+  });
+
+  it("Install dependencies step condition is gated on environment resolution success", () => {
+    const actionYml = readActionYml();
+    const installIf = extractStepIfCondition(actionYml, "Install dependencies");
+    expect(installIf).toContain("steps.resolve_environment.outcome == 'success'");
+  });
+
+  it("Build site step condition allows setup_vp success", () => {
+    const actionYml = readActionYml();
+    const buildIf = extractStepIfCondition(actionYml, "Build site");
+    expect(buildIf).not.toBeNull();
+    expect(buildIf).toContain("steps.setup_vp.outcome == 'success'");
+  });
+
+  it("Build site step condition allows install_dependencies success", () => {
+    const actionYml = readActionYml();
+    const buildIf = extractStepIfCondition(actionYml, "Build site");
+    expect(buildIf).toContain("steps.install_dependencies.outcome == 'success'");
+  });
+
+  it("Build site step condition allows non-JS custom builds when both setup steps are skipped", () => {
+    const actionYml = readActionYml();
+    const buildIf = extractStepIfCondition(actionYml, "Build site");
+    expect(buildIf).toContain("steps.install_dependencies.outcome == 'skipped'");
+    expect(buildIf).toContain("steps.setup_vp.outcome == 'skipped'");
+    expect(buildIf).toContain("javascript-detected == 'false'");
+    expect(buildIf).toContain("inputs.build-command != ''");
   });
 });

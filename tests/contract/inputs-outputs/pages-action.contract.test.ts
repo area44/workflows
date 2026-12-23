@@ -148,20 +148,25 @@ describe("Pages action public contract (inputs/outputs)", () => {
       PACKAGE_MANAGER: "npm",
       BUILD_PATH: "dist",
       BUILD_COMMAND: "",
+      // The default build must produce new output; otherwise stale-artifact protection
+      // (build succeeded but no new output) would correctly fail the step.
       DEFAULT_BUILD_COMMAND: "",
     });
     const { execSync } = await import("node:child_process");
-    // Create the expected output dir so validation passes. Use a temp dir
+    // Create the expected output dir so validation passes. The build command below creates
+    // a fresh index.html, so stale-artifact protection sees new output. Use a temp dir
     // so we do not delete the shared dist/ build artifact.
     const tmpBuildDir = path.join(os.tmpdir(), `pages-build-test-${process.pid}-${Date.now()}`);
     fs.mkdirSync(tmpBuildDir, { recursive: true });
     fs.mkdirSync(path.join(tmpBuildDir, "dist"), { recursive: true });
-    fs.writeFileSync(path.join(tmpBuildDir, "dist", "index.html"), "<html></html>", "utf8");
+    // NOTE: no pre-existing files in dist/ — the build must create new output.
+    const buildScript = path.join(tmpBuildDir, "build.js");
     fs.writeFileSync(
-      path.join(tmpBuildDir, "package.json"),
-      '{"scripts":{"build":"echo done"}}',
+      buildScript,
+      "const fs = require('node:fs'); fs.writeFileSync('dist/index.html', '<html></html>');",
       "utf8",
     );
+    env.DEFAULT_BUILD_COMMAND = `node "${buildScript}"`;
     // Set GITHUB_OUTPUT so dist script can write build result.
     fs.writeFileSync(env.GITHUB_OUTPUT as string, "");
     try {

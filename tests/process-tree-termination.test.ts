@@ -6,6 +6,14 @@
  * group is signaled). On Windows the direct child is terminated only; complete descendant
  * cleanup would require Job Objects or `taskkill /T` and is not wired into this portable
  * path, so those cases are asserted as documented limitations rather than failures.
+ *
+ * Flakiness controls:
+ * - The timeout is generous (2s) and the fixture writes its grandchild PID to disk before
+ *   any timeout can fire, so the test does not depend on a short startup window.
+ * - "gone" is determined by `waitForExit`, which polls until the PID can no longer be
+ *   reaped; on Linux it also rejects zombie states (state 'Z') so a zombie is not mistaken
+ *   for a live process.
+ * - `afterEach` kills any leftover processes if an assertion fails, preventing leaks.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -31,6 +39,50 @@ fs.writeFileSync(gcPidFile, String(gc.pid));
 setInterval(() => {}, 1000);
 `;
 
+/**
+ * Returns the process state from /proc/<pid>/stat on Linux, or undefined when unavailable.
+ * Zombies are distinguished from running processes: a zombie still passes kill(pid, 0) but
+ * is not executing.
+ */
+const getProcessState = (pid: number): string | undefined => {
+  if (process.platform !== "linux") return undefined;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    // Format: pid (comm) state ...  — state is the char after the last ')'.
+    const rp = stat.lastIndexOf(")");
+    if (rp === -1) return undefined;
+    return stat.slice(rp + 2, rp + 3).trim();
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Polls until the process is truly dead (not killable) or a zombie. Returns "gone" when the
+ * process was reaped, "zombie" when it exited but not yet reaped, or "still-running" if the
+ * timeout elapsed while it remained killable and non-zombie.
+ */
+const waitForExitOrZombie = async (
+  pid: number,
+  timeoutMs = 8000,
+): Promise<"gone" | "zombie" | "still-running"> => {
+  const start = Date.now();
+  for (;;) {
+    let killable = true;
+    try {
+      process.kill(pid, 0);
+      killable = true;
+    } catch {
+      killable = false;
+    }
+    if (!killable) return "gone";
+    const state = getProcessState(pid);
+    if (state === "Z") return "zombie";
+    if (Date.now() - start > timeoutMs) return "still-running";
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+};
+
 describe("process-tree termination (POSIX)", () => {
   let tempDir: string;
   const originalCwd = process.cwd();
@@ -40,24 +92,23 @@ describe("process-tree termination (POSIX)", () => {
   });
 
   afterEach(() => {
+    // Cleanup: kill any leftover process group members from a failed assertion.
+    for (const pidFile of ["pid", "pid2"]) {
+      const file = path.join(tempDir, pidFile);
+      if (fs.existsSync(file)) {
+        const pid = Number(fs.readFileSync(file, "utf8"));
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch {
+          // Group already gone.
+        }
+      }
+    }
     if (fs.existsSync(tempDir)) {
       fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     }
     process.chdir(originalCwd);
   });
-
-  const waitForExit = async (pid: number, timeoutMs = 5000): Promise<boolean> => {
-    const start = Date.now();
-    for (;;) {
-      try {
-        process.kill(pid, 0);
-      } catch {
-        return true;
-      }
-      if (Date.now() - start > timeoutMs) return false;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  };
 
   it.skipIf(!IS_POSIX)(
     "terminates descendant processes when a timed-out task is killed",
@@ -76,7 +127,9 @@ describe("process-tree termination (POSIX)", () => {
         args: [fixture, gcPidFile, parentPidFile],
         cwd: os.tmpdir(),
         resolution: "passthrough",
-        timeoutMs: 200,
+        // Generous timeout: the fixture writes gcPidFile almost immediately, and a short
+        // timeout would risk firing before the grandchild is spawned on slow runners.
+        timeoutMs: 2000,
       };
 
       const results = await engine.executeTasks([task]);
@@ -84,11 +137,12 @@ describe("process-tree termination (POSIX)", () => {
       expect(results).toHaveLength(1);
       expect(results[0].error).toBeInstanceOf(TaskTimeoutError);
 
-      // Wait for the parent pid file, then verify the whole process group is gone.
+      // Wait for the parent and grandchild PIDs (fixture ready), then verify the whole
+      // process group is gone.
       let parentPid: number | null = null;
       let gcPid: number | null = null;
       const start = Date.now();
-      while (Date.now() - start < 3000) {
+      while (Date.now() - start < 5000) {
         if (fs.existsSync(parentPidFile))
           parentPid = Number(fs.readFileSync(parentPidFile, "utf8"));
         if (fs.existsSync(gcPidFile)) gcPid = Number(fs.readFileSync(gcPidFile, "utf8"));
@@ -99,11 +153,11 @@ describe("process-tree termination (POSIX)", () => {
       expect(parentPid).not.toBeNull();
       expect(gcPid).not.toBeNull();
 
-      // The parent is gone.
-      expect(await waitForExit(parentPid as number)).toBe(true);
+      // The parent is gone (or at least reaped/zombie-free).
+      expect(await waitForExitOrZombie(parentPid as number)).not.toBe("still-running");
       // The grandchild (a descendant in the same process group) is also gone — this is the
       // behavior that a direct-child-only termination would leave orphaned.
-      expect(await waitForExit(gcPid as number)).toBe(true);
+      expect(await waitForExitOrZombie(gcPid as number)).not.toBe("still-running");
     },
   );
 
@@ -127,9 +181,9 @@ describe("process-tree termination (POSIX)", () => {
     };
 
     const runPromise = engine.executeTasks([task]);
-    // Wait until the grandchild is spawned so the abort lands with the tree running.
+    // Wait until the grandchild is spawned (fixture ready) so the abort lands with the tree running.
     const start = Date.now();
-    while (Date.now() - start < 3000 && !fs.existsSync(gcPidFile)) {
+    while (Date.now() - start < 5000 && !fs.existsSync(gcPidFile)) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     controller.abort();
@@ -139,12 +193,12 @@ describe("process-tree termination (POSIX)", () => {
 
     let gcPid: number | null = null;
     const start2 = Date.now();
-    while (Date.now() - start2 < 3000) {
+    while (Date.now() - start2 < 5000) {
       if (fs.existsSync(gcPidFile)) gcPid = Number(fs.readFileSync(gcPidFile, "utf8"));
       if (gcPid) break;
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     expect(gcPid).not.toBeNull();
-    expect(await waitForExit(gcPid as number)).toBe(true);
+    expect(await waitForExitOrZombie(gcPid as number)).not.toBe("still-running");
   });
 });

@@ -217,8 +217,10 @@ describe("Pages E2E — committed dist artifacts", () => {
       }
       expect(code).toBe(1);
       const log = fs.readFileSync(path.join(os.tmpdir(), "pages_build_error.log"), "utf8");
+      // Stale-artifact protection fires first: the build succeeded but produced no new
+      // output in the missing directory, so we must not redeploy/validate stale output.
       expect(log).toContain(
-        "Configured build output directory 'non_existent_output_dir_99' does not exist.",
+        "Build command succeeded but produced no new output in 'non_existent_output_dir_99'. Refusing to redeploy stale artifacts.",
       );
     } finally {
       process.chdir(prev);

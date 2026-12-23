@@ -11,6 +11,74 @@ export interface ParsedCommand {
   args: string[];
 }
 
+export interface OutputDirEntry {
+  mtimeMs: number;
+  size: number;
+}
+
+/**
+ * Captures a snapshot of the files directly inside the output directory.
+ * Returns an empty map when the directory does not exist. Only regular files
+ * are recorded (symlinks are resolved to their targets for comparison, but
+ * the directory itself is never deleted or modified by this function).
+ */
+export function captureOutputDirState(
+  outputPath: string,
+  cwd: string = process.cwd(),
+): Map<string, OutputDirEntry> {
+  const targetDir = path.resolve(cwd, outputPath);
+  const state = new Map<string, OutputDirEntry>();
+  try {
+    if (!fs.existsSync(targetDir)) {
+      return state;
+    }
+    const stat = fs.statSync(targetDir);
+    if (!stat.isDirectory()) {
+      return state;
+    }
+    const files = fs.readdirSync(targetDir);
+    for (const file of files) {
+      const full = path.join(targetDir, file);
+      try {
+        const fileStat = fs.statSync(full);
+        if (fileStat.isFile()) {
+          state.set(file, { mtimeMs: fileStat.mtimeMs, size: fileStat.size });
+        }
+      } catch {
+        // Skip files that cannot be stat'ed; they are still part of the dir listing
+        // and will be detected as a change if they appear/disappear.
+        state.set(file, { mtimeMs: 0, size: 0 });
+      }
+    }
+  } catch {
+    // Directory inaccessible: treat as empty state.
+  }
+  return state;
+}
+
+/**
+ * Compares two output-directory snapshots. Returns `true` when the set of files
+ * and their sizes/mtimes are identical, meaning the build produced no new output.
+ */
+export function outputDirStatesEqual(
+  before: Map<string, OutputDirEntry>,
+  after: Map<string, OutputDirEntry>,
+): boolean {
+  if (before.size !== after.size) {
+    return false;
+  }
+  for (const [file, entry] of before) {
+    const other = after.get(file);
+    if (!other) {
+      return false;
+    }
+    if (entry.mtimeMs !== other.mtimeMs || entry.size !== other.size) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function resolveBuildCommandToParse(
   customCommand?: string,
   defaultCommand?: string,
@@ -297,6 +365,11 @@ export async function runBuildCommand(options?: RunBuildCommandOptions): Promise
     return handleBuildFailure(`Failed to parse build command: ${msg}`, 1, exitOnFailure);
   }
 
+  // Resolve the output path and snapshot its state before the build runs, so we can detect
+  // whether the build actually produced new output (stale-artifact protection).
+  const resolvedPath = resolveBuildOutputPath(process.env.BUILD_PATH);
+  const beforeBuildState = captureOutputDirState(resolvedPath);
+
   let exitCode = 0;
   try {
     exitCode = await executeParsedCommand(parsed);
@@ -313,8 +386,24 @@ export async function runBuildCommand(options?: RunBuildCommandOptions): Promise
     );
   }
 
+  // Stale-artifact protection: compare the output directory state before and after the build.
+  // If nothing changed, the build produced no new output and we must fail closed instead of
+  // redeploying stale artifacts.
   try {
-    const resolvedPath = resolveBuildOutputPath(process.env.BUILD_PATH);
+    const afterBuildState = captureOutputDirState(resolvedPath);
+    if (outputDirStatesEqual(beforeBuildState, afterBuildState)) {
+      return handleBuildFailure(
+        `Build command succeeded but produced no new output in '${resolvedPath}'. Refusing to redeploy stale artifacts.`,
+        1,
+        exitOnFailure,
+      );
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return handleBuildFailure(`Failed to inspect build output directory: ${msg}`, 1, exitOnFailure);
+  }
+
+  try {
     validateBuildOutput(resolvedPath);
     core.setOutput("path", resolvedPath);
     core.info(`Build output directory validation succeeded for '${resolvedPath}'.`);

@@ -20,6 +20,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  captureOutputDirState,
+  outputDirStatesEqual,
   parseCommand,
   resolveBuildCommandToParse,
   resolveBuildOutputPath,
@@ -318,12 +320,17 @@ describe("runBuildCommand", () => {
     }
   });
 
-  it("returns 0 when the build succeeds and output validates", async () => {
+  it("returns 0 when the build succeeds and creates new output", async () => {
     process.env.PACKAGE_MANAGER = "npm";
-    process.env.BUILD_COMMAND = "node -e process.exit(0)";
     const dir = tempDir();
+    const buildScript = path.join(dir, "build.js");
+    fs.writeFileSync(
+      buildScript,
+      "const fs = require('node:fs'); fs.mkdirSync('dist', { recursive: true }); fs.writeFileSync('dist/index.html', '<html></html>');",
+      "utf8",
+    );
+    process.env.BUILD_COMMAND = `node "${buildScript}"`;
     fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html></html>", "utf8");
     const prev = process.cwd();
     process.chdir(dir);
     try {
@@ -333,5 +340,143 @@ describe("runBuildCommand", () => {
       process.chdir(prev);
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("fails closed when the build succeeds but produces no new output (stale artifact protection)", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    process.env.BUILD_COMMAND = "node -e process.exit(0)";
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    // Pre-existing stale output from a previous build.
+    fs.writeFileSync(path.join(dir, "dist", "stale-index.html"), "<html>old</html>", "utf8");
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).not.toBe(0);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the build fails and does not redeploy old output", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    process.env.BUILD_COMMAND = "node -e process.exit(2)";
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    // Old output exists but must not be redeployed after a failed build.
+    fs.writeFileSync(path.join(dir, "dist", "stale-index.html"), "<html>old</html>", "utf8");
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).toBe(2);
+      // validateBuildOutput should never be reached; output dir still contains only the old file.
+      expect(fs.readdirSync(path.join(dir, "dist"))).toEqual(["stale-index.html"]);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes when the output directory contains only newly created files", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const dir = tempDir();
+    const buildScript = path.join(dir, "build.js");
+    fs.writeFileSync(
+      buildScript,
+      "const fs = require('node:fs'); fs.mkdirSync('dist', { recursive: true }); fs.writeFileSync('dist/new.html', '<html>new</html>');",
+      "utf8",
+    );
+    process.env.BUILD_COMMAND = `node "${buildScript}"`;
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommand({ exitOnFailure: false });
+      expect(code).toBe(0);
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  describe("captureOutputDirState", () => {
+    it("returns an empty map when the output directory does not exist", () => {
+      const dir = tempDir();
+      try {
+        expect(captureOutputDirState("dist", dir)).toEqual(new Map());
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("captures file names, sizes, and mtimes", () => {
+      const dir = tempDir();
+      const outDir = path.join(dir, "dist");
+      fs.mkdirSync(outDir, { recursive: true });
+      fs.writeFileSync(path.join(outDir, "a.html"), "hello", "utf8");
+      fs.writeFileSync(path.join(outDir, "b.html"), "world", "utf8");
+      try {
+        const state = captureOutputDirState("dist", dir);
+        expect(state.size).toBe(2);
+        expect(state.get("a.html")!.size).toBe(5);
+        expect(state.get("b.html")!.size).toBe(5);
+        expect(typeof state.get("a.html")!.mtimeMs).toBe("number");
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    it("returns an empty map for an empty output directory", () => {
+      const dir = tempDir();
+      fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+      try {
+        expect(captureOutputDirState("dist", dir)).toEqual(new Map());
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe("outputDirStatesEqual", () => {
+    it("returns true for identical states", () => {
+      const a = new Map<string, { mtimeMs: number; size: number }>([
+        ["index.html", { mtimeMs: 1000, size: 10 }],
+      ]);
+      const b = new Map<string, { mtimeMs: number; size: number }>([
+        ["index.html", { mtimeMs: 1000, size: 10 }],
+      ]);
+      expect(outputDirStatesEqual(a, b)).toBe(true);
+    });
+
+    it("returns false when file count differs", () => {
+      const a = new Map<string, { mtimeMs: number; size: number }>([
+        ["index.html", { mtimeMs: 1000, size: 10 }],
+      ]);
+      const b = new Map<string, { mtimeMs: number; size: number }>();
+      expect(outputDirStatesEqual(a, b)).toBe(false);
+    });
+
+    it("returns false when file size differs", () => {
+      const a = new Map<string, { mtimeMs: number; size: number }>([
+        ["index.html", { mtimeMs: 1000, size: 10 }],
+      ]);
+      const b = new Map<string, { mtimeMs: number; size: number }>([
+        ["index.html", { mtimeMs: 1000, size: 20 }],
+      ]);
+      expect(outputDirStatesEqual(a, b)).toBe(false);
+    });
+
+    it("returns false when mtime differs", () => {
+      const a = new Map<string, { mtimeMs: number; size: number }>([
+        ["index.html", { mtimeMs: 1000, size: 10 }],
+      ]);
+      const b = new Map<string, { mtimeMs: number; size: number }>([
+        ["index.html", { mtimeMs: 2000, size: 10 }],
+      ]);
+      expect(outputDirStatesEqual(a, b)).toBe(false);
+    });
   });
 });

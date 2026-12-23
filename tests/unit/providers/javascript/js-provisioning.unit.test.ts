@@ -339,3 +339,112 @@ describe("JS provisioning: npx args for non-Vite+ tools", () => {
     expect(oxfmtResolved.args).toEqual(["--yes", "oxfmt@0.7.0", "--write", "."]);
   });
 });
+
+describe("JS provisioning: provider orchestration independence", () => {
+  const originalCwd = process.cwd();
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "js-provisioning-provider-"));
+    process.chdir(tempDir);
+    // No tool on PATH: npm-scripts resolves specially; unknown tool fails provisioning.
+    vi.spyOn(io, "which").mockResolvedValue("");
+  });
+
+  afterEach(() => {
+    process.chdir(originalCwd);
+    if (fs.existsSync(tempDir)) {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("executes only the successfully provisioned task and reports the provisioning failure", async () => {
+    // Imported inside the test to keep the module-level vi.mock setup simple.
+    const { JavaScriptLanguageProvider } = await import("@/autofix/providers/javascript");
+    type ExecutionEngineType = {
+      executeTasks: (tasks: ExecutionTask[]) => Promise<Array<{ error?: Error }>>;
+      getSignal: () => undefined;
+    };
+
+    const unknownTask = makeTask({
+      id: "unknown-tool",
+      toolId: "some-unknown-tool",
+      toolName: "Some Unknown Tool",
+      executable: "some-unknown-tool",
+      requiredPackage: "some-unknown-tool",
+    });
+    const npmScriptsTask = makeTask({
+      id: "npm-scripts-lint",
+      toolId: "npm-scripts",
+      executable: "npm",
+      args: ["run", "lint"],
+      resolution: "passthrough",
+    });
+
+    const executedTasks: ExecutionTask[][] = [];
+    const engine = {
+      executeTasks: vi.fn<(tasks: ExecutionTask[]) => Promise<Array<{ error?: Error }>>>(
+        async (tasks: ExecutionTask[]) => {
+          executedTasks.push(tasks);
+          return tasks.map((t) => ({ task: t, exitCode: 0, error: undefined }));
+        },
+      ),
+      getSignal: () => undefined,
+    } as unknown as ExecutionEngineType;
+
+    const provider = new JavaScriptLanguageProvider();
+    const ctx = makeContext({ devDependencies: { "some-tool": "^1.0.0" } });
+
+    const errors = await provider.run(ctx, [unknownTask, npmScriptsTask], engine as never);
+
+    // The engine should have been called exactly once, with only the resolvable task.
+    expect(engine.executeTasks).toHaveBeenCalledTimes(1);
+    expect(executedTasks).toHaveLength(1);
+    expect(executedTasks[0]).toHaveLength(1);
+    expect(executedTasks[0][0].toolId).toBe("npm-scripts");
+
+    // The provisioning failure for the unknown tool must be surfaced.
+    expect(errors.length).toBeGreaterThanOrEqual(1);
+    expect(errors.some((e) => e.message.includes("some-unknown-tool"))).toBe(true);
+  });
+
+  it("returns provisioning errors only when no task could be provisioned", async () => {
+    const { JavaScriptLanguageProvider } = await import("@/autofix/providers/javascript");
+    type ExecutionEngineType = {
+      executeTasks: (tasks: ExecutionTask[]) => Promise<Array<{ error?: Error }>>;
+      getSignal: () => undefined;
+    };
+
+    const unknownTask1 = makeTask({
+      id: "unknown-1",
+      toolId: "unknown-tool-1",
+      executable: "unknown-tool-1",
+      requiredPackage: "unknown-tool-1",
+    });
+    const unknownTask2 = makeTask({
+      id: "unknown-2",
+      toolId: "unknown-tool-2",
+      executable: "unknown-tool-2",
+      requiredPackage: "unknown-tool-2",
+    });
+
+    const engine = {
+      executeTasks: vi.fn<(tasks: ExecutionTask[]) => Promise<Array<{ error?: Error }>>>(
+        async (tasks: ExecutionTask[]) => {
+          return tasks.map((t) => ({ task: t, exitCode: 0, error: undefined }));
+        },
+      ),
+      getSignal: () => undefined,
+    } as unknown as ExecutionEngineType;
+
+    const provider = new JavaScriptLanguageProvider();
+    const ctx = makeContext({ devDependencies: { "some-tool": "^1.0.0" } });
+
+    const errors = await provider.run(ctx, [unknownTask1, unknownTask2], engine as never);
+
+    // No task could be provisioned, so executeTasks must NOT be called.
+    expect(engine.executeTasks).not.toHaveBeenCalled();
+    expect(errors.length).toBeGreaterThanOrEqual(2);
+  });
+});
