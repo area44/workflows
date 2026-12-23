@@ -134,6 +134,25 @@ import { toError } from "@/autofix/errors";
 
 const IS_WINDOWS = process.platform === "win32";
 
+/**
+ * Sends a signal to a process group (negative pid) on POSIX. Returns `true` when the signal
+ * was delivered or the group already no longer exists (ESRCH), and `false` when the signal
+ * could not be delivered for another reason (e.g. EPERM). Used to terminate a detached child's
+ * entire process group so descendants spawned by the tool are not orphaned.
+ */
+function signalProcessGroup(pid: number, signal: NodeJS.Signals): boolean {
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+      // The group is already gone; treat it as delivered so the caller waits for `close`.
+      return true;
+    }
+    return false;
+  }
+}
+
 /** The first termination cause wins; later signals never override it. */
 type TerminationCause = "timeout" | "cancelled";
 
@@ -343,6 +362,15 @@ export interface ControlledRunOptions {
 export const DEFAULT_TERMINATION_GRACE_MS = 1000;
 
 /**
+ * How long to wait for a process group to disappear after SIGKILL before reporting
+ * `termination-failed`. SIGKILL cannot be caught, but a process in uninterruptible sleep
+ * (or an unreaped zombie) can remain observable briefly; bounded waiting prevents a hung
+ * task while still failing closed if the group truly cannot be reaped.
+ */
+const FINAL_TERMINATION_WAIT_MS = 1000;
+const GROUP_POLL_INTERVAL_MS = 25;
+
+/**
  * Discriminated outcome of a controlled run. `timeout`, `cancelled`, and `termination-failed` are
  * control-flow outcomes (the process was terminated, or termination was attempted but failed), not
  * ordinary exit codes, so callers can apply the correct policy.
@@ -366,18 +394,25 @@ export type ControlledRunResult =
  *   overwrite it, so races resolve deterministically.
  * - On timeout/cancellation the child first receives the platform termination signal (via the
  *   `AbortSignal`). If it does not exit within `terminationGraceMs`, it is force-killed
- *   (`SIGKILL` on POSIX; `TerminateProcess` on Windows). The escalation timer is always cleared.
+ *   (`SIGKILL` on POSIX; `TerminateProcess` on Windows). On POSIX the escalation waits for the
+ *   whole process group to disappear — not just the direct child's `close` — so a descendant
+ *   that ignored the initial signal cannot be orphaned; the escalation timer is always cleared.
+ *   On Windows the direct child is terminated only (documented limitation).
  * - A forced kill that cannot be delivered (throws or returns `false`) settles as
  *   `termination-failed` rather than a clean `timeout`/`cancelled`, preserving the original cause:
- *   the caller must not assume the process is gone. A delivered kill still waits for `close`.
+ *   the caller must not assume the process is gone. A delivered kill waits for the group (POSIX)
+ *   or the direct child (Windows) to disappear; if the group remains observable after SIGKILL
+ *   past a bounded wait, it also settles as `termination-failed` rather than hanging.
  * - The timeout timer, escalation timer, and external abort listener are always removed on every
  *   settle path. A process that has already exited is never terminated.
  * - Launch failures (e.g. `ENOENT`, where no process starts and no `close` fires) reject with the
  *   original error so callers keep the useful diagnostic.
  *
- * Limitation: only the direct child is terminated. If the executable spawns its own subprocesses
- * that do not die with the parent, those descendants may outlive the task. Portable, safe
- * process-tree termination is out of scope for this opt-in path.
+ * - On POSIX, the child is spawned detached (its own process group) and termination signals the
+ *   entire group, so descendant processes the tool spawns are terminated too. On Windows the
+ *   direct child is terminated only; complete descendant cleanup there would require Job Objects
+ *   or `taskkill /T`, which is intentionally not wired into this portable path. Documented
+ *   limitation: on Windows, descendants of a terminated tool may outlive the task.
  */
 export function runControlledCommand(
   displayExecutable: string,
@@ -401,10 +436,60 @@ export function runControlledCommand(
     return new Promise<ControlledRunResult>((resolveResult, reject) => {
       const controller = new AbortController();
       let child: ReturnType<typeof spawn> | undefined;
+      /**
+       * Process-group id of a detached POSIX child (== its pid). When set, termination signals
+       * the entire group so descendant processes are not orphaned. Undefined for Windows
+       * (uses the direct-child `child.kill()` path) or for non-detached/fake children.
+       */
+      let groupPid: number | undefined;
       let cause: TerminationCause | undefined;
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       let killTimer: ReturnType<typeof setTimeout> | undefined;
+      let finalTimer: ReturnType<typeof setTimeout> | undefined;
+
+      /**
+       * Returns true when the direct child's process group still has at least one member.
+       * On POSIX the group id equals the detached child's pid; on Windows/non-detached
+       * there is no group, so this returns false and callers fall back to the direct child.
+       * ESRCH means the group is gone; EPERM/other errors mean it exists but is not
+       * signalable, which must be treated as alive rather than silently cleaned up.
+       */
+      const groupAlive = (): boolean => {
+        if (groupPid === undefined) return false;
+        try {
+          process.kill(-groupPid, 0);
+          return true;
+        } catch (error) {
+          return (error as NodeJS.ErrnoException).code !== "ESRCH";
+        }
+      };
+
+      /**
+       * Waits for the whole process group to disappear after a forced kill. The direct
+       * child's `close` may already have fired (or may never fire again if it exited
+       * before escalation), so the group — not the direct child — is the liveness signal.
+       * Settles cleanly when the group is gone, or as `termination-failed` if it remains
+       * observable past the bounded wait.
+       */
+      const awaitGroupExit = (lockedCause: TerminationCause): void => {
+        if (settled) return;
+        if (finalTimer !== undefined) return;
+        const started = Date.now();
+        const poll = (): void => {
+          if (settled) return;
+          if (groupPid === undefined || !groupAlive()) {
+            settle({ kind: lockedCause, exitCode: 1 });
+            return;
+          }
+          if (Date.now() - started > FINAL_TERMINATION_WAIT_MS) {
+            settle({ kind: "termination-failed", exitCode: 1, cause: lockedCause });
+            return;
+          }
+          finalTimer = setTimeout(poll, GROUP_POLL_INTERVAL_MS);
+        };
+        poll();
+      };
 
       const cleanup = (): void => {
         if (timer !== undefined) {
@@ -414,6 +499,10 @@ export function runControlledCommand(
         if (killTimer !== undefined) {
           clearTimeout(killTimer);
           killTimer = undefined;
+        }
+        if (finalTimer !== undefined) {
+          clearTimeout(finalTimer);
+          finalTimer = undefined;
         }
         signal?.removeEventListener("abort", onExternalAbort);
       };
@@ -441,29 +530,63 @@ export function runControlledCommand(
         }
         cause = next;
         controller.abort();
+        // POSIX: also terminate the detached child's entire process group so descendants the
+        // tool spawned are not orphaned. The direct child receives SIGTERM via the spawn signal
+        // too; the group signal is a best-effort superset. A no-op here leaves escalation as the
+        // enforcement path.
+        if (groupPid !== undefined) {
+          signalProcessGroup(groupPid, "SIGTERM");
+        }
         // Escalate to a forced kill if the process ignores the initial termination signal.
+        // This must not depend on the direct child still being alive: the child may have
+        // exited on SIGTERM while a descendant ignored it, in which case `close` would
+        // otherwise settle the task and cancel this timer, orphaning the descendant.
         if (killTimer === undefined) {
           killTimer = setTimeout(() => {
             killTimer = undefined;
-            if (settled || !child || child.exitCode !== null) {
+            if (settled) return;
+            const lockedCause = cause ?? "cancelled";
+            if (groupPid !== undefined) {
+              const killed = signalProcessGroup(groupPid, "SIGKILL");
+              if (!killed) {
+                // The forced kill could not be delivered. Do not report a clean termination:
+                // the process may still be running. Surface a distinct failure that preserves
+                // the original cause so the caller reacts and the log stays honest about it.
+                if (groupAlive()) {
+                  settle({ kind: "termination-failed", exitCode: 1, cause: lockedCause });
+                } else {
+                  settle({ kind: lockedCause, exitCode: 1 });
+                }
+                return;
+              }
+              // The direct child may already be gone; wait for the GROUP to disappear rather
+              // than its `close`, so descendants are not left running.
+              awaitGroupExit(lockedCause);
               return;
             }
-            const lockedCause = cause ?? "cancelled";
-            let killed: boolean;
+            // No process group (Windows/non-detached): terminate the direct child only,
+            // matching the documented Windows limitation. `signalCode` is undefined on
+            // minimal/fake child objects, so only an actual signal code counts as exited.
+            const childExited =
+              child !== undefined &&
+              (child.exitCode !== null ||
+                (child.signalCode !== undefined && child.signalCode !== null));
+            if (!child || childExited) {
+              settle({ kind: lockedCause, exitCode: 1 });
+              return;
+            }
+            let killed = false;
             try {
               killed = child.kill("SIGKILL");
             } catch {
               killed = false;
             }
             if (!killed) {
-              // The forced kill could not be delivered. Do not report a clean termination: the
-              // process may still be running. Surface a distinct failure that preserves the
-              // original cause so the caller reacts and the log stays honest about it.
               settle({ kind: "termination-failed", exitCode: 1, cause: lockedCause });
               return;
             }
-            // The signal was delivered; wait for `close` to confirm the process was actually
-            // reaped before settling, so sequential execution never advances while it terminates.
+            // The signal was delivered; wait for the direct child's `close` to confirm it was
+            // actually reaped before settling.
           }, graceMs);
         }
       };
@@ -493,6 +616,10 @@ export function runControlledCommand(
           cwd,
           env,
           signal: controller.signal,
+          // POSIX: put the child in its own process group so termination can signal the entire
+          // tree. Windows uses the direct-child path (see terminate/escalation). Mocked or
+          // non-detached children simply report no group pid.
+          detached: !IS_WINDOWS,
           // Inherit stdout/stderr so command output streams to the runner log; ignore stdin so a
           // tool cannot block reading the parent's input.
           stdio: ["ignore", "inherit", "inherit"],
@@ -500,6 +627,9 @@ export function runControlledCommand(
           windowsVerbatimArguments: target.verbatim,
           ...(target.verbatim ? { argv0: `"${resolvedExecutable}"` } : {}),
         });
+        if (!IS_WINDOWS && typeof child.pid === "number") {
+          groupPid = child.pid;
+        }
       } catch (error) {
         fail(toError(error));
         return;
@@ -516,15 +646,16 @@ export function runControlledCommand(
       });
 
       child.on("close", (code) => {
-        if (cause === "timeout") {
-          settle({ kind: "timeout", exitCode: code ?? 1 });
+        if (cause === undefined) {
+          settle({ kind: "exit", exitCode: code ?? 0 });
           return;
         }
-        if (cause === "cancelled") {
-          settle({ kind: "cancelled", exitCode: code ?? 1 });
-          return;
+        // A termination is in progress. If the process group still has members (for example
+        // a descendant that ignored SIGTERM), keep waiting for the escalation timer/poller
+        // instead of settling on the direct child's close — that would orphan the descendant.
+        if (groupPid === undefined || !groupAlive()) {
+          settle({ kind: cause, exitCode: code ?? 1 });
         }
-        settle({ kind: "exit", exitCode: code ?? 0 });
       });
     });
   });

@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 
 vi.setConfig({ testTimeout: 30000 });
 
@@ -148,20 +148,25 @@ describe("Pages action public contract (inputs/outputs)", () => {
       PACKAGE_MANAGER: "npm",
       BUILD_PATH: "dist",
       BUILD_COMMAND: "",
+      // The build must produce output in the cleaned output directory; otherwise the
+      // clean-build gate fails the task.
       DEFAULT_BUILD_COMMAND: "",
     });
     const { execSync } = await import("node:child_process");
-    // Create the expected output dir so validation passes. Use a temp dir
+    // Create the expected output dir so validation passes. The build command below creates
+    // a fresh index.html, so stale-artifact protection sees new output. Use a temp dir
     // so we do not delete the shared dist/ build artifact.
     const tmpBuildDir = path.join(os.tmpdir(), `pages-build-test-${process.pid}-${Date.now()}`);
     fs.mkdirSync(tmpBuildDir, { recursive: true });
     fs.mkdirSync(path.join(tmpBuildDir, "dist"), { recursive: true });
-    fs.writeFileSync(path.join(tmpBuildDir, "dist", "index.html"), "<html></html>", "utf8");
+    // NOTE: no pre-existing files in dist/ — the build must create new output.
+    const buildScript = path.join(tmpBuildDir, "build.js");
     fs.writeFileSync(
-      path.join(tmpBuildDir, "package.json"),
-      '{"scripts":{"build":"echo done"}}',
+      buildScript,
+      "const fs = require('node:fs'); fs.writeFileSync('dist/index.html', '<html></html>');",
       "utf8",
     );
+    env.DEFAULT_BUILD_COMMAND = `node "${buildScript}"`;
     // Set GITHUB_OUTPUT so dist script can write build result.
     fs.writeFileSync(env.GITHUB_OUTPUT as string, "");
     try {
@@ -177,5 +182,53 @@ describe("Pages action public contract (inputs/outputs)", () => {
       fs.rmSync(tmpBuildDir, { recursive: true, force: true });
       fs.unlinkSync(env.GITHUB_OUTPUT as string);
     }
+  });
+
+  describe("action.yml step conditions", () => {
+    let actionYml: string;
+
+    beforeEach(() => {
+      actionYml = fs.readFileSync(path.join(PAGES_DIR, "action.yml"), "utf8");
+    });
+
+    it("installs JavaScript dependencies only when a JavaScript project is detected and not Vite+", () => {
+      expect(actionYml).toContain("id: install_dependencies");
+      expect(actionYml).toContain("javascript-detected == 'true'");
+      expect(actionYml).toContain("javascript-toolchain != 'vite-plus'");
+    });
+
+    it("does not install dependencies for non-JavaScript projects (Hugo/Jekyll/static)", () => {
+      // The install step is gated on javascript-detected == 'true', so a non-JS
+      // project (detected == 'false') skips installation.
+      expect(actionYml).toMatch(
+        /javascript-detected == 'true'.*javascript-toolchain != 'vite-plus'/s,
+      );
+    });
+
+    it("builds after successful Vite+ setup for Vite+ projects", () => {
+      expect(actionYml).toContain("steps.setup_vp.outcome == 'success'");
+    });
+
+    it("builds after successful dependency installation for regular JavaScript projects", () => {
+      expect(actionYml).toContain("steps.install_dependencies.outcome == 'success'");
+    });
+
+    it("builds non-JavaScript custom builds without JavaScript dependency installation", () => {
+      expect(actionYml).toContain("steps.install_dependencies.outcome == 'skipped'");
+      expect(actionYml).toContain("steps.setup_vp.outcome == 'skipped'");
+      expect(actionYml).toContain("javascript-detected == 'false'");
+      expect(actionYml).toContain("inputs.build-command != ''");
+    });
+
+    it("does not build after a failed setup step", () => {
+      // The build condition only admits 'success' (or the explicit non-JS skipped
+      // fallback); a 'failure' outcome never satisfies it.
+      const buildCondition = actionYml.match(/if: \$\{\{[\s\S]*?\}\}/m)![0];
+      expect(buildCondition).not.toContain("outcome == 'failure'");
+    });
+
+    it("preserves cancellation handling in build and install conditions", () => {
+      expect(actionYml).toContain("!cancelled()");
+    });
   });
 });
