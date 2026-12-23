@@ -15,11 +15,7 @@ import {
 import { buildProjectContexts } from "@/autofix/context-builder";
 
 import { formatExecutionPlanSummary } from "./execution-plan-summary";
-import {
-  processCandidateTools,
-  processStandaloneAdapters,
-  getOrCreateScopeCapabilities,
-} from "./scope-resolver";
+import { processCandidateTools, processStandaloneAdapters } from "./scope-resolver";
 
 type ToolRecord = { id: string; name: string; reason?: string; providerId?: string };
 
@@ -179,13 +175,11 @@ export class Planner {
         const scope = adapter.scope ?? provider.id;
         if (result.detected) {
           if (result.isEligible === false) {
-            const scopeCapabilities = getOrCreateScopeCapabilities(
-              coveredCapabilitiesByScope,
-              scope,
-            );
-            for (const cap of adapter.capabilities) {
-              scopeCapabilities.add(cap);
-            }
+            // Adapter detected but not eligible (e.g. configured without an executable or
+            // dependency). Record it as skipped with a clear reason, but do NOT claim its
+            // capabilities as covered: coverage must derive from actual executable tasks,
+            // not from adapter declarations. Otherwise a later, runnable adapter (e.g. the
+            // Vite+ default fallback) would be wrongly blocked from providing the capability.
             skippedTools.push({
               id: adapter.id,
               name: adapter.name,

@@ -111,6 +111,20 @@ describe("parseCommand", () => {
       "Unterminated quote in build command string.",
     );
   });
+
+  it("parses an executable whose path contains spaces (quoted)", () => {
+    expect(parseCommand('"C:/Program Files/nodejs/node.exe" -e "process.exit(0)"')).toEqual({
+      command: "C:/Program Files/nodejs/node.exe",
+      args: ["-e", "process.exit(0)"],
+    });
+  });
+
+  it("parses an executable whose path contains spaces (single-quoted)", () => {
+    expect(parseCommand("'/usr/local/bin/my tool' --flag")).toEqual({
+      command: "/usr/local/bin/my tool",
+      args: ["--flag"],
+    });
+  });
 });
 
 describe("resolveBuildOutputPath", () => {
@@ -236,6 +250,30 @@ describe("validateBuildOutput", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
       fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
+
+  it("validates output in a monorepo subdirectory (build root is a nested cwd)", () => {
+    const dir = tempDir();
+    const pkgDir = path.join(dir, "packages", "web");
+    fs.mkdirSync(path.join(pkgDir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, "dist", "index.html"), "<html></html>", "utf8");
+    try {
+      expect(validateBuildOutput("dist", pkgDir)).toBe("dist");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes when the output directory contains stale (pre-existing) files — non-empty is the gate", () => {
+    const dir = tempDir();
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    // Stale file from a previous build; still non-empty so validation passes.
+    fs.writeFileSync(path.join(dir, "dist", "stale-index.html"), "<html>old</html>", "utf8");
+    try {
+      expect(validateBuildOutput("dist", dir)).toBe("dist");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

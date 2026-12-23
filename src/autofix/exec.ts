@@ -134,6 +134,25 @@ import { toError } from "@/autofix/errors";
 
 const IS_WINDOWS = process.platform === "win32";
 
+/**
+ * Sends a signal to a process group (negative pid) on POSIX. Returns `true` when the signal
+ * was delivered or the group already no longer exists (ESRCH), and `false` when the signal
+ * could not be delivered for another reason (e.g. EPERM). Used to terminate a detached child's
+ * entire process group so descendants spawned by the tool are not orphaned.
+ */
+function signalProcessGroup(pid: number, signal: NodeJS.Signals): boolean {
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") {
+      // The group is already gone; treat it as delivered so the caller waits for `close`.
+      return true;
+    }
+    return false;
+  }
+}
+
 /** The first termination cause wins; later signals never override it. */
 type TerminationCause = "timeout" | "cancelled";
 
@@ -375,9 +394,11 @@ export type ControlledRunResult =
  * - Launch failures (e.g. `ENOENT`, where no process starts and no `close` fires) reject with the
  *   original error so callers keep the useful diagnostic.
  *
- * Limitation: only the direct child is terminated. If the executable spawns its own subprocesses
- * that do not die with the parent, those descendants may outlive the task. Portable, safe
- * process-tree termination is out of scope for this opt-in path.
+ * - On POSIX, the child is spawned detached (its own process group) and termination signals the
+ *   entire group, so descendant processes the tool spawns are terminated too. On Windows the
+ *   direct child is terminated only; complete descendant cleanup there would require Job Objects
+ *   or `taskkill /T`, which is intentionally not wired into this portable path. Documented
+ *   limitation: on Windows, descendants of a terminated tool may outlive the task.
  */
 export function runControlledCommand(
   displayExecutable: string,
@@ -401,6 +422,12 @@ export function runControlledCommand(
     return new Promise<ControlledRunResult>((resolveResult, reject) => {
       const controller = new AbortController();
       let child: ReturnType<typeof spawn> | undefined;
+      /**
+       * Process-group id of a detached POSIX child (== its pid). When set, termination signals
+       * the entire group so descendant processes are not orphaned. Undefined for Windows
+       * (uses the direct-child `child.kill()` path) or for non-detached/fake children.
+       */
+      let groupPid: number | undefined;
       let cause: TerminationCause | undefined;
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -441,6 +468,13 @@ export function runControlledCommand(
         }
         cause = next;
         controller.abort();
+        // POSIX: also terminate the detached child's entire process group so descendants the
+        // tool spawned are not orphaned. The direct child receives SIGTERM via the spawn signal
+        // too; the group signal is a best-effort superset. A no-op here leaves escalation as the
+        // enforcement path.
+        if (groupPid !== undefined) {
+          signalProcessGroup(groupPid, "SIGTERM");
+        }
         // Escalate to a forced kill if the process ignores the initial termination signal.
         if (killTimer === undefined) {
           killTimer = setTimeout(() => {
@@ -450,10 +484,14 @@ export function runControlledCommand(
             }
             const lockedCause = cause ?? "cancelled";
             let killed: boolean;
-            try {
-              killed = child.kill("SIGKILL");
-            } catch {
-              killed = false;
+            if (groupPid !== undefined) {
+              killed = signalProcessGroup(groupPid, "SIGKILL");
+            } else {
+              try {
+                killed = child.kill("SIGKILL");
+              } catch {
+                killed = false;
+              }
             }
             if (!killed) {
               // The forced kill could not be delivered. Do not report a clean termination: the
@@ -493,6 +531,10 @@ export function runControlledCommand(
           cwd,
           env,
           signal: controller.signal,
+          // POSIX: put the child in its own process group so termination can signal the entire
+          // tree. Windows uses the direct-child path (see terminate/escalation). Mocked or
+          // non-detached children simply report no group pid.
+          detached: !IS_WINDOWS,
           // Inherit stdout/stderr so command output streams to the runner log; ignore stdin so a
           // tool cannot block reading the parent's input.
           stdio: ["ignore", "inherit", "inherit"],
@@ -500,6 +542,9 @@ export function runControlledCommand(
           windowsVerbatimArguments: target.verbatim,
           ...(target.verbatim ? { argv0: `"${resolvedExecutable}"` } : {}),
         });
+        if (!IS_WINDOWS && typeof child.pid === "number") {
+          groupPid = child.pid;
+        }
       } catch (error) {
         fail(toError(error));
         return;

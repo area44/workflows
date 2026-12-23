@@ -27,7 +27,7 @@ Format and fix JavaScript/TypeScript and Python code. Reference: `area44/workflo
 
 ### Rust / Cargo
 
-- Runs Cargo's native dependency resolver (`cargo check`) to reconcile
+- Runs Cargo's native dependency resolver (`cargo fetch`) to reconcile
   `Cargo.lock` with the manifest for detected Rust/Cargo projects. Runs once
   per workspace (from the workspace root) or once per standalone project.
   Does not run `cargo update` or `cargo generate-lockfile`; Cargo's resolver
