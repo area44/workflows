@@ -96,7 +96,7 @@ describe("JavaScriptLanguageProvider", () => {
   describe("run lifecycle", () => {
     function mockEngine(executeResult: ExecutionResult[]): ExecutionEngine {
       return {
-        executeTasks: vi.fn().mockResolvedValue(executeResult),
+        executeTasks: vi.fn<() => Promise<ExecutionResult[]>>().mockResolvedValue(executeResult),
         getSignal: () => undefined,
       } as unknown as ExecutionEngine;
     }
@@ -166,7 +166,8 @@ describe("JavaScriptLanguageProvider", () => {
       const errors = await provider.run(ctx, [], engine);
       expect(errors).toHaveLength(0);
       // executeTasks should not be called
-      expect(engine.executeTasks).not.toHaveBeenCalled();
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(vi.mocked(engine.executeTasks)).not.toHaveBeenCalled();
     });
 
     it("executes resolved tasks and returns execution errors", async () => {
@@ -176,7 +177,8 @@ describe("JavaScriptLanguageProvider", () => {
       const execError = new Error("Task failed");
       const engine = mockEngine([{ task, exitCode: 1, error: execError }]);
       const errors = await provider.run(ctx, [task], engine);
-      expect(engine.executeTasks).toHaveBeenCalledTimes(1);
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(vi.mocked(engine.executeTasks)).toHaveBeenCalledTimes(1);
       expect(errors).toHaveLength(1);
       // collectErrors returns the error as-is; formatFailureMessage is applied by the engine
       // but our mock engine returns pre-formatted errors. Just verify error exists.

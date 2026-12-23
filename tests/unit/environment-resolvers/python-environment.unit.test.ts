@@ -167,14 +167,14 @@ describe("resolvePythonEnvironment — installCommands validation", () => {
     try {
       const env = resolvePythonEnvironment();
       // pip install commands must each be { executable: string, args: string[] }
-      if (env.packageManager) {
-        for (const cmd of env.packageManager.installCommands) {
-          expect(typeof cmd.executable).toBe("string");
-          expect(cmd.executable.trim().length).toBeGreaterThan(0);
-          expect(Array.isArray(cmd.args)).toBe(true);
-          for (const arg of cmd.args) {
-            expect(typeof arg).toBe("string");
-          }
+      expect(env.packageManager).not.toBeNull();
+      const pm = env.packageManager!;
+      for (const cmd of pm.installCommands) {
+        expect(typeof cmd.executable).toBe("string");
+        expect(cmd.executable.trim().length).toBeGreaterThan(0);
+        expect(Array.isArray(cmd.args)).toBe(true);
+        for (const arg of cmd.args) {
+          expect(typeof arg).toBe("string");
         }
       }
     } finally {

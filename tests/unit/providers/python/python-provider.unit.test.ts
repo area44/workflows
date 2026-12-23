@@ -96,7 +96,7 @@ describe("PythonLanguageProvider", () => {
   describe("run lifecycle", () => {
     function mockEngine(executeResult: ExecutionResult[]): ExecutionEngine {
       return {
-        executeTasks: vi.fn().mockResolvedValue(executeResult),
+        executeTasks: vi.fn<() => Promise<ExecutionResult[]>>().mockResolvedValue(executeResult),
         getSignal: () => undefined,
       } as unknown as ExecutionEngine;
     }
@@ -176,7 +176,8 @@ describe("PythonLanguageProvider", () => {
         const errors = await provider.run(ctx, [mockTask()], engine);
         expect(errors).toHaveLength(1);
         expect(errors[0].message).toBe("Ruff setup failed.");
-        expect(engine.executeTasks).not.toHaveBeenCalled();
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        expect(vi.mocked(engine.executeTasks)).not.toHaveBeenCalled();
       } finally {
         delete process.env.RUFF_SETUP_OUTCOME;
       }
@@ -202,7 +203,8 @@ describe("PythonLanguageProvider", () => {
         // Should have dependency error and NOT execute Ruff tasks
         expect(errors.length).toBeGreaterThan(0);
         expect(errors[0].message).toContain("uv");
-        expect(engine.executeTasks).not.toHaveBeenCalled();
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        expect(vi.mocked(engine.executeTasks)).not.toHaveBeenCalled();
       } finally {
         whichSpy.mockRestore();
         delete process.env.PYTHON_SETUP_OUTCOME;
@@ -216,7 +218,8 @@ describe("PythonLanguageProvider", () => {
       const errors = await provider.run(ctx, [mockTask()], engine);
       // No source code -> no Ruff execution
       expect(errors).toHaveLength(0);
-      expect(engine.executeTasks).not.toHaveBeenCalled();
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(vi.mocked(engine.executeTasks)).not.toHaveBeenCalled();
     });
 
     it("executes Ruff tasks and returns execution errors when source exists and setup succeeds", async () => {
@@ -229,7 +232,8 @@ describe("PythonLanguageProvider", () => {
       process.env.RUFF_SETUP_OUTCOME = "success";
       try {
         const errors = await provider.run(ctx, [task], engine);
-        expect(engine.executeTasks).toHaveBeenCalledTimes(1);
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        expect(vi.mocked(engine.executeTasks)).toHaveBeenCalledTimes(1);
         expect(errors).toHaveLength(1);
         expect(errors[0]).toBeInstanceOf(Error);
       } finally {

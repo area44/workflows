@@ -79,7 +79,7 @@ describe("RustLanguageProvider", () => {
   describe("run lifecycle", () => {
     function mockEngine(executeResult: ExecutionResult[]): ExecutionEngine {
       return {
-        executeTasks: vi.fn().mockResolvedValue(executeResult),
+        executeTasks: vi.fn<() => Promise<ExecutionResult[]>>().mockResolvedValue(executeResult),
         getSignal: () => undefined,
       } as unknown as ExecutionEngine;
     }
@@ -125,7 +125,8 @@ describe("RustLanguageProvider", () => {
         const errors = await provider.run(ctx, [mockTask()], engine);
         expect(errors).toHaveLength(1);
         expect(errors[0].message).toBe("Rust toolchain setup failed.");
-        expect(engine.executeTasks).not.toHaveBeenCalled();
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        expect(vi.mocked(engine.executeTasks)).not.toHaveBeenCalled();
       } finally {
         delete process.env.RUST_SETUP_OUTCOME;
       }
@@ -137,7 +138,8 @@ describe("RustLanguageProvider", () => {
       const engine = mockEngine([]);
       const errors = await provider.run(ctx, [], engine);
       expect(errors).toHaveLength(0);
-      expect(engine.executeTasks).not.toHaveBeenCalled();
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(vi.mocked(engine.executeTasks)).not.toHaveBeenCalled();
     });
 
     it("executes Rust pipeline tasks and returns execution errors", async () => {
@@ -147,7 +149,8 @@ describe("RustLanguageProvider", () => {
       const execError = new Error("cargo fetch failed");
       const engine = mockEngine([{ task, exitCode: 1, error: execError }]);
       const errors = await provider.run(ctx, [task], engine);
-      expect(engine.executeTasks).toHaveBeenCalledTimes(1);
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(vi.mocked(engine.executeTasks)).toHaveBeenCalledTimes(1);
       expect(errors).toHaveLength(1);
       expect(errors[0]).toBeInstanceOf(Error);
     });
@@ -166,8 +169,10 @@ describe("RustLanguageProvider", () => {
         mockTask({ id: "clippy", toolId: "clippy" }),
       ];
       const errors = await provider.run(ctx, tasks, engine);
-      expect(engine.executeTasks).toHaveBeenCalledTimes(1);
-      expect(engine.executeTasks).toHaveBeenCalledWith(tasks);
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(vi.mocked(engine.executeTasks)).toHaveBeenCalledTimes(1);
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(vi.mocked(engine.executeTasks)).toHaveBeenCalledWith(tasks);
       expect(errors).toHaveLength(0);
     });
   });

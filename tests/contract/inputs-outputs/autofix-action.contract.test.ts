@@ -105,7 +105,9 @@ describe("Autofix action public contract (inputs/outputs)", () => {
     fs.writeFileSync(path.join(dir, "package.json"), "{ not valid json }\n", "utf8");
     const env = envForAutofixTest();
     const { execSync } = await import("node:child_process");
-    expect(() => execSync(`node "${DIST_AUTOFIX}"`, { cwd: dir, env, stdio: "pipe" })).toThrow();
+    expect(() => execSync(`node "${DIST_AUTOFIX}"`, { cwd: dir, env, stdio: "pipe" })).toThrow(
+      /.*/,
+    );
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });

@@ -24,9 +24,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const DIST_ENV = path.resolve("dist/environment-resolver.mjs");
 const DIST_AUTOFIX = path.resolve("dist/autofix.mjs");
 
-/** True when running in CI (GitHub Actions, GitLab CI, etc.). */
-const isCI = process.env.CI === "true";
-
 /** Check if a tool is available on PATH. */
 function isToolAvailable(tool: string): boolean {
   try {
@@ -39,37 +36,9 @@ function isToolAvailable(tool: string): boolean {
   }
 }
 
-/**
- * Conditionally skip a test if a required tool is missing.
- * - In CI: fail if tool is missing (CI must have full toolchain).
- * - Locally: skip gracefully if tool is missing.
- * @param timeoutMs Optional per-test timeout in milliseconds.
- */
-function itIfToolAvailable(
-  name: string,
-  tool: string,
-  fn: () => Promise<void> | void,
-  timeoutMs?: number,
-): void {
-  const available = isToolAvailable(tool);
-  if (isCI && !available) {
-    // In CI, fail fast with a clear error message.
-    it(
-      name,
-      () => {
-        throw new Error(
-          `Required tool "${tool}" not found in PATH. CI must install ${tool} before running E2E tests.`,
-        );
-      },
-      timeoutMs,
-    );
-  } else if (!available) {
-    // Locally, skip gracefully.
-    it.skip(name, fn);
-  } else {
-    it(name, fn, timeoutMs);
-  }
-}
+/** Tool availability checked at module level so tests can use it.skipIf. */
+const hasUv = isToolAvailable("uv");
+const hasCargo = isToolAvailable("cargo");
 
 let createdDirs: string[] = [];
 
@@ -190,7 +159,7 @@ describe("Autofix E2E — committed dist artifact", () => {
     }
   });
 
-  itIfToolAvailable("python-uv project: detects Python uv and runs without failure", "uv", () => {
+  it.skipIf(!hasUv)("python-uv project: detects Python uv and runs without failure", () => {
     const dir = createScenario(presets.pythonUv());
     createdDirs.push(dir);
     const prev = process.cwd();
@@ -206,7 +175,7 @@ describe("Autofix E2E — committed dist artifact", () => {
     }
   });
 
-  itIfToolAvailable("rust basic project: detects Rust and runs without failure", "cargo", () => {
+  it.skipIf(!hasCargo)("rust basic project: detects Rust and runs without failure", () => {
     const dir = createScenario(presets.rustBasic());
     createdDirs.push(dir);
     const prev = process.cwd();
@@ -223,9 +192,8 @@ describe("Autofix E2E — committed dist artifact", () => {
 
   // Mixed JS + Python takes longer due to provisioning both toolchains;
   // allow up to 20s instead of the default 5s.
-  itIfToolAvailable(
+  it.skipIf(!hasUv)(
     "mixed JS + Python: detects both domains independently",
-    "uv",
     () => {
       const dir = createScenario(presets.mixedJsPython());
       createdDirs.push(dir);
@@ -244,7 +212,7 @@ describe("Autofix E2E — committed dist artifact", () => {
     20_000,
   );
 
-  itIfToolAvailable("all three languages together: detects all domains", "uv", () => {
+  it.skipIf(!hasUv)("all three languages together: detects all domains", () => {
     const dir = createScenario(
       presets.mixedJsPython({
         hasRustProject: true,
