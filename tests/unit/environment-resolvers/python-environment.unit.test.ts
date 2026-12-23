@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { resolvePythonEnvironment } from "@/python-env";
+import { resolvePythonEnvironment, validateInstallCommands } from "@/python-env";
 
 let originalCwd: string;
 let tempDirs: string[] = [];
@@ -149,12 +149,59 @@ describe("resolvePythonEnvironment — fail-closed validation", () => {
   });
 });
 
+describe("validateInstallCommands", () => {
+  it("throws when installCommands is not an array", () => {
+    expect(() => validateInstallCommands(null)).toThrow(
+      'Invalid Python environment: "pmInfo.installCommands" must be an array',
+    );
+    expect(() => validateInstallCommands("not-an-array")).toThrow(
+      'Invalid Python environment: "pmInfo.installCommands" must be an array',
+    );
+    expect(() => validateInstallCommands(42)).toThrow(
+      'Invalid Python environment: "pmInfo.installCommands" must be an array',
+    );
+    expect(() => validateInstallCommands({})).toThrow(
+      'Invalid Python environment: "pmInfo.installCommands" must be an array',
+    );
+  });
+
+  it("throws when an install command is missing executable", () => {
+    expect(() => validateInstallCommands([{ args: [] }])).toThrow(
+      'Invalid Python environment: malformed "installCommands" item',
+    );
+  });
+
+  it("throws when an install command has empty executable", () => {
+    expect(() => validateInstallCommands([{ executable: "", args: [] }])).toThrow(
+      'Invalid Python environment: malformed "installCommands" item',
+    );
+    expect(() => validateInstallCommands([{ executable: "   ", args: [] }])).toThrow(
+      'Invalid Python environment: malformed "installCommands" item',
+    );
+  });
+
+  it("throws when install command args is not an array", () => {
+    expect(() => validateInstallCommands([{ executable: "uv", args: "not-an-array" }])).toThrow(
+      'Invalid Python environment: malformed "installCommands" item',
+    );
+    expect(() => validateInstallCommands([{ executable: "uv", args: 42 }])).toThrow(
+      'Invalid Python environment: malformed "installCommands" item',
+    );
+  });
+
+  it("throws when install command args contains non-string", () => {
+    expect(() => validateInstallCommands([{ executable: "uv", args: ["sync", 42] }])).toThrow(
+      'Invalid Python environment: malformed "installCommands" item',
+    );
+  });
+
+  it("accepts a valid install command", () => {
+    expect(() => validateInstallCommands([{ executable: "uv", args: ["sync"] }])).not.toThrow();
+  });
+});
+
 describe("resolvePythonEnvironment — installCommands validation", () => {
-  it("rejects installCommands that is not an array", () => {
-    // validateInstallCommands is exercised via resolvePythonEnvironment's
-    // pmInfo validation; construct a malformed pmInfo through the detector path
-    // by creating a project whose detected installCommands are malformed.
-    // The contract is that malformed install commands throw during validation.
+  it("returns install commands with valid structure from a real project", () => {
     const dir = tempDir();
     writeFile(
       dir,
@@ -169,6 +216,7 @@ describe("resolvePythonEnvironment — installCommands validation", () => {
       // pip install commands must each be { executable: string, args: string[] }
       expect(env.packageManager).not.toBeNull();
       const pm = env.packageManager!;
+      expect(pm.installCommands.length).toBeGreaterThan(0);
       for (const cmd of pm.installCommands) {
         expect(typeof cmd.executable).toBe("string");
         expect(cmd.executable.trim().length).toBeGreaterThan(0);

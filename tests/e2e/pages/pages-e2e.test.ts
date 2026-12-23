@@ -101,13 +101,19 @@ describe("Pages E2E — committed dist artifacts", () => {
     const prev = process.cwd();
     process.chdir(dir);
     try {
+      // Write a build script that creates the dist output artifact.
+      fs.writeFileSync(
+        path.join(dir, "build.js"),
+        "import fs from 'node:fs'; fs.mkdirSync('dist',{recursive:true}); fs.writeFileSync('dist/index.html','<html>built</html>');",
+        "utf8",
+      );
       const env = setEnv({
         PACKAGE_MANAGER: "npm",
-        BUILD_COMMAND: "node -e process.exit(0)",
+        BUILD_COMMAND: "node build.js",
         BUILD_PATH: "dist",
       });
-      fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
-      fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html></html>", "utf8");
+      // Ensure dist does not exist before build so we can verify the build creates it.
+      fs.rmSync(path.join(dir, "dist"), { recursive: true, force: true });
       const outFile = env.GITHUB_OUTPUT as string;
       fs.writeFileSync(outFile, "");
       execSync(`node "${DIST_ENV}"`, { cwd: dir, env, encoding: "utf8" });
@@ -116,7 +122,6 @@ describe("Pages E2E — committed dist artifacts", () => {
       expect(envOut["javascript-runtime"]).toBe("node");
       expect(envOut["javascript-package-manager"]).toBe("npm");
 
-      // execSync returns stdout, not exit code; wrap in try/catch to assert success.
       try {
         execSync(`node "${DIST_BUILD_CMD}"`, {
           cwd: dir,
@@ -128,6 +133,9 @@ describe("Pages E2E — committed dist artifacts", () => {
       }
       const buildOut = readOutput(outFile);
       expect(buildOut["path"]).toBe("dist");
+      // Verify the build actually created the output artifact.
+      const builtHtml = fs.readFileSync(path.join(dir, "dist", "index.html"), "utf8");
+      expect(builtHtml).toContain("built");
     } finally {
       process.chdir(prev);
     }

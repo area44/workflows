@@ -171,7 +171,8 @@ describe("Pages action public contract (inputs/outputs)", () => {
         stdio: "pipe",
         encoding: "utf8",
       });
-      expect(true).toBe(true);
+      const buildOutput = readOutputFile(env.GITHUB_OUTPUT as string);
+      expect(buildOutput.get("path")?.trim()).toBe("dist");
     } finally {
       fs.rmSync(tmpBuildDir, { recursive: true, force: true });
       fs.unlinkSync(env.GITHUB_OUTPUT as string);
