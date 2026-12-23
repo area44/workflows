@@ -147,11 +147,40 @@ function tokenizeExpression(expression: string): Token[] {
   return tokens;
 }
 
+type Scalar = boolean | string;
+
+/**
+ * GitHub Actions truthiness for the supported scalars: booleans as-is; non-empty strings
+ * are true and the empty string is false (numeric literals are unsupported and throw).
+ */
+function toBooleanValue(value: Scalar): boolean {
+  return typeof value === "boolean" ? value : value.length > 0;
+}
+
+/**
+ * GitHub Actions loose equality for the supported scalar types: string/string comparisons
+ * are case-insensitive, and booleans compare case-insensitively against "true"/"false".
+ * Numeric literals are outside the supported subset and throw in the parser, so numeric
+ * coercion is not guessed here.
+ */
+function looseEqual(left: Scalar, right: Scalar): boolean {
+  if (typeof left === "boolean") {
+    return typeof right === "boolean" ? left === right : left === (right.toLowerCase() === "true");
+  }
+  if (typeof right === "boolean") return right === (left.toLowerCase() === "true");
+  return left.toLowerCase() === right.toLowerCase();
+}
+
 /**
  * Minimal evaluator for the GitHub Actions expression subset used by pages/action.yml.
  * Supports boolean logic, comparisons, step outcomes/outputs, inputs, and the
- * `cancelled()`/`success()` functions. Anything outside that subset throws rather than
- * being guessed, so a future condition using unsupported syntax fails the test.
+ * `cancelled()`/`success()` functions. Equality uses GitHub Actions loose-equality
+ * semantics for the supported scalars: strings compare case-insensitively and booleans
+ * compare with "true"/"false" strings. Anything outside that subset — numeric literals,
+ * relational operators, ternary, and other functions — throws rather than being guessed,
+ * so a future condition using unsupported syntax fails the test instead of silently
+ * diverging from GitHub Actions. The real composite action delegates evaluation to
+ * GitHub Actions natively; this evaluator is test-only.
  */
 class GhaExpressionEvaluator {
   private readonly tokens: Token[];
@@ -214,20 +243,19 @@ class GhaExpressionEvaluator {
   }
 
   /**
-   * Equality (`==` / `!=`). This matches Actions precedence: `!` binds tighter than
-   * comparisons and `&&` tighter than `||`, so `!a == b` parses as `(!a) == b`.
-   * Relational operators (`<`, `>`, `<=`, `>=`) are intentionally unsupported (the action
-   * file does not use them); they surface as tokenizer errors.
+   * Equality (`==` / `!=`) with GitHub Actions loose-equality semantics for the supported
+   * scalars (case-insensitive strings, boolean/string coercion). This matches Actions
+   * precedence: `!` binds tighter than comparisons and `&&` tighter than `||, so
+   * `!a == b` parses as `(!a) == b`. Relational operators (`<`, `>`, `<=`, `>=`) and
+   * numeric literals are intentionally unsupported (the action file does not use them);
+   * they surface as tokenizer/parser errors instead of guessing.
    */
   private parseEquality(): boolean {
-    let value: boolean | string = this.parseRelationship();
+    let value: Scalar = this.parseRelationship();
     while (this.peek() === "==" || this.peek() === "!=") {
       const operator = this.next();
       const right = this.parseRelationship();
-      if (typeof value !== typeof right) {
-        throw new Error(`Cannot compare ${typeof value} with ${typeof right} in expression`);
-      }
-      const equal = value === right;
+      const equal = looseEqual(value, right);
       value = operator === "==" ? equal : !equal;
     }
     if (typeof value !== "boolean") {
@@ -236,20 +264,16 @@ class GhaExpressionEvaluator {
     return value;
   }
 
-  private parseRelationship(): boolean | string {
+  private parseRelationship(): Scalar {
     // Relational operators are outside the supported subset; operands still parse here so an
     // unsupported operator surfaces as a clear tokenizer/primary error.
     return this.parseUnary();
   }
 
-  private parseUnary(): boolean | string {
+  private parseUnary(): Scalar {
     if (this.peek() === "!") {
       this.next();
-      const value = this.parseUnary();
-      if (typeof value !== "boolean") {
-        throw new Error(`Expected a boolean operand for '!' but got '${String(value)}'`);
-      }
-      return !value;
+      return !toBooleanValue(this.parseUnary());
     }
     return this.parsePrimary();
   }
@@ -691,13 +715,29 @@ describe("GhaExpressionEvaluator semantics", () => {
     );
   });
 
-  it("compares strings exactly (case-sensitive)", () => {
+  it("compares strings case-insensitively, like GitHub Actions", () => {
     expect(
       GhaExpressionEvaluator.evaluate(setToolchainContext, "inputs.toolchain == 'Vite-Plus'"),
     ).toBe(true);
     expect(
       GhaExpressionEvaluator.evaluate(setToolchainContext, "inputs.toolchain == 'vite-plus'"),
+    ).toBe(true);
+    expect(
+      GhaExpressionEvaluator.evaluate(setToolchainContext, "inputs.toolchain != 'VITE-PLUS'"),
     ).toBe(false);
+  });
+
+  it("coerces booleans and strings with loose equality, like Actions", () => {
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "success() == 'true'")).toBe(true);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "success() != 'TRUE'")).toBe(false);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "cancelled() == 'false'")).toBe(true);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "cancelled() == false")).toBe(true);
+  });
+
+  it("rejects numeric literals instead of guessing numeric coercion", () => {
+    expect(() => GhaExpressionEvaluator.evaluate(emptyContext, "inputs.x == 1")).toThrow(
+      /Unsupported token/,
+    );
   });
 
   it("rejects syntax outside the supported subset instead of guessing", () => {

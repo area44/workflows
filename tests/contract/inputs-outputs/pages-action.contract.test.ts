@@ -148,8 +148,8 @@ describe("Pages action public contract (inputs/outputs)", () => {
       PACKAGE_MANAGER: "npm",
       BUILD_PATH: "dist",
       BUILD_COMMAND: "",
-      // The default build must produce new output; otherwise stale-artifact protection
-      // (build succeeded but no new output) would correctly fail the step.
+      // The build must produce output in the cleaned output directory; otherwise the
+      // clean-build gate fails the task.
       DEFAULT_BUILD_COMMAND: "",
     });
     const { execSync } = await import("node:child_process");

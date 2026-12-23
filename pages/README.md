@@ -13,6 +13,8 @@ Build a static site and upload the GitHub Pages artifact. Reference: `area44/wor
    - else `<package-manager> run build`.
 5. **Validate & upload** — fails if the output directory (`path`) is missing, empty, or not a directory; otherwise uploads it with `actions/upload-pages-artifact`.
 
+The build runs against a clean output directory: any previous output is moved aside and restored if the build fails or produces nothing, so deterministic rebuilds with byte-identical output are accepted while stale or partial output is never deployed.
+
 ## Inputs
 
 | Name            | Description                               | Default                                                             |

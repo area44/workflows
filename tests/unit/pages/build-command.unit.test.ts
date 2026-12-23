@@ -344,18 +344,22 @@ describe("runBuildCommand", () => {
     }
   });
 
-  it("fails closed when the build succeeds but produces no new output (stale artifact protection)", async () => {
+  it("fails closed when the build produces no output and restores the previous output", async () => {
     process.env.PACKAGE_MANAGER = "npm";
     process.env.BUILD_COMMAND = "node -e process.exit(0)";
     const dir = tempDir();
     fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
-    // Pre-existing stale output from a previous build.
+    // Pre-existing output from a previous build; it must be restored, not left deleted.
     fs.writeFileSync(path.join(dir, "dist", "stale-index.html"), "<html>old</html>", "utf8");
     const prev = process.cwd();
     process.chdir(dir);
     try {
       const code = await runBuildCommand({ exitOnFailure: false });
       expect(code).not.toBe(0);
+      expect(fs.readdirSync(path.join(dir, "dist"))).toEqual(["stale-index.html"]);
+      expect(fs.readFileSync(path.join(dir, "dist/stale-index.html"), "utf8")).toBe(
+        "<html>old</html>",
+      );
     } finally {
       process.chdir(prev);
       fs.rmSync(dir, { recursive: true, force: true });
@@ -367,14 +371,15 @@ describe("runBuildCommand", () => {
     process.env.BUILD_COMMAND = "node -e process.exit(2)";
     const dir = tempDir();
     fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
-    // Old output exists but must not be redeployed after a failed build.
+    // Old output exists; after the failed build it is restored (the action still fails,
+    // so it is not deployed).
     fs.writeFileSync(path.join(dir, "dist", "stale-index.html"), "<html>old</html>", "utf8");
     const prev = process.cwd();
     process.chdir(dir);
     try {
       const code = await runBuildCommand({ exitOnFailure: false });
       expect(code).toBe(2);
-      // validateBuildOutput should never be reached; output dir still contains only the old file.
+      // validateBuildOutput is never reached; the previous output is restored in place.
       expect(fs.readdirSync(path.join(dir, "dist"))).toEqual(["stale-index.html"]);
     } finally {
       process.chdir(prev);
@@ -404,41 +409,43 @@ describe("runBuildCommand", () => {
     }
   });
 
-  it("fails closed when the build only touches a file (metadata-only change, no content change)", async () => {
+  it("passes twice in a row when a deterministic rebuild recreates identical output", async () => {
     process.env.PACKAGE_MANAGER = "npm";
     const dir = tempDir();
     const buildScript = path.join(dir, "build.js");
-    // `touch`-equivalent: bumps mtime but leaves the content bytes untouched. A snapshot
-    // based on mtime/size alone would see a change and treat this as new output.
+    // Deterministic content: the second build produces byte-identical output to the first,
+    // which a before/after content-hash comparison would incorrectly treat as "no new output".
     fs.writeFileSync(
       buildScript,
-      "const fs = require('node:fs'); const now = new Date(); fs.utimesSync('dist/index.html', now, now);",
+      "const fs = require('node:fs'); fs.mkdirSync('dist/assets', { recursive: true }); fs.writeFileSync('dist/index.html', '<html>deterministic</html>'); fs.writeFileSync('dist/assets/app.js', 'console.log(1);');",
       "utf8",
     );
     process.env.BUILD_COMMAND = `node "${buildScript}"`;
-    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html>same</html>", "utf8");
     const prev = process.cwd();
     process.chdir(dir);
     try {
-      const code = await runBuildCommand({ exitOnFailure: false });
-      // Content unchanged -> must be treated as stale, NOT a successful build.
-      expect(code).not.toBe(0);
+      expect(await runBuildCommand({ exitOnFailure: false })).toBe(0);
+      expect(await runBuildCommand({ exitOnFailure: false })).toBe(0);
+      expect(fs.readFileSync(path.join(dir, "dist/index.html"), "utf8")).toBe(
+        "<html>deterministic</html>",
+      );
+      // The moved-aside previous output is cleaned up after success.
+      expect(fs.readdirSync(dir).sort()).toEqual(["build.js", "dist"]);
     } finally {
       process.chdir(prev);
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("passes when the build updates a file inside a subdirectory (nested assets)", async () => {
+  it("passes when the build regenerates nested assets in a clean output directory", async () => {
     process.env.PACKAGE_MANAGER = "npm";
     const dir = tempDir();
     const buildScript = path.join(dir, "build.js");
-    // Only updates a nested asset; root index.html content is unchanged. A flat,
-    // non-recursive snapshot would miss this and wrongly reject the build.
+    // Rewrites a nested asset with new content and recreates the main entry point. The build
+    // runs against a cleaned output directory, so all files are regenerated from scratch.
     fs.writeFileSync(
       buildScript,
-      "const fs = require('node:fs'); fs.writeFileSync('dist/assets/app.js', 'console.log(2);', 'utf8');",
+      "const fs = require('node:fs'); fs.mkdirSync('dist/assets', { recursive: true }); fs.writeFileSync('dist/index.html', '<html>same</html>', 'utf8'); fs.writeFileSync('dist/assets/app.js', 'console.log(2);', 'utf8');",
       "utf8",
     );
     process.env.BUILD_COMMAND = `node "${buildScript}"`;
@@ -450,31 +457,6 @@ describe("runBuildCommand", () => {
     try {
       const code = await runBuildCommand({ exitOnFailure: false });
       expect(code).toBe(0);
-    } finally {
-      process.chdir(prev);
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("fails closed when the build updates a nested file but restores identical content", async () => {
-    process.env.PACKAGE_MANAGER = "npm";
-    const dir = tempDir();
-    const buildScript = path.join(dir, "build.js");
-    // Rewrites nested asset with IDENTICAL content (metadata-only change).
-    fs.writeFileSync(
-      buildScript,
-      "const fs = require('node:fs'); fs.mkdirSync('dist/assets', { recursive: true }); fs.writeFileSync('dist/assets/app.js', 'console.log(1);', 'utf8');",
-      "utf8",
-    );
-    process.env.BUILD_COMMAND = `node "${buildScript}"`;
-    fs.mkdirSync(path.join(dir, "dist", "assets"), { recursive: true });
-    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html>same</html>", "utf8");
-    fs.writeFileSync(path.join(dir, "dist", "assets", "app.js"), "console.log(1);", "utf8");
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const code = await runBuildCommand({ exitOnFailure: false });
-      expect(code).not.toBe(0);
     } finally {
       process.chdir(prev);
       fs.rmSync(dir, { recursive: true, force: true });
@@ -607,6 +589,9 @@ function blockingFileSystem(blocked: BlockingPaths): OutputDirFileSystem {
       return fs.readFileSync(file);
     },
     stat: (file) => fs.statSync(file),
+    rename: (oldPath, newPath) => fs.renameSync(oldPath, newPath),
+    remove: (filePath) => fs.rmSync(filePath, { recursive: true, force: true }),
+    mkdir: (dir) => fs.mkdirSync(dir, { recursive: true }),
   };
 }
 
