@@ -231,7 +231,19 @@ export function validateBuildOutput(
 }
 
 function isPathWithinDirectory(child: string, parent: string): boolean {
-  const relative = path.relative(parent, child);
+  const canonicalParent = fs.realpathSync(parent);
+
+  // Try to resolve the canonical path of child. If it doesn't exist yet,
+  // fall back to a lexical check (no symlink can exist on a nonexistent path).
+  let canonicalChild: string;
+  try {
+    canonicalChild = fs.realpathSync(child);
+  } catch {
+    const relative = path.relative(canonicalParent, child);
+    return !relative.startsWith("..") && !path.isAbsolute(relative);
+  }
+
+  const relative = path.relative(canonicalParent, canonicalChild);
   return !relative.startsWith("..") && !path.isAbsolute(relative);
 }
 

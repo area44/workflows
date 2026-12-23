@@ -200,6 +200,44 @@ describe("validateBuildOutput", () => {
       fs.rmSync(sharedDir, { recursive: true, force: true });
     }
   });
+
+  it("fails closed when a symlink inside project points outside root", () => {
+    const dir = tempDir();
+    // Create a real dist inside the project so it passes other checks.
+    fs.mkdirSync(path.join(dir, "dist"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "dist", "index.html"), "<html></html>", "utf8");
+
+    // Check if symlinks are supported in this environment.
+    let symlinkSupported = false;
+    try {
+      const linkTarget = fs.mkdtempSync(path.join(os.tmpdir(), "symlink-target-"));
+      const linkPath = path.join(dir, "external-link");
+      fs.symlinkSync(linkTarget, linkPath, "dir");
+      symlinkSupported = true;
+      fs.rmSync(linkTarget, { recursive: true, force: true });
+      fs.rmSync(linkPath, { recursive: true, force: true });
+    } catch {
+      // Symlinks not supported (e.g., Windows without developer mode).
+    }
+
+    if (!symlinkSupported) {
+      // Cannot test symlink traversal without symlink support.
+      return;
+    }
+
+    // Create a symlink inside project that points outside root.
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "outside-root-"));
+    fs.writeFileSync(path.join(outsideDir, "file.txt"), "escape", "utf8");
+    const symlinkPath = path.join(dir, "dist-link");
+    fs.symlinkSync(outsideDir, symlinkPath, "dir");
+
+    try {
+      expect(() => validateBuildOutput("dist-link", dir)).toThrow("escapes project root");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(outsideDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("runBuildCommand", () => {
