@@ -19,72 +19,101 @@ export interface ParsedCommand {
  * changes (e.g. `touch`), so content hash is the primary signal.
  */
 export interface OutputDirEntry {
-  /** SHA-256 hex of the file content (empty when the file could not be read). */
+  /** SHA-256 hex of the file content. */
   contentHash: string;
   /** Byte size, kept as a cheap pre-check but not sufficient on its own. */
   size: number;
 }
 
-/** Reads a file and returns a SHA-256 hex digest of its bytes. */
-function hashFileContent(fullPath: string): string {
-  try {
-    const content = fs.readFileSync(fullPath);
-    return crypto.createHash("sha256").update(content).digest("hex");
-  } catch {
-    // Unreadable file: record an empty hash so it is distinguishable and re-detected.
-    return "";
-  }
+/** Filesystem operations used to snapshot the output directory; injectable for tests. */
+export interface OutputDirFileSystem {
+  readdir(dir: string): fs.Dirent[];
+  readFile(filePath: string): Buffer;
+  stat(filePath: string): fs.Stats;
+}
+
+const realOutputDirFileSystem: OutputDirFileSystem = {
+  readdir: (dir) => fs.readdirSync(dir, { withFileTypes: true }),
+  readFile: (filePath) => fs.readFileSync(filePath),
+  stat: (filePath) => fs.statSync(filePath),
+};
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
  * Recursively snapshots every regular file under the output directory, keyed by its path
- * relative to the output root (forward-slash separated). Returns an empty map when the
- * directory does not exist. Directories and symlinks are traversed/skipped as follows:
- * subdirectories are recursed; symlinks are skipped (not build content). The directory
- * itself is never deleted or modified by this function.
+ * relative to the output root (forward-slash separated), with a SHA-256 content hash.
+ *
+ * Returns an empty map only when the output directory does not exist (ENOENT). Any other
+ * problem — an unreadable directory or file, or a path that exists but is not a directory —
+ * throws, so callers fail closed instead of treating an incomplete snapshot as "no change".
+ * Symlinks are skipped (not build content we deploy); the directory itself is never deleted
+ * or modified.
  */
 export function captureOutputDirState(
   outputPath: string,
   cwd: string = process.cwd(),
+  fileSystem: OutputDirFileSystem = realOutputDirFileSystem,
 ): Map<string, OutputDirEntry> {
   const targetDir = path.resolve(cwd, outputPath);
   const state = new Map<string, OutputDirEntry>();
+
+  let targetStat: fs.Stats;
   try {
-    if (!fs.existsSync(targetDir)) {
+    targetStat = fileSystem.stat(targetDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return state;
     }
-    const stat = fs.statSync(targetDir);
-    if (!stat.isDirectory()) {
-      return state;
+    throw new Error(
+      `Unable to inspect build output directory '${outputPath}': ${errorMessage(error)}`,
+    );
+  }
+  if (!targetStat.isDirectory()) {
+    throw new Error(`Build output path '${outputPath}' exists but is not a directory.`);
+  }
+
+  const errors: string[] = [];
+  const walk = (dir: string, relPrefix: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fileSystem.readdir(dir);
+    } catch (error) {
+      errors.push(`cannot list '${relPrefix || "."}': ${errorMessage(error)}`);
+      return;
     }
-    const walk = (dir: string, relPrefix: string): void => {
-      let entries: fs.Dirent[];
-      try {
-        entries = fs.readdirSync(dir, { withFileTypes: true });
-      } catch {
-        return;
-      }
-      for (const entry of entries) {
-        const full = path.join(dir, entry.name);
-        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-        if (entry.isDirectory()) {
-          walk(full, rel);
-        } else if (entry.isFile()) {
-          try {
-            const fileStat = fs.statSync(full);
-            state.set(rel, { contentHash: hashFileContent(full), size: fileStat.size });
-          } catch {
-            state.set(rel, { contentHash: "", size: 0 });
-          }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        walk(full, rel);
+      } else if (entry.isFile()) {
+        try {
+          const fileStat = fileSystem.stat(full);
+          state.set(rel, { contentHash: hashFileContent(fileSystem, full), size: fileStat.size });
+        } catch (error) {
+          errors.push(`cannot read '${rel}': ${errorMessage(error)}`);
         }
-        // Symlinks are intentionally skipped (not build content we deploy).
       }
-    };
-    walk(targetDir, "");
-  } catch {
-    // Directory inaccessible: treat as empty state.
+      // Symlinks are intentionally skipped (not build content we deploy).
+    }
+  };
+  walk(targetDir, "");
+
+  if (errors.length > 0) {
+    throw new Error(
+      `Unable to fully inspect build output directory '${outputPath}': ${errors.join("; ")}`,
+    );
   }
   return state;
+}
+
+/** Reads a file and returns a SHA-256 hex digest of its bytes. Throws on read failure. */
+function hashFileContent(fileSystem: OutputDirFileSystem, fullPath: string): string {
+  const content = fileSystem.readFile(fullPath);
+  return crypto.createHash("sha256").update(content).digest("hex");
 }
 
 /**
@@ -374,6 +403,13 @@ async function executeParsedCommand(parsed: ParsedCommand): Promise<number> {
 }
 
 export async function runBuildCommand(options?: RunBuildCommandOptions): Promise<number> {
+  return runBuildCommandWithOutputDirFs(options, realOutputDirFileSystem);
+}
+
+export async function runBuildCommandWithOutputDirFs(
+  options: RunBuildCommandOptions | undefined,
+  fileSystem: OutputDirFileSystem,
+): Promise<number> {
   const exitOnFailure = options?.exitOnFailure ?? true;
   const pm = process.env.PACKAGE_MANAGER || "npm";
 
@@ -402,7 +438,18 @@ export async function runBuildCommand(options?: RunBuildCommandOptions): Promise
   // Resolve the output path and snapshot its state before the build runs, so we can detect
   // whether the build actually produced new output (stale-artifact protection).
   const resolvedPath = resolveBuildOutputPath(process.env.BUILD_PATH);
-  const beforeBuildState = captureOutputDirState(resolvedPath);
+
+  let beforeBuildState: Map<string, OutputDirEntry>;
+  try {
+    beforeBuildState = captureOutputDirState(resolvedPath, process.cwd(), fileSystem);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return handleBuildFailure(
+      `Unable to fully inspect build output directory '${resolvedPath}' before the build: ${msg}. Refusing to redeploy stale artifacts.`,
+      1,
+      exitOnFailure,
+    );
+  }
 
   let exitCode = 0;
   try {
@@ -421,20 +468,25 @@ export async function runBuildCommand(options?: RunBuildCommandOptions): Promise
   }
 
   // Stale-artifact protection: compare the output directory state before and after the build.
-  // If nothing changed, the build produced no new output and we must fail closed instead of
-  // redeploying stale artifacts.
+  // If nothing changed, or the directory could not be fully inspected, fail closed instead of
+  // redeploying stale/unknown artifacts.
+  let afterBuildState: Map<string, OutputDirEntry>;
   try {
-    const afterBuildState = captureOutputDirState(resolvedPath);
-    if (outputDirStatesEqual(beforeBuildState, afterBuildState)) {
-      return handleBuildFailure(
-        `Build command succeeded but produced no new output in '${resolvedPath}'. Refusing to redeploy stale artifacts.`,
-        1,
-        exitOnFailure,
-      );
-    }
+    afterBuildState = captureOutputDirState(resolvedPath, process.cwd(), fileSystem);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return handleBuildFailure(`Failed to inspect build output directory: ${msg}`, 1, exitOnFailure);
+    return handleBuildFailure(
+      `Unable to fully inspect build output directory '${resolvedPath}' after the build: ${msg}. Refusing to redeploy stale artifacts.`,
+      1,
+      exitOnFailure,
+    );
+  }
+  if (outputDirStatesEqual(beforeBuildState, afterBuildState)) {
+    return handleBuildFailure(
+      `Build command succeeded but produced no new output in '${resolvedPath}'. Refusing to redeploy stale artifacts.`,
+      1,
+      exitOnFailure,
+    );
   }
 
   try {

@@ -3,12 +3,19 @@
  * `pages/action.yml`.
  *
  * The `if:` expressions are extracted from the REAL action.yml and evaluated with a small
- * GitHub-Actions expression evaluator (supports `!`, `&&`, `||`, parentheses,
- * `steps.<id>.outcome`, `steps.<id>.outputs.<name>`, `inputs.<name>`, `==`, `!=`, and the
- * `cancelled()`/`success()` functions). No decision logic is duplicated in the test: the
- * conditions under test are exactly the ones the composite action runs, so changing an
- * operator or the condition structure in action.yml changes these tests' results instead
- * of silently passing.
+ * evaluator that intentionally implements only the GitHub Actions expression subset used by
+ * that file. Supported (and tested) semantics:
+ * - `!`, `&&`, `||` with Actions precedence: `!` binds tighter than `==`/`!=`, and `&&`
+ *   binds tighter than `||`.
+ * - Parentheses, `true`/`false`, and single/double-quoted string literals.
+ * - `steps.<id>.outcome`, `steps.<id>.outputs.<name>`, `inputs.<name>`; missing outputs and
+ *   inputs evaluate to the empty string, matching Actions.
+ * - `==` and `!=` (string/string or boolean/boolean); `cancelled()` and `success()`.
+ *
+ * Relational operators (`<`, `>`, `<=`, `>=`), ternary, and functions such as `hashFiles`/
+ * `startsWith` are NOT supported: the tokenizer/parser throws instead of guessing, so adding
+ * such syntax to action.yml fails these tests rather than silently diverging from GitHub
+ * Actions. The e2e suite separately exercises the real built action entrypoints.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -171,36 +178,54 @@ class GhaExpressionEvaluator {
   }
 
   private parseAnd(): boolean {
-    let value = this.parseNot();
+    let value = this.parseEquality();
     while (this.peek() === "&&") {
       this.next();
-      const right = this.parseNot();
+      const right = this.parseEquality();
       value = value && right;
     }
     return value;
   }
 
-  private parseNot(): boolean {
-    if (this.peek() === "!") {
-      this.next();
-      return !this.parseNot();
+  /**
+   * Equality (`==` / `!=`). This matches Actions precedence: `!` binds tighter than
+   * comparisons and `&&` tighter than `||`, so `!a == b` parses as `(!a) == b`.
+   * Relational operators (`<`, `>`, `<=`, `>=`) are intentionally unsupported (the action
+   * file does not use them); they surface as tokenizer errors.
+   */
+  private parseEquality(): boolean {
+    let value: boolean | string = this.parseRelationship();
+    while (this.peek() === "==" || this.peek() === "!=") {
+      const operator = this.next();
+      const right = this.parseRelationship();
+      if (typeof value !== typeof right) {
+        throw new Error(`Cannot compare ${typeof value} with ${typeof right} in expression`);
+      }
+      const equal = value === right;
+      value = operator === "==" ? equal : !equal;
     }
-    return this.parseComparison();
+    if (typeof value !== "boolean") {
+      throw new Error(`Expected a boolean expression but got '${String(value)}'`);
+    }
+    return value;
   }
 
-  private parseComparison(): boolean {
-    const left = this.parsePrimary();
-    const operator = this.peek();
-    if (operator === "==" || operator === "!=") {
+  private parseRelationship(): boolean | string {
+    // Relational operators are outside the supported subset; operands still parse here so an
+    // unsupported operator surfaces as a clear tokenizer/primary error.
+    return this.parseUnary();
+  }
+
+  private parseUnary(): boolean | string {
+    if (this.peek() === "!") {
       this.next();
-      const right = this.parsePrimary();
-      const equal = left === right;
-      return operator === "==" ? equal : !equal;
+      const value = this.parseUnary();
+      if (typeof value !== "boolean") {
+        throw new Error(`Expected a boolean operand for '!' but got '${String(value)}'`);
+      }
+      return !value;
     }
-    if (typeof left !== "boolean") {
-      throw new Error(`Expected a boolean expression but got '${String(left)}'`);
-    }
-    return left;
+    return this.parsePrimary();
   }
 
   private parsePrimary(): boolean | string {
@@ -580,5 +605,57 @@ describe("Pages action.yml step conditions (evaluated from the real YAML)", () =
         BUILD_CONDITION!,
       ),
     ).toBe(false);
+  });
+});
+
+describe("GhaExpressionEvaluator semantics", () => {
+  const emptyContext: EvaluationContext = {
+    outcomes: {},
+    outputs: {},
+    inputs: {},
+    cancelled: false,
+  };
+  const setToolchainContext: EvaluationContext = {
+    ...emptyContext,
+    inputs: { toolchain: "Vite-Plus" },
+  };
+
+  it("gives && higher precedence than ||, matching Actions", () => {
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "true || false && false")).toBe(true);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "(true || false) && false")).toBe(false);
+  });
+
+  it("applies ! before comparisons, matching Actions", () => {
+    // Parses as (!true) == false, not !(true == false).
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "!true == false")).toBe(true);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "!(true == false)")).toBe(true);
+  });
+
+  it("treats missing inputs and step outputs as the empty string, like Actions", () => {
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "inputs.missing != ''")).toBe(false);
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "steps.missing.outputs.value == ''")).toBe(
+      true,
+    );
+    expect(GhaExpressionEvaluator.evaluate(emptyContext, "steps.missing.outputs.value != ''")).toBe(
+      false,
+    );
+  });
+
+  it("compares strings exactly (case-sensitive)", () => {
+    expect(
+      GhaExpressionEvaluator.evaluate(setToolchainContext, "inputs.toolchain == 'Vite-Plus'"),
+    ).toBe(true);
+    expect(
+      GhaExpressionEvaluator.evaluate(setToolchainContext, "inputs.toolchain == 'vite-plus'"),
+    ).toBe(false);
+  });
+
+  it("rejects syntax outside the supported subset instead of guessing", () => {
+    expect(() => GhaExpressionEvaluator.evaluate(emptyContext, "inputs.x > 1")).toThrow(
+      /Unexpected character/,
+    );
+    expect(() =>
+      GhaExpressionEvaluator.evaluate(emptyContext, "hashFiles('**/package-lock.json')"),
+    ).toThrow(/Unsupported token/);
   });
 });

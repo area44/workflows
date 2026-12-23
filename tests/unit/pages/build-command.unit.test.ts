@@ -27,6 +27,8 @@ import {
   resolveBuildOutputPath,
   validateBuildOutput,
   runBuildCommand,
+  runBuildCommandWithOutputDirFs,
+  type OutputDirFileSystem,
 } from "@/pages/build-command";
 
 const origEnv = { ...process.env };
@@ -574,5 +576,157 @@ describe("runBuildCommand", () => {
       ]);
       expect(outputDirStatesEqual(a, b)).toBe(false);
     });
+  });
+});
+
+interface BlockingPaths {
+  dirs: Set<string>;
+  files: Set<string>;
+}
+
+/**
+ * Filesystem seam that delegates to the real FS but throws EACCES for the paths listed in
+ * `blocked`. This simulates an OS-level permission denial deterministically (Windows/chmod
+ * cannot reliably produce unreadable files), while the snapshot/build logic under test is
+ * the real implementation.
+ */
+function blockingFileSystem(blocked: BlockingPaths): OutputDirFileSystem {
+  const isBlockedDir = (target: string): boolean =>
+    [...blocked.dirs].some((dir) => target === dir || target.startsWith(`${dir}${path.sep}`));
+  return {
+    readdir: (dir) => {
+      if (isBlockedDir(dir)) {
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      }
+      return fs.readdirSync(dir, { withFileTypes: true });
+    },
+    readFile: (file) => {
+      if (blocked.files.has(file)) {
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+      }
+      return fs.readFileSync(file);
+    },
+    stat: (file) => fs.statSync(file),
+  };
+}
+
+describe("captureOutputDirState incomplete snapshots fail closed", () => {
+  it("throws when a nested directory cannot be listed", () => {
+    const dir = tempDir();
+    const outDir = path.join(dir, "dist");
+    fs.mkdirSync(path.join(outDir, "assets"), { recursive: true });
+    fs.writeFileSync(path.join(outDir, "index.html"), "<html></html>", "utf8");
+    fs.writeFileSync(path.join(outDir, "assets", "app.js"), "console.log(1)", "utf8");
+    try {
+      const fsImpl = blockingFileSystem({
+        dirs: new Set([path.join(outDir, "assets")]),
+        files: new Set(),
+      });
+      expect(() => captureOutputDirState("dist", dir, fsImpl)).toThrow(
+        /Unable to fully inspect build output directory 'dist'.*cannot list 'assets'/,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("throws when a file cannot be read", () => {
+    const dir = tempDir();
+    const outDir = path.join(dir, "dist");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "index.html"), "<html></html>", "utf8");
+    fs.writeFileSync(path.join(outDir, "locked.txt"), "secret", "utf8");
+    try {
+      const fsImpl = blockingFileSystem({
+        dirs: new Set(),
+        files: new Set([path.join(outDir, "locked.txt")]),
+      });
+      expect(() => captureOutputDirState("dist", dir, fsImpl)).toThrow(
+        /Unable to fully inspect build output directory 'dist'.*cannot read 'locked\.txt'/,
+      );
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("throws when the output path exists but is not a directory", () => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, "dist"), "not a directory", "utf8");
+    try {
+      expect(() => captureOutputDirState("dist", dir)).toThrow(/exists but is not a directory/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("stale-artifact protection with unreadable output (build fails closed)", () => {
+  it("fails closed when the build leaves an unreadable nested directory", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const dir = tempDir();
+    const buildScript = path.join(dir, "build.js");
+    fs.writeFileSync(
+      buildScript,
+      "const fs = require('node:fs'); fs.mkdirSync('dist/locked', { recursive: true }); fs.writeFileSync('dist/locked/secret.txt', 'secret');",
+      "utf8",
+    );
+    process.env.BUILD_COMMAND = `node "${buildScript}"`;
+    process.env.RUNNER_TEMP = dir;
+    const outDir = path.join(dir, "dist");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "index.html"), "<html>same</html>", "utf8");
+    const fsImpl = blockingFileSystem({
+      dirs: new Set([path.join(outDir, "locked")]),
+      files: new Set(),
+    });
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommandWithOutputDirFs({ exitOnFailure: false }, fsImpl);
+      expect(code).not.toBe(0);
+      const log = fs.readFileSync(path.join(dir, "pages_build_error.log"), "utf8");
+      expect(log).toContain(
+        "Unable to fully inspect build output directory 'dist' after the build",
+      );
+      expect(log).toContain("Refusing to redeploy stale artifacts");
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the build leaves an unreadable file", async () => {
+    process.env.PACKAGE_MANAGER = "npm";
+    const dir = tempDir();
+    const buildScript = path.join(dir, "build.js");
+    fs.writeFileSync(
+      buildScript,
+      "const fs = require('node:fs'); fs.writeFileSync('dist/locked.txt', 'secret');",
+      "utf8",
+    );
+    process.env.BUILD_COMMAND = `node "${buildScript}"`;
+    process.env.RUNNER_TEMP = dir;
+    const outDir = path.join(dir, "dist");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(path.join(outDir, "index.html"), "<html>same</html>", "utf8");
+    const fsImpl = blockingFileSystem({
+      dirs: new Set(),
+      files: new Set([path.join(outDir, "locked.txt")]),
+    });
+    const prev = process.cwd();
+    process.chdir(dir);
+    try {
+      const code = await runBuildCommandWithOutputDirFs({ exitOnFailure: false }, fsImpl);
+      expect(code).not.toBe(0);
+      const log = fs.readFileSync(path.join(dir, "pages_build_error.log"), "utf8");
+      expect(log).toContain(
+        "Unable to fully inspect build output directory 'dist' after the build",
+      );
+      expect(log).toContain("cannot read 'locked.txt'");
+      expect(log).toContain("Refusing to redeploy stale artifacts");
+    } finally {
+      process.chdir(prev);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

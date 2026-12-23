@@ -30,14 +30,31 @@ import { TaskTimeoutError } from "@/autofix/exec";
 
 const IS_POSIX = process.platform !== "win32";
 
-// A parent process that records its own pid, spawns a looping grandchild that records its
-// pid, then loops forever. Both live in the parent's process group.
+// A parent that records its pid, spawns a looping grandchild that records its pid, then
+// loops forever. Both live in the parent's process group.
 const TREE_SOURCE = `const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const gcPidFile = process.argv[2];
 const parentPidFile = process.argv[3];
 fs.writeFileSync(parentPidFile, String(process.pid));
 const gc = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
+fs.writeFileSync(gcPidFile, String(gc.pid));
+setInterval(() => {}, 1000);
+`;
+
+// Same tree, but the grandchild ignores SIGTERM so it must be reached by the escalation
+// SIGKILL. The parent does NOT ignore SIGTERM, so it exits when the group is signalled
+// while the grandchild is still alive — the orphan race the escalation must survive.
+const IGNORE_SIGTERM_TREE_SOURCE = `const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const gcPidFile = process.argv[2];
+const parentPidFile = process.argv[3];
+fs.writeFileSync(parentPidFile, String(process.pid));
+const gc = spawn(
+  process.execPath,
+  ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
+  { stdio: "ignore" },
+);
 fs.writeFileSync(gcPidFile, String(gc.pid));
 setInterval(() => {}, 1000);
 `;
@@ -81,14 +98,11 @@ const waitForExitOrZombie = async (
 ): Promise<"gone" | "zombie" | "still-running"> => {
   const start = Date.now();
   for (;;) {
-    let killable = true;
     try {
       process.kill(pid, 0);
-      killable = true;
     } catch {
-      killable = false;
+      return "gone";
     }
-    if (!killable) return "gone";
     const state = getProcessState(pid);
     if (state?.startsWith("Z")) return "zombie";
     if (Date.now() - start > timeoutMs) return "still-running";
@@ -259,5 +273,45 @@ describe("process-tree termination (POSIX)", () => {
     }
     expect(gcPid).not.toBeNull();
     expect(await waitForExitOrZombie(gcPid as number)).not.toBe("still-running");
+  });
+
+  it.skipIf(!IS_POSIX)("SIGKILLs a grandchild that ignores SIGTERM after escalation", async () => {
+    const gcPidFile = path.join(tempDir, "gc-ignore.pid");
+    const parentPidFile = path.join(tempDir, "parent-ignore.pid");
+    const fixture = path.join(tempDir, "ignore-sigterm.cjs");
+    fs.writeFileSync(fixture, IGNORE_SIGTERM_TREE_SOURCE);
+
+    const engine = new ExecutionEngine("linux");
+    const task: ExecutionTask = {
+      id: "ignore-sigterm",
+      toolId: "node",
+      capability: "lint",
+      executable: process.execPath,
+      args: [fixture, gcPidFile, parentPidFile],
+      cwd: os.tmpdir(),
+      resolution: "passthrough",
+      // Short timeout; the engine's default grace then escalates to SIGKILL for the whole
+      // group. The parent exits on SIGTERM while the grandchild ignores it, which is the
+      // orphan race: the direct child's close must not settle the task early.
+      timeoutMs: 1500,
+    };
+
+    const results = await engine.executeTasks([task]);
+
+    expect(results).toHaveLength(1);
+    expect(results[0].error).toBeInstanceOf(TaskTimeoutError);
+
+    let gcPid: number | null = null;
+    const start = Date.now();
+    while (Date.now() - start < 5000) {
+      if (fs.existsSync(gcPidFile)) gcPid = Number(fs.readFileSync(gcPidFile, "utf8"));
+      if (gcPid) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(gcPid).not.toBeNull();
+    // With the fix the engine only settles after the process group is gone, so this is
+    // already true. Without the fix the grandchild would still be running here and this
+    // would time out, reproducing the reported orphan.
+    expect(await waitForExitOrZombie(gcPid as number, 5000)).not.toBe("still-running");
   });
 });
