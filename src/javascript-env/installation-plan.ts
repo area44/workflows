@@ -8,6 +8,16 @@ export function sanitizePackageManager(pm: string): string {
   return "npm";
 }
 
+export function resolveSupportedPackageManager(pm: string): SupportedPackageManager {
+  const clean = sanitizePackageManager(pm);
+  if (clean === "npm" || clean === "pnpm" || clean === "bun") {
+    return clean;
+  }
+  throw new Error(
+    `Unsupported package manager '${pm}'. Supported package managers are npm, pnpm, and bun.`,
+  );
+}
+
 export function getJsInstallationPlan(pmInput: string | { name: string }): {
   packageManager: SupportedPackageManager;
   command: string;

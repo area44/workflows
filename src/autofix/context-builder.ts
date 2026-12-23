@@ -94,6 +94,7 @@ export async function buildProjectContexts(
       sourceScanResult: jsSourceScanResult,
       hasManifest: jsHasManifest,
       hasWorkspace: jsResult?.hasWorkspace ?? hasJsWorkspace(jsEnv.packageJson),
+      memberDirs: jsResult?.memberDirs,
       capabilities: computeJsCapabilities({
         hasSource: jsHasSource,
         hasManifest: jsHasManifest,

@@ -12,6 +12,7 @@
  *  - Prettier-only projects (format by Prettier, lint by Vite+)
  *  - ESLint-only projects (lint by ESLint, format by Vite+)
  *  - No configured tools (Vite+ default fallback via npx)
+ *  - Tools declared only in workspace members (per-member tasks, root binary resolution)
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -28,6 +29,7 @@ interface PlannedTask {
   executable: string;
   args: string[];
   cwd: string;
+  provisioningCwd?: string;
 }
 
 interface Planned {
@@ -59,6 +61,10 @@ async function planFromDir(dir: string): Promise<Planned> {
 
 function capabilities(plan: Planned, toolId: string): string[] {
   return plan.tasks.filter((task) => task.toolId === toolId).map((task) => task.capability);
+}
+
+function toolIsVitePlus(task: PlannedTask): boolean {
+  return task.toolId === "vite-plus";
 }
 
 function expectOneTaskPerCapability(plan: Planned, toolId: string): void {
@@ -196,6 +202,123 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
     expect(plan.tasks.some((task) => task.toolId === "prettier")).toBe(false);
     expectOneTaskPerCapability(plan, "eslint");
     expectOneTaskPerCapability(plan, "vite-plus");
+  });
+
+  it("uses Biome for both capabilities when it is the only configured tool", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "biome-only",
+        devDependencies: { "@biomejs/biome": "^2.0.0" },
+      }),
+      "biome.json": JSON.stringify({
+        formatter: { enabled: true },
+        linter: { enabled: true },
+      }),
+      "src/index.ts": "export const value = 1;\n",
+    });
+
+    const plan = await planFromDir(dir);
+    expect(plan.tasks.some((task) => task.id === "biome-format-fix")).toBe(true);
+    expect(plan.tasks.some((task) => task.id === "biome-lint-fix")).toBe(true);
+    expect(plan.tasks.some((task) => toolIsVitePlus(task))).toBe(false);
+    expect(plan.tasks.filter((task) => task.capability === "format")).toHaveLength(1);
+    expect(plan.tasks.filter((task) => task.capability === "lint")).toHaveLength(1);
+    expect(plan.selectedTools.map((tool) => tool.id)).toEqual(["biome"]);
+  });
+
+  it("uses Prettier and ESLint for their respective capabilities without Vite+", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "prettier-eslint",
+        devDependencies: { prettier: "^3.0.0", eslint: "^9.0.0" },
+      }),
+      ".prettierrc": "{}",
+      "eslint.config.js": "export default [];\n",
+      "src/index.ts": "export const value = 1;\n",
+    });
+
+    const plan = await planFromDir(dir);
+    expect(plan.tasks.some((task) => task.id === "prettier-format")).toBe(true);
+    expect(plan.tasks.some((task) => task.id === "eslint-lint-fix")).toBe(true);
+    expect(plan.tasks.some((task) => toolIsVitePlus(task))).toBe(false);
+    expect(plan.tasks.filter((task) => task.capability === "format")).toHaveLength(1);
+    expect(plan.tasks.filter((task) => task.capability === "lint")).toHaveLength(1);
+    expect(plan.selectedTools.map((tool) => tool.id).sort()).toEqual(["eslint", "prettier"]);
+  });
+
+  it("does not let an ineligible configured tool disable the other capability", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "partial-tools",
+        devDependencies: { prettier: "^3.0.0" },
+      }),
+      ".prettierrc": "{}",
+      // ESLint is configured but neither installed nor declared: ineligible, but must not
+      // block Prettier from covering format or Vite+ from covering lint.
+      "eslint.config.js": "export default [];\n",
+      "src/index.ts": "export const value = 1;\n",
+    });
+
+    const plan = await planFromDir(dir);
+    expect(plan.tasks.some((task) => task.id === "prettier-format")).toBe(true);
+    expect(plan.tasks.some((task) => task.id === "vite-plus-lint-fix")).toBe(true);
+    expect(plan.tasks.filter((task) => task.capability === "format")).toHaveLength(1);
+    expect(plan.tasks.filter((task) => task.capability === "lint")).toHaveLength(1);
+  });
+
+  it("uses tools declared in individual workspace members", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+        devDependencies: { prettier: "^3.0.0", eslint: "^9.0.0" },
+      }),
+      "packages/a/.prettierrc": "{}",
+      "packages/a/eslint.config.js": "export default [];\n",
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { prettier: "^3.0.0", eslint: "^9.0.0" },
+      }),
+      "packages/b/.prettierrc": "{}",
+      "packages/b/eslint.config.js": "export default [];\n",
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+
+    const plan = await planFromDir(dir);
+    const memberDirs = [path.join(dir, "packages", "a"), path.join(dir, "packages", "b")];
+    expect(plan.tasks).toHaveLength(4);
+    for (const taskId of ["prettier-format", "eslint-lint-fix"]) {
+      const memberTasks = plan.tasks.filter((task) => task.id === taskId);
+      expect(memberTasks).toHaveLength(2);
+      expect(memberTasks.map((task) => task.cwd).sort()).toEqual([...memberDirs].sort());
+      expect(memberTasks.every((task) => task.provisioningCwd === dir)).toBe(true);
+    }
+    expect(plan.tasks.some((task) => toolIsVitePlus(task))).toBe(false);
+  });
+
+  it("plans no Autofix tasks when the project has none", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "read-only",
+        scripts: { lint: "eslint ." },
+      }),
+    });
+
+    const plan = await planFromDir(dir);
+    expect(plan.tasks).toEqual([]);
+    expect(plan.selectedTools).toEqual([]);
   });
 
   it("falls back to Vite+ for both capabilities when no tool is configured", async () => {

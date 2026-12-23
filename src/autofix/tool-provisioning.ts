@@ -1,11 +1,12 @@
 import * as core from "@actions/core";
 import * as io from "@actions/io";
+import fs from "node:fs";
 import path from "node:path";
 
 import type { ExecutionTask, ProjectContext, ExecutableResolution } from "@/autofix/types";
 
 import { resolveProjectLocalBinary } from "@/autofix/executable-resolver";
-import { hasVitePlusDependency } from "@/javascript-env";
+import { hasVitePlusDependency, type JsPackageManifest } from "@/javascript-env";
 
 export type ToolProvisioningSource =
   | "project-binary"
@@ -64,16 +65,39 @@ export function getPackageName(toolId: string): string | undefined {
   return PACKAGE_NAMES[toolId];
 }
 
-function hasProjectDependency(
-  pkg: import("@/javascript-env").JsPackageManifest | undefined,
-  depName: string,
-): boolean {
+function hasProjectDependency(pkg: JsPackageManifest | undefined, depName: string): boolean {
   if (!pkg) return false;
   return Boolean(
     pkg.dependencies?.[depName] ||
     pkg.devDependencies?.[depName] ||
     pkg.peerDependencies?.[depName] ||
     pkg.optionalDependencies?.[depName],
+  );
+}
+
+function readPackageJson(dir: string): JsPackageManifest | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as JsPackageManifest;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A tool declared in any folded workspace member is treated as a project dependency:
+ * installing at the workspace root resolves the whole workspace (npm/yarn/pnpm workspaces).
+ */
+function hasProjectDependencyAnywhere(context: ProjectContext, pkgName: string): boolean {
+  if (hasProjectDependency(context.javascript?.env.packageJson, pkgName)) return true;
+  return (context.javascript?.memberDirs ?? []).some((dir) =>
+    hasProjectDependency(readPackageJson(dir), pkgName),
+  );
+}
+
+function hasVitePlusDependencyAnywhere(context: ProjectContext): boolean {
+  if (hasVitePlusDependency(context.javascript?.env.packageJson)) return true;
+  return (context.javascript?.memberDirs ?? []).some((dir) =>
+    hasVitePlusDependency(readPackageJson(dir)),
   );
 }
 
@@ -103,13 +127,12 @@ export function requiresProjectDependencies(
     return false;
   }
   // resolvedSource is "project-dependency" here
-  const pkg = context.javascript?.env.packageJson;
   if (toolId === "vite-plus") {
     // Declared under `vite-plus` or a `@voidzero-dev/vite-plus*` package name.
-    return hasVitePlusDependency(pkg);
+    return hasVitePlusDependencyAnywhere(context);
   }
   const pkgName = getPackageName(toolId) ?? task.requiredPackage;
-  if (pkgName && hasProjectDependency(pkg, pkgName)) {
+  if (pkgName && hasProjectDependencyAnywhere(context, pkgName)) {
     return true;
   }
   return false;
@@ -175,6 +198,29 @@ export async function provisionTool(
     };
   }
 
+  const pkgName = getPackageName(toolId) ?? requiredPackage;
+  const declaredInProject =
+    toolId === "vite-plus"
+      ? hasVitePlusDependencyAnywhere(context)
+      : Boolean(pkgName && hasProjectDependencyAnywhere(context, pkgName));
+
+  // A declared tool that is not installed locally must be installed as a project dependency,
+  // even when a global/PATH copy exists. Falling back to PATH would silently use a different
+  // version (or an unrelated global binary) instead of the project's declared tool.
+  if (declaredInProject && !resolveProjectLocalBinary(cwd, executable, process.platform)) {
+    core.info(
+      `${task.toolName} is declared in the project but not installed; installing project dependencies`,
+    );
+    return {
+      toolId,
+      toolName: task.toolName ?? toolId,
+      executable,
+      args,
+      source: "project-dependency",
+      requiresProjectInstall: true,
+    };
+  }
+
   const resolution = task.resolution ?? "project-binary";
 
   if (resolution === "passthrough") {
@@ -217,13 +263,6 @@ export async function provisionTool(
       requiresProjectInstall: requiresDeps,
     };
   }
-
-  const pkgName = getPackageName(toolId) ?? requiredPackage;
-  const pkg = context.javascript?.env.packageJson;
-  const declaredInProject =
-    toolId === "vite-plus"
-      ? hasVitePlusDependency(pkg)
-      : Boolean(pkgName && hasProjectDependency(pkg, pkgName));
 
   if (declaredInProject) {
     core.info(
@@ -314,9 +353,7 @@ export function collectProvisioningRequirements(
     } else if (task.toolId === "vite-plus") {
       // Declared Vite+ is installed from the project; otherwise the pinned
       // npx package provides `vp`. Neither relies on an action setup step.
-      provisioningSource = hasVitePlusDependency(context.javascript?.env.packageJson)
-        ? "project-dependency"
-        : "npx";
+      provisioningSource = hasVitePlusDependencyAnywhere(context) ? "project-dependency" : "npx";
     } else if (task.toolId === "cargo" || task.toolId === "rustfmt" || task.toolId === "clippy") {
       provisioningSource = "runtime-component";
     } else if (task.toolId === "ruff") {

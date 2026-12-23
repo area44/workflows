@@ -23,7 +23,7 @@ import {
 import {
   getJsInstallationPlan,
   resolveJsPackageManager,
-  sanitizePackageManager,
+  resolveSupportedPackageManager,
   type SupportedPackageManager,
   type JsProjectEnvironment,
 } from "@/javascript-env";
@@ -48,7 +48,7 @@ export function resolveJsPm(context: {
   }
   const rawPm =
     process.env.PACKAGE_MANAGER || resolveJsPackageManager(context.javascript!.env).name;
-  return sanitizePackageManager(rawPm) as SupportedPackageManager;
+  return resolveSupportedPackageManager(rawPm);
 }
 
 /**

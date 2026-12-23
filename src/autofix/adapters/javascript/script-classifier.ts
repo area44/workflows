@@ -342,8 +342,9 @@ function hasVerifiedFormattingCommand(
   scripts: Record<string, string> = {},
   activePath: Set<string> = new Set(),
 ): boolean {
-  const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError || invocations.length === 0) {
+  const { invocations, hasSyntaxError, hasUnsupportedSyntax } =
+    parseCommandInvocationsDetailed(command);
+  if (hasSyntaxError || hasUnsupportedSyntax || invocations.length === 0) {
     return false;
   }
   return invocations.every((tokens) => {
@@ -377,8 +378,9 @@ function hasVerifiedLintingCommand(
   scripts: Record<string, string> = {},
   activePath: Set<string> = new Set(),
 ): boolean {
-  const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError || invocations.length === 0) {
+  const { invocations, hasSyntaxError, hasUnsupportedSyntax } =
+    parseCommandInvocationsDetailed(command);
+  if (hasSyntaxError || hasUnsupportedSyntax || invocations.length === 0) {
     return false;
   }
   return invocations.every((tokens) => {
@@ -409,8 +411,9 @@ function hasVerifiedFullCheckCommand(
   scripts: Record<string, string> = {},
   activePath: Set<string> = new Set(),
 ): boolean {
-  const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError || invocations.length === 0) {
+  const { invocations, hasSyntaxError, hasUnsupportedSyntax } =
+    parseCommandInvocationsDetailed(command);
+  if (hasSyntaxError || hasUnsupportedSyntax || invocations.length === 0) {
     return false;
   }
   return invocations.every((tokens) => {
@@ -444,8 +447,9 @@ function getVerifiedCapabilities(
   scripts: Record<string, string> = {},
   activePath: Set<string> = new Set(),
 ): Set<string> | null {
-  const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(command);
-  if (hasSyntaxError || invocations.length === 0) {
+  const { invocations, hasSyntaxError, hasUnsupportedSyntax } =
+    parseCommandInvocationsDetailed(command);
+  if (hasSyntaxError || hasUnsupportedSyntax || invocations.length === 0) {
     return null;
   }
   const capabilities = new Set<string>();

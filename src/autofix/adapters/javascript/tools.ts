@@ -291,15 +291,14 @@ export class BiomeAdapter extends BaseToolAdapter {
     super(biomeConfig);
   }
 
-  public async plan(context: ProjectContext): Promise<ExecutionTask[]> {
+  protected plannedTasksFor(context: ProjectContext): ExecutionTask[] {
     const capabilities = readBiomeCapabilities(context.cwd);
     const enabled: Record<string, boolean> = {
       format: capabilities.format,
       lint: capabilities.lint,
       assist: capabilities.assist,
     };
-    const tasks = await super.plan(context);
-    return tasks.filter((task) => enabled[task.capability] !== false);
+    return super.plannedTasksFor(context).filter((task) => enabled[task.capability] !== false);
   }
 }
 

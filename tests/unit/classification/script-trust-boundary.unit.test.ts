@@ -58,6 +58,30 @@ describe("script trust boundary: command chains", () => {
   });
 });
 
+describe("script trust boundary: unsupported shell syntax in a single invocation", () => {
+  it("rejects command substitution, backgrounding, process substitution, and redirection", () => {
+    expect(resolveScriptTasks({ fix: "prettier --write . $(touch /tmp/pwned)" })).toEqual([]);
+    expect(resolveScriptTasks({ fix: "prettier --write . & touch /tmp/pwned" })).toEqual([]);
+    expect(resolveScriptTasks({ fix: "prettier --write . <(node pwned.js)" })).toEqual([]);
+    expect(resolveScriptTasks({ fix: "prettier --write . > /tmp/pwned" })).toEqual([]);
+    expect(resolveScriptTasks({ fix: "eslint --fix . $(node pwned.js)" })).toEqual([]);
+    expect(resolveScriptTasks({ fix: "biome check --write . $(touch /tmp/pwned)" })).toEqual([]);
+    expect(classifyScript("prettier --write . $(touch /tmp/pwned)", {})).toBe("unknown");
+    expect(classifyScript("eslint --fix . > /tmp/pwned", {})).toBe("unknown");
+    expect(
+      resolveFormatCheckCandidate({ fix: "prettier --write . $(touch /tmp/pwned)" }),
+    ).toBeUndefined();
+  });
+
+  it("still rejects a substitution hidden behind a wrapper script", () => {
+    expect(
+      resolveScriptTasks({
+        fix: "sh -c 'prettier --write . $(touch /tmp/pwned)'",
+      }),
+    ).toEqual([]);
+  });
+});
+
 describe("script trust boundary: delegation and lifecycle hooks", () => {
   it("rejects delegation with trailing arguments because they alter the target", () => {
     expect(

@@ -55,8 +55,9 @@ export function delegatesToScript(
   const scriptBody =
     scripts[scriptBodyOrName] !== undefined ? scripts[scriptBodyOrName] : scriptBodyOrName;
 
-  const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(scriptBody);
-  if (hasSyntaxError) {
+  const { invocations, hasSyntaxError, hasUnsupportedSyntax } =
+    parseCommandInvocationsDetailed(scriptBody);
+  if (hasSyntaxError || hasUnsupportedSyntax) {
     return false;
   }
 

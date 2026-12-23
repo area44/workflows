@@ -104,9 +104,18 @@ export class ExecutionEngine {
       return task.executable;
     }
 
-    // project-binary: resolve from node_modules/.bin or PATH
-    const resolved = await resolveProjectBinary(task.cwd, task.executable, this.platform);
+    // project-binary: resolve from node_modules/.bin or PATH, preferring the folded
+    // workspace root when the task runs in a member directory (dependencies are installed
+    // there even when the binary is invoked from the member).
+    const resolved = await resolveProjectBinary(
+      task.provisioningCwd ?? task.cwd,
+      task.executable,
+      this.platform,
+    );
     if (!resolved) {
+      // Fall back to the task's own directory for non-folded member layouts.
+      const local = await resolveProjectBinary(task.cwd, task.executable, this.platform);
+      if (local) return local;
       const toolName = task.toolName || task.toolId;
       const depName = task.requiredPackage || task.executable;
       throw new Error(

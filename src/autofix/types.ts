@@ -47,6 +47,13 @@ export interface ExecutionTask {
   executable: string;
   args: string[];
   cwd: string;
+  /**
+   * Directory used to resolve the task's executable when it differs from the working directory.
+   * Workspace member tasks run in the member directory but resolve binaries from the folded
+   * workspace root (where dependencies are installed), so provisioning and resolution do not
+   * require a duplicate install in each member.
+   */
+  provisioningCwd?: string;
   env?: Record<string, string>;
   description?: string;
   toolName?: string;
@@ -93,6 +100,8 @@ export interface JavaScriptProjectContext {
   hasManifest: boolean;
   /** Whether a supported workspace has been identified (package.json workspaces). */
   hasWorkspace: boolean;
+  /** Workspace member directories for folded npm/yarn workspaces (root + members). */
+  memberDirs?: string[];
   /** Independent capability status for dependency maintenance, formatting, and linting. */
   capabilities: LanguageCapabilities;
 }

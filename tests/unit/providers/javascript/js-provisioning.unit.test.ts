@@ -18,13 +18,14 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ExecutionTask, ProjectContext } from "@/autofix/types";
-import type { JsPackageManifest } from "@/javascript-env";
 
+import { resolveJsPm } from "@/autofix/providers/javascript";
 import {
   collectProvisioningRequirements,
   provisionTool,
   requiresProjectDependencies,
 } from "@/autofix/tool-provisioning";
+import { resolveSupportedPackageManager, type JsPackageManifest } from "@/javascript-env";
 
 vi.mock("@actions/core");
 vi.mock("@actions/io");
@@ -240,6 +241,58 @@ describe("JS provisioning: npm-scripts and local tool cover", () => {
     expect(resolved.source).toBe("project-binary");
     expect(resolved.executable).toBe(biomeBin);
     expect(resolved.requiresProjectInstall).toBe(false);
+  });
+
+  it("does not fall back to a global binary when the tool is declared but not installed", async () => {
+    vi.spyOn(io, "which").mockResolvedValue("/usr/local/bin/prettier");
+    const resolved = await provisionTool(
+      tempDir,
+      makeTask({
+        id: "prettier-format",
+        toolId: "prettier",
+        executable: "prettier",
+        requiredPackage: "prettier",
+      }),
+      makeContext({ devDependencies: { prettier: "^3.0.0" } }),
+    );
+
+    expect(resolved.source).toBe("project-dependency");
+    expect(resolved.requiresProjectInstall).toBe(true);
+  });
+});
+
+describe("JS provisioning: package manager validation", () => {
+  it("resolves supported package managers and rejects arbitrary safe tokens", () => {
+    expect(resolveSupportedPackageManager("npm")).toBe("npm");
+    expect(resolveSupportedPackageManager("pnpm")).toBe("pnpm");
+    expect(resolveSupportedPackageManager("bun")).toBe("bun");
+    expect(() => resolveSupportedPackageManager("node")).toThrow(/Unsupported package manager/);
+    expect(() => resolveSupportedPackageManager("yarn")).toThrow(/Unsupported package manager/);
+  });
+
+  it("rejects an unsupported PACKAGE_MANAGER override in resolveJsPm", () => {
+    const original = process.env.PACKAGE_MANAGER;
+    process.env.PACKAGE_MANAGER = "node";
+    try {
+      expect(() =>
+        resolveJsPm({
+          javascript: {
+            env: {
+              hasPackageJson: true,
+              packageJson: { name: "x" } as JsPackageManifest,
+              hasBunVersionFile: false,
+              hasNodeVersionFile: false,
+              hasPnpmLock: false,
+              hasPackageLock: false,
+              hasBunLock: false,
+            },
+          },
+        }),
+      ).toThrow(/Unsupported package manager/);
+    } finally {
+      if (original === undefined) delete process.env.PACKAGE_MANAGER;
+      else process.env.PACKAGE_MANAGER = original;
+    }
   });
 });
 

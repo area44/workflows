@@ -28,4 +28,11 @@ export interface SplitResult {
 export interface ParsedCommandInvocations {
   invocations: string[][];
   hasSyntaxError: boolean;
+  /**
+   * True when the invocation contains shell constructs the tokenizer cannot safely
+   * verify (command substitution, process substitution, backgrounding, redirection,
+   * parameter expansion, or unclosed quotes). Consumers must fail closed when this
+   * is set; the tokens are still returned for non-security diagnostics.
+   */
+  hasUnsupportedSyntax: boolean;
 }

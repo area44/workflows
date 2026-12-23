@@ -39,7 +39,7 @@ export {
   DEFAULT_NO_PROJECT_SCAN_DIRS,
 } from "./project-inspector";
 
-export { sanitizePackageManager } from "./installation-plan";
+export { sanitizePackageManager, resolveSupportedPackageManager } from "./installation-plan";
 export { getJsInstallationPlan } from "./installation-plan";
 
 export { selectAutofixScripts } from "./script-selector";
