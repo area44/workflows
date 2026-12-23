@@ -223,51 +223,14 @@ export async function executeRuffAutofix(
   preplannedTasks?: ExecutionTask[],
 ): Promise<void> {
   const contexts = await buildProjectContexts(cwd);
-  const resolved = path.resolve(cwd);
-  const baseContext =
-    contexts.find((c) => c.cwd === resolved && c.python?.hasSource) ??
-    contexts.find((c) => c.python?.hasSource) ??
-    contexts.find((c) => c.cwd === resolved) ??
-    contexts[0];
+  const baseContext = selectBaseContext(contexts, path.resolve(cwd));
 
   const hasSourceCode = hasSource ?? baseContext?.python?.hasSource ?? false;
   if (!hasSourceCode || !baseContext) {
     return;
   }
 
-  let tasks: ExecutionTask[];
-  if (preplannedTasks) {
-    tasks = preplannedTasks;
-  } else {
-    const hasRuff = Boolean(await io.which("ruff", false));
-    if (!hasRuff) {
-      throw new Error("Required Python binary 'ruff' is not available in PATH.");
-    }
-    const context: ProjectContext =
-      hasSource && !baseContext.python?.hasSource
-        ? {
-            ...baseContext,
-            python: {
-              hasSource: true,
-              hasProject: baseContext.python?.hasProject ?? false,
-              hasManifest: baseContext.python?.hasManifest ?? false,
-              hasWorkspace: baseContext.python?.hasWorkspace ?? false,
-              inspection: baseContext.python?.inspection,
-              packageManager: baseContext.python?.packageManager ?? null,
-              capabilities: computePythonCapabilities({
-                hasSource: true,
-                hasProject: baseContext.python?.hasProject ?? false,
-                hasManifest: baseContext.python?.hasManifest ?? false,
-                hasWorkspace: baseContext.python?.hasWorkspace ?? false,
-                sourceScanResult: baseContext.python?.sourceScanResult,
-                packageManager: baseContext.python?.packageManager ?? null,
-              }),
-            },
-          }
-        : baseContext;
-    const ruffPlan = await planExecution(defaultRegistry, context);
-    tasks = ruffPlan.tasks.filter((t) => t.providerId === "python");
-  }
+  const tasks = preplannedTasks ?? (await planRuffTasks(baseContext, hasSource));
 
   const engine = new ExecutionEngine();
   const results = await engine.executeTasks(tasks);
@@ -275,6 +238,56 @@ export async function executeRuffAutofix(
   if (failures.length > 0) {
     throw new Error(failures.map((e) => e.message).join("\n"));
   }
+}
+
+function selectBaseContext(
+  contexts: ProjectContext[],
+  resolvedCwd: string,
+): ProjectContext | undefined {
+  return (
+    contexts.find((c) => c.cwd === resolvedCwd && c.python?.hasSource) ??
+    contexts.find((c) => c.python?.hasSource) ??
+    contexts.find((c) => c.cwd === resolvedCwd) ??
+    contexts[0]
+  );
+}
+
+async function planRuffTasks(
+  baseContext: ProjectContext,
+  hasSource: boolean | undefined,
+): Promise<ExecutionTask[]> {
+  const hasRuff = Boolean(await io.which("ruff", false));
+  if (!hasRuff) {
+    throw new Error("Required Python binary 'ruff' is not available in PATH.");
+  }
+
+  const context =
+    hasSource && !baseContext.python?.hasSource ? withPythonSource(baseContext) : baseContext;
+  const ruffPlan = await planExecution(defaultRegistry, context);
+  return ruffPlan.tasks.filter((t) => t.providerId === "python");
+}
+
+function withPythonSource(baseContext: ProjectContext): ProjectContext {
+  const python = baseContext.python;
+  return {
+    ...baseContext,
+    python: {
+      hasSource: true,
+      hasProject: python?.hasProject ?? false,
+      hasManifest: python?.hasManifest ?? false,
+      hasWorkspace: python?.hasWorkspace ?? false,
+      inspection: python?.inspection,
+      packageManager: python?.packageManager ?? null,
+      capabilities: computePythonCapabilities({
+        hasSource: true,
+        hasProject: python?.hasProject ?? false,
+        hasManifest: python?.hasManifest ?? false,
+        hasWorkspace: python?.hasWorkspace ?? false,
+        sourceScanResult: python?.sourceScanResult,
+        packageManager: python?.packageManager ?? null,
+      }),
+    },
+  };
 }
 
 if (process.env.NODE_ENV !== "test" && isMain(import.meta.url)) {

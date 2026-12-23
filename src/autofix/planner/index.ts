@@ -36,20 +36,20 @@ function hasAnyLanguageSection(context: ProjectContext): boolean {
   return Boolean(context.javascript || context.python || context.rust);
 }
 
-function withComputedCapabilities(context: ProjectContext): ProjectContext {
-  const effective: ProjectContext = { ...context };
-
-  if (effective.javascript && !effective.javascript.capabilities) {
-    effective.javascript = {
-      ...effective.javascript,
+function ensureJsCapabilities(context: ProjectContext): ProjectContext {
+  if (!context.javascript || context.javascript.capabilities) return context;
+  const javascript = context.javascript;
+  return {
+    ...context,
+    javascript: {
+      ...javascript,
       capabilities: computeJsCapabilities({
-        hasSource: effective.javascript.hasSource ?? false,
-        hasManifest:
-          effective.javascript.hasManifest ?? effective.javascript.env?.hasPackageJson ?? false,
-        hasWorkspace: effective.javascript.hasWorkspace ?? false,
-        sourceScanResult: effective.javascript.sourceScanResult,
-        packageManager: effective.javascript.packageManager ?? null,
-        env: effective.javascript.env ?? {
+        hasSource: javascript.hasSource ?? false,
+        hasManifest: javascript.hasManifest ?? javascript.env?.hasPackageJson ?? false,
+        hasWorkspace: javascript.hasWorkspace ?? false,
+        sourceScanResult: javascript.sourceScanResult,
+        packageManager: javascript.packageManager ?? null,
+        env: javascript.env ?? {
           hasPackageJson: false,
           hasPnpmLock: false,
           hasPackageLock: false,
@@ -58,94 +58,80 @@ function withComputedCapabilities(context: ProjectContext): ProjectContext {
           hasNodeVersionFile: false,
         },
       }),
-    };
-  }
+    },
+  };
+}
 
-  if (effective.python && !effective.python.capabilities) {
-    effective.python = {
-      ...effective.python,
+function ensurePythonCapabilities(context: ProjectContext): ProjectContext {
+  if (!context.python || context.python.capabilities) return context;
+  const python = context.python;
+  return {
+    ...context,
+    python: {
+      ...python,
       capabilities: computePythonCapabilities({
-        hasSource: effective.python.hasSource ?? false,
-        hasProject: effective.python.hasProject ?? false,
-        hasManifest: effective.python.hasManifest ?? false,
-        hasWorkspace: effective.python.hasWorkspace ?? false,
-        sourceScanResult: effective.python.sourceScanResult,
-        packageManager: effective.python.packageManager ?? null,
+        hasSource: python.hasSource ?? false,
+        hasProject: python.hasProject ?? false,
+        hasManifest: python.hasManifest ?? false,
+        hasWorkspace: python.hasWorkspace ?? false,
+        sourceScanResult: python.sourceScanResult,
+        packageManager: python.packageManager ?? null,
       }),
-    };
-  }
+    },
+  };
+}
 
-  if (effective.rust && !effective.rust.capabilities) {
-    effective.rust = {
-      ...effective.rust,
+function ensureRustCapabilities(context: ProjectContext): ProjectContext {
+  if (!context.rust || context.rust.capabilities) return context;
+  const rust = context.rust;
+  return {
+    ...context,
+    rust: {
+      ...rust,
       capabilities: computeRustCapabilities({
-        hasSource: effective.rust.hasSource ?? false,
-        hasProject: effective.rust.hasProject ?? false,
-        hasManifest: effective.rust.hasManifest ?? false,
-        hasWorkspace: effective.rust.hasWorkspace ?? false,
-        sourceScanResult: effective.rust.sourceScanResult,
-        hasCargoLock: effective.rust.inspection?.hasCargoLock ?? false,
-        edition: effective.rust.inspection?.edition,
+        hasSource: rust.hasSource ?? false,
+        hasProject: rust.hasProject ?? false,
+        hasManifest: rust.hasManifest ?? false,
+        hasWorkspace: rust.hasWorkspace ?? false,
+        sourceScanResult: rust.sourceScanResult,
+        hasCargoLock: rust.inspection?.hasCargoLock ?? false,
+        edition: rust.inspection?.edition,
       }),
-    };
-  }
+    },
+  };
+}
 
-  return effective;
+function withComputedCapabilities(context: ProjectContext): ProjectContext {
+  return ensureRustCapabilities(ensurePythonCapabilities(ensureJsCapabilities({ ...context })));
 }
 
 export class Planner {
   constructor(private readonly registry: AutofixRegistry) {}
 
   async plan(context: ProjectContext): Promise<PlannedExecution> {
-    // A bare `{ cwd }` context carries no inspection data. The planner never discovers
-    // projects or inspects the filesystem itself; such contexts are expanded once through
-    // the shared `buildProjectContexts` builder and then planned from the built contexts.
-    // A context with any language section is used exactly as supplied.
-    if (!hasAnyLanguageSection(context)) {
-      const contexts = await buildProjectContexts(context.cwd);
-      if (contexts.length === 0) {
-        const empty: ProjectContext = { cwd: context.cwd };
-        return {
-          tasks: [],
-          selectedTools: [],
-          skippedTools: [],
-          summary: formatExecutionPlanSummary(this.registry, empty, [], [], []),
-        };
-      }
-      if (contexts.length === 1) {
-        return this.plan(contexts[0]);
-      }
-      const mergedTasks: ExecutionTask[] = [];
-      const mergedSelected: ToolRecord[] = [];
-      const mergedSkipped: PlannedExecution["skippedTools"] = [];
-      const summaries: string[] = [];
-      for (const ctx of contexts) {
-        const plan = await this.plan(ctx);
-        mergedTasks.push(...plan.tasks);
-        for (const tool of plan.selectedTools) {
-          if (!mergedSelected.some((existing) => existing.id === tool.id)) {
-            mergedSelected.push(tool);
-          }
-        }
-        for (const tool of plan.skippedTools) {
-          if (
-            !mergedSkipped.some(
-              (existing) => existing.id === tool.id && existing.reason === tool.reason,
-            )
-          ) {
-            mergedSkipped.push(tool);
-          }
-        }
-        summaries.push(plan.summary);
-      }
-      return {
-        tasks: deduplicateTasks(mergedTasks),
-        selectedTools: mergedSelected,
-        skippedTools: mergedSkipped,
-        summary: summaries.join("\n\n"),
-      };
+    // A bare `{ cwd }` context carries no inspection data; expand it through the shared
+    // builder and plan each built context (a single context is planned directly).
+    if (hasAnyLanguageSection(context)) {
+      return this.planContext(context);
     }
 
+    const contexts = await buildProjectContexts(context.cwd);
+    if (contexts.length === 0) return this.planEmpty(context.cwd);
+    if (contexts.length === 1) return this.plan(contexts[0]);
+    return mergePlans(await Promise.all(contexts.map((ctx) => this.plan(ctx))));
+  }
+
+  private planEmpty(cwd: string): PlannedExecution {
+    const empty: ProjectContext = { cwd };
+    return {
+      tasks: [],
+      selectedTools: [],
+      skippedTools: [],
+      summary: formatExecutionPlanSummary(this.registry, empty, [], [], []),
+    };
+  }
+
+  private async planContext(context: ProjectContext): Promise<PlannedExecution> {
     const effectiveContext = withComputedCapabilities(context);
 
     const selectedTools: ToolRecord[] = [];
@@ -230,6 +216,44 @@ export class Planner {
       summary,
     };
   }
+}
+
+function mergePlans(plans: PlannedExecution[]): PlannedExecution {
+  const mergedTasks = plans.flatMap((plan) => plan.tasks);
+  const selectedTools = mergeUniqueById(plans.flatMap((plan) => plan.selectedTools));
+  const skippedTools = mergeUniqueByKey(
+    plans.flatMap((plan) => plan.skippedTools),
+    (tool) => `${tool.id}\u0000${tool.reason}`,
+  );
+  return {
+    tasks: deduplicateTasks(mergedTasks),
+    selectedTools,
+    skippedTools,
+    summary: plans.map((plan) => plan.summary).join("\n\n"),
+  };
+}
+
+function mergeUniqueById<T extends { id: string }>(items: T[]): T[] {
+  const merged: T[] = [];
+  const seenIds = new Set<string>();
+  for (const item of items) {
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
+    merged.push(item);
+  }
+  return merged;
+}
+
+function mergeUniqueByKey<T>(items: T[], keyOf: (item: T) => string): T[] {
+  const merged: T[] = [];
+  const seenKeys = new Set<string>();
+  for (const item of items) {
+    const key = keyOf(item);
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    merged.push(item);
+  }
+  return merged;
 }
 
 export function createPlanner(registry: AutofixRegistry): Planner {

@@ -406,13 +406,10 @@ export async function runBuildCommand(options?: RunBuildCommandOptions): Promise
   return runBuildCommandWithOutputDirFs(options, realOutputDirFileSystem);
 }
 
-export async function runBuildCommandWithOutputDirFs(
-  options: RunBuildCommandOptions | undefined,
-  fileSystem: OutputDirFileSystem,
-): Promise<number> {
-  const exitOnFailure = options?.exitOnFailure ?? true;
-  const pm = process.env.PACKAGE_MANAGER || "npm";
-
+async function prepareBuildCommand(
+  pm: string,
+  exitOnFailure: boolean,
+): Promise<ParsedCommand | number> {
   let commandToParse: string;
   try {
     commandToParse = await resolveBuildCommandToParse(
@@ -421,44 +418,88 @@ export async function runBuildCommandWithOutputDirFs(
       pm,
     );
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return handleBuildFailure(`Failed to resolve build command: ${msg}`, 1, exitOnFailure);
-  }
-
-  core.info("Preparing build command execution.");
-
-  let parsed: ParsedCommand;
-  try {
-    parsed = parseCommand(commandToParse);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return handleBuildFailure(`Failed to parse build command: ${msg}`, 1, exitOnFailure);
-  }
-
-  // Resolve the output path and snapshot its state before the build runs, so we can detect
-  // whether the build actually produced new output (stale-artifact protection).
-  const resolvedPath = resolveBuildOutputPath(process.env.BUILD_PATH);
-
-  let beforeBuildState: Map<string, OutputDirEntry>;
-  try {
-    beforeBuildState = captureOutputDirState(resolvedPath, process.cwd(), fileSystem);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
     return handleBuildFailure(
-      `Unable to fully inspect build output directory '${resolvedPath}' before the build: ${msg}. Refusing to redeploy stale artifacts.`,
+      `Failed to resolve build command: ${errorMessage(err)}`,
       1,
       exitOnFailure,
     );
   }
 
-  let exitCode = 0;
+  core.info("Preparing build command execution.");
+
+  try {
+    return parseCommand(commandToParse);
+  } catch (err) {
+    return handleBuildFailure(
+      `Failed to parse build command: ${errorMessage(err)}`,
+      1,
+      exitOnFailure,
+    );
+  }
+}
+
+function snapshotBuildOutput(
+  resolvedPath: string,
+  phase: "before the build" | "after the build",
+  fileSystem: OutputDirFileSystem,
+  exitOnFailure: boolean,
+): Map<string, OutputDirEntry> | number {
+  try {
+    return captureOutputDirState(resolvedPath, process.cwd(), fileSystem);
+  } catch (err) {
+    return handleBuildFailure(
+      `Unable to fully inspect build output directory '${resolvedPath}' ${phase}: ${errorMessage(err)}. Refusing to redeploy stale artifacts.`,
+      1,
+      exitOnFailure,
+    );
+  }
+}
+
+function publishBuildOutput(resolvedPath: string, exitOnFailure: boolean): number {
+  try {
+    validateBuildOutput(resolvedPath);
+    core.setOutput("path", resolvedPath);
+    core.info(`Build output directory validation succeeded for '${resolvedPath}'.`);
+    return 0;
+  } catch (err) {
+    handleBuildFailure(`Build output validation failed: ${errorMessage(err)}`, 1, exitOnFailure);
+    return 1;
+  }
+}
+
+export async function runBuildCommandWithOutputDirFs(
+  options: RunBuildCommandOptions | undefined,
+  fileSystem: OutputDirFileSystem,
+): Promise<number> {
+  const exitOnFailure = options?.exitOnFailure ?? true;
+  const pm = process.env.PACKAGE_MANAGER || "npm";
+
+  const prepared = await prepareBuildCommand(pm, exitOnFailure);
+  if (typeof prepared === "number") return prepared;
+  const parsed = prepared;
+
+  // Resolve the output path and snapshot its state before the build runs, so we can detect
+  // whether the build actually produced new output (stale-artifact protection).
+  const resolvedPath = resolveBuildOutputPath(process.env.BUILD_PATH);
+
+  const beforeBuildState = snapshotBuildOutput(
+    resolvedPath,
+    "before the build",
+    fileSystem,
+    exitOnFailure,
+  );
+  if (typeof beforeBuildState === "number") return beforeBuildState;
+
+  let exitCode: number;
   try {
     exitCode = await executeParsedCommand(parsed);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return handleBuildFailure(`Failed to execute build command: ${msg}`, 1, exitOnFailure);
+    return handleBuildFailure(
+      `Failed to execute build command: ${errorMessage(err)}`,
+      1,
+      exitOnFailure,
+    );
   }
-
   if (exitCode !== 0) {
     return handleBuildFailure(
       `Build command execution failed with exit code ${exitCode}.`,
@@ -470,17 +511,14 @@ export async function runBuildCommandWithOutputDirFs(
   // Stale-artifact protection: compare the output directory state before and after the build.
   // If nothing changed, or the directory could not be fully inspected, fail closed instead of
   // redeploying stale/unknown artifacts.
-  let afterBuildState: Map<string, OutputDirEntry>;
-  try {
-    afterBuildState = captureOutputDirState(resolvedPath, process.cwd(), fileSystem);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return handleBuildFailure(
-      `Unable to fully inspect build output directory '${resolvedPath}' after the build: ${msg}. Refusing to redeploy stale artifacts.`,
-      1,
-      exitOnFailure,
-    );
-  }
+  const afterBuildState = snapshotBuildOutput(
+    resolvedPath,
+    "after the build",
+    fileSystem,
+    exitOnFailure,
+  );
+  if (typeof afterBuildState === "number") return afterBuildState;
+
   if (outputDirStatesEqual(beforeBuildState, afterBuildState)) {
     return handleBuildFailure(
       `Build command succeeded but produced no new output in '${resolvedPath}'. Refusing to redeploy stale artifacts.`,
@@ -489,16 +527,7 @@ export async function runBuildCommandWithOutputDirFs(
     );
   }
 
-  try {
-    validateBuildOutput(resolvedPath);
-    core.setOutput("path", resolvedPath);
-    core.info(`Build output directory validation succeeded for '${resolvedPath}'.`);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return handleBuildFailure(`Build output validation failed: ${msg}`, 1, exitOnFailure);
-  }
-
-  return 0;
+  return publishBuildOutput(resolvedPath, exitOnFailure);
 }
 
 if (process.env.NODE_ENV !== "test" && isMain(import.meta.url)) {

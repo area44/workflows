@@ -62,61 +62,87 @@ interface EvaluationContext {
 
 type Token = string;
 
+const TWO_CHAR_OPERATORS = new Set(["&&", "||", "==", "!="]);
+
+function skipWhitespace(expression: string, index: number): number {
+  let next = index;
+  while (next < expression.length && /\s/.test(expression[next])) next += 1;
+  return next;
+}
+
+function readTwoCharOperator(expression: string, index: number): Token | undefined {
+  const operator = expression.slice(index, index + 2);
+  return TWO_CHAR_OPERATORS.has(operator) ? operator : undefined;
+}
+
+function readQuotedString(
+  expression: string,
+  start: number,
+): { value: Token; nextIndex: number } | undefined {
+  const quote = expression[start];
+  if (quote !== "'" && quote !== '"') return undefined;
+  let value = "";
+  let index = start + 1;
+  while (index < expression.length && expression[index] !== quote) {
+    if (expression[index] === "\\" && index + 1 < expression.length) {
+      value += expression[index + 1];
+      index += 2;
+      continue;
+    }
+    value += expression[index];
+    index += 1;
+  }
+  if (index >= expression.length) {
+    throw new Error(`Unterminated string literal in expression: ${expression}`);
+  }
+  return { value: JSON.stringify(value), nextIndex: index + 1 };
+}
+
+function readWord(
+  expression: string,
+  start: number,
+): { value: Token; nextIndex: number } | undefined {
+  let index = start;
+  while (index < expression.length && /[A-Za-z0-9_.-]/.test(expression[index])) index += 1;
+  return index === start ? undefined : { value: expression.slice(start, index), nextIndex: index };
+}
+
+function readNegation(expression: string, start: number): Token | undefined {
+  return expression[start] === "!" ? "!" : undefined;
+}
+
+function readToken(
+  expression: string,
+  start: number,
+): { value: Token; nextIndex: number } | undefined {
+  const char = expression[start];
+  if (char === "(" || char === ")") return { value: char, nextIndex: start + 1 };
+  const operator = readTwoCharOperator(expression, start);
+  if (operator !== undefined) return { value: operator, nextIndex: start + 2 };
+  const quoted = readQuotedString(expression, start);
+  if (quoted !== undefined) return quoted;
+  const word = readWord(expression, start);
+  if (word !== undefined) return word;
+  const negation = readNegation(expression, start);
+  if (negation !== undefined) return { value: negation, nextIndex: start + 1 };
+  return undefined;
+}
+
 function tokenizeExpression(expression: string): Token[] {
   const tokens: Token[] = [];
   let index = 0;
   while (index < expression.length) {
-    const char = expression[index];
-    if (/\s/.test(char)) {
-      index += 1;
+    const afterWhitespace = skipWhitespace(expression, index);
+    if (afterWhitespace !== index) {
+      index = afterWhitespace;
       continue;
     }
-    const operator = expression.slice(index, index + 2);
-    if (operator === "&&" || operator === "||" || operator === "==" || operator === "!=") {
-      tokens.push(operator);
-      index += 2;
-      continue;
+    const token = readToken(expression, index);
+    if (token === undefined) {
+      throw new Error(`Unexpected character '${expression[index]}' in expression: ${expression}`);
     }
-    if (char === "(" || char === ")") {
-      tokens.push(char);
-      index += 1;
-      continue;
-    }
-    if (char === "'" || char === '"') {
-      const quote = char;
-      let value = "";
-      index += 1;
-      while (index < expression.length && expression[index] !== quote) {
-        if (expression[index] === "\\" && index + 1 < expression.length) {
-          value += expression[index + 1];
-          index += 2;
-          continue;
-        }
-        value += expression[index];
-        index += 1;
-      }
-      if (index >= expression.length) {
-        throw new Error(`Unterminated string literal in expression: ${expression}`);
-      }
-      index += 1; // closing quote
-      tokens.push(JSON.stringify(value));
-      continue;
-    }
-    if (/[A-Za-z0-9_.-]/.test(char)) {
-      let value = "";
-      while (index < expression.length && /[A-Za-z0-9_.-]/.test(expression[index])) {
-        value += expression[index];
-        index += 1;
-      }
-      tokens.push(value);
-      continue;
-    }
-    if (char === "!") {
-      tokens.push("!");
-      index += 1;
-      continue;
-    }
-    throw new Error(`Unexpected character '${char}' in expression: ${expression}`);
+    tokens.push(token.value);
+    index = token.nextIndex;
   }
   return tokens;
 }
@@ -230,33 +256,57 @@ class GhaExpressionEvaluator {
 
   private parsePrimary(): boolean | string {
     const token = this.next();
-    if (token === "(") {
-      const value = this.parseOr();
-      this.expect(")");
-      return value;
-    }
+    if (token === "(") return this.parseParenthesized();
+    if (this.isKeyword(token)) return this.parseKeyword(token);
+    if (this.isReference(token)) return this.parseReference(token);
+    if (token.startsWith('"')) return JSON.parse(token) as string;
+    throw new Error(`Unsupported token '${token}' in expression`);
+  }
+
+  private isKeyword(token: string): boolean {
+    return token === "true" || token === "false" || token === "cancelled" || token === "success";
+  }
+
+  private parseKeyword(token: string): boolean | string {
     if (token === "true") return true;
     if (token === "false") return false;
-    if (token.startsWith('"')) return JSON.parse(token) as string;
-    if (token === "cancelled" || token === "success") {
-      this.expect("(");
-      this.expect(")");
-      return token === "cancelled" ? this.context.cancelled : true;
+    return this.parseFunction(token as "cancelled" | "success");
+  }
+
+  private parseParenthesized(): boolean | string {
+    const value = this.parseOr();
+    this.expect(")");
+    return value;
+  }
+
+  private parseFunction(name: "cancelled" | "success"): boolean {
+    this.expect("(");
+    this.expect(")");
+    return name === "cancelled" ? this.context.cancelled : true;
+  }
+
+  private isReference(token: string): boolean {
+    return token.startsWith("steps.") || token.startsWith("inputs.");
+  }
+
+  private parseReference(token: string): boolean | string {
+    if (token.startsWith("steps.")) return this.parseStepsReference(token);
+    return this.parseInputReference(token);
+  }
+
+  private parseStepsReference(token: string): boolean | string {
+    const parts = token.slice("steps.".length).split(".");
+    if (parts.length === 2 && parts[1] === "outcome") {
+      return this.context.outcomes[parts[0]] ?? "";
     }
-    if (token.startsWith("steps.")) {
-      const parts = token.slice("steps.".length).split(".");
-      if (parts.length === 2 && parts[1] === "outcome") {
-        return this.context.outcomes[parts[0]] ?? "";
-      }
-      if (parts.length === 3 && parts[1] === "outputs") {
-        return this.context.outputs[parts[0]]?.[parts[2]] ?? "";
-      }
-      throw new Error(`Unsupported steps reference '${token}' in expression`);
+    if (parts.length === 3 && parts[1] === "outputs") {
+      return this.context.outputs[parts[0]]?.[parts[2]] ?? "";
     }
-    if (token.startsWith("inputs.")) {
-      return this.context.inputs[token.slice("inputs.".length)] ?? "";
-    }
-    throw new Error(`Unsupported token '${token}' in expression`);
+    throw new Error(`Unsupported steps reference '${token}' in expression`);
+  }
+
+  private parseInputReference(token: string): string {
+    return this.context.inputs[token.slice("inputs.".length)] ?? "";
   }
 }
 

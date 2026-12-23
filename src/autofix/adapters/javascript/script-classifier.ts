@@ -444,62 +444,88 @@ function getVerifiedCapabilities(
   }
   const capabilities = new Set<string>();
   for (const tokens of invocations) {
-    const target = extractDelegatedTarget(tokens);
-    if (target) {
-      if (activePath.has(target)) return null;
-      const targetScript = scripts[target];
-      if (!targetScript) return null;
-      activePath.add(target);
-      try {
-        const childCaps = getVerifiedCapabilities(targetScript, scripts, activePath);
-        if (!childCaps) return null;
-        for (const cap of childCaps) capabilities.add(cap);
-      } finally {
-        activePath.delete(target);
-      }
-      continue;
-    }
-    const wrappedScript = extractShellWrapperScript(tokens);
-    if (wrappedScript !== undefined) {
-      const childCaps = getVerifiedCapabilities(wrappedScript, scripts, activePath);
-      if (!childCaps) return null;
-      for (const cap of childCaps) capabilities.add(cap);
-      continue;
-    }
-    let hasFormat = false;
-    let hasLint = false;
-    if (
-      isPrettierWrite(tokens) ||
-      isOxfmtWrite(tokens) ||
-      isBiomeFormatWrite(tokens) ||
-      isVpFmtWrite(tokens)
-    ) {
-      hasFormat = true;
-    }
-    if (
-      isEslintFix(tokens) ||
-      isOxlintFix(tokens) ||
-      isBiomeLintWrite(tokens) ||
-      isVpLintFix(tokens)
-    ) {
-      hasLint = true;
-    }
-    if (isBiomeCheckWrite(tokens)) {
-      hasFormat = true;
-      hasLint = true;
-    }
-    const [exe, sub] = tokens;
-    if (exe === "vp" && sub === "check") {
-      if (tokens.some((t) => t === "--fix" || t.startsWith("--fix="))) {
-        hasFormat = true;
-        hasLint = true;
-      }
-    }
-    if (!hasFormat && !hasLint) return null;
-    if (hasFormat) capabilities.add("format");
-    if (hasLint) capabilities.add("lint");
+    const invocationCapabilities = getCapabilitiesForInvocation(tokens, scripts, activePath);
+    if (invocationCapabilities === null) return null;
+    for (const cap of invocationCapabilities) capabilities.add(cap);
   }
   return capabilities;
+}
+
+function getCapabilitiesForInvocation(
+  tokens: string[],
+  scripts: Record<string, string>,
+  activePath: Set<string>,
+): Set<string> | null {
+  const delegated = getDelegatedCapabilities(tokens, scripts, activePath);
+  if (delegated !== undefined) return delegated;
+  return getDirectCapabilities(tokens);
+}
+
+/**
+ * Resolves a delegated script invocation or a shell wrapper. Returns `undefined` when the
+ * invocation is a direct command (not delegated/wrapped), `null` when it cannot be verified
+ * (cycle or missing target), and the verified capabilities otherwise.
+ */
+function getDelegatedCapabilities(
+  tokens: string[],
+  scripts: Record<string, string>,
+  activePath: Set<string>,
+): Set<string> | null | undefined {
+  const target = extractDelegatedTarget(tokens);
+  if (target) {
+    if (activePath.has(target)) return null;
+    const targetScript = scripts[target];
+    if (!targetScript) return null;
+    activePath.add(target);
+    try {
+      return getVerifiedCapabilities(targetScript, scripts, activePath);
+    } finally {
+      activePath.delete(target);
+    }
+  }
+  const wrappedScript = extractShellWrapperScript(tokens);
+  if (wrappedScript === undefined) return undefined;
+  return getVerifiedCapabilities(wrappedScript, scripts, activePath);
+}
+
+function getDirectCapabilities(tokens: string[]): Set<string> | null {
+  const capabilities = new Set<string>();
+  if (isFormatCommand(tokens)) capabilities.add("format");
+  if (isLintCommand(tokens)) capabilities.add("lint");
+  return capabilities.size > 0 ? capabilities : null;
+}
+
+function isFormatCommand(tokens: string[]): boolean {
+  if (
+    isPrettierWrite(tokens) ||
+    isOxfmtWrite(tokens) ||
+    isBiomeFormatWrite(tokens) ||
+    isVpFmtWrite(tokens)
+  ) {
+    return true;
+  }
+  if (isBiomeCheckWrite(tokens)) return true;
+  return isVpCheckWithFix(tokens);
+}
+
+function isLintCommand(tokens: string[]): boolean {
+  if (
+    isEslintFix(tokens) ||
+    isOxlintFix(tokens) ||
+    isBiomeLintWrite(tokens) ||
+    isVpLintFix(tokens)
+  ) {
+    return true;
+  }
+  if (isBiomeCheckWrite(tokens)) return true;
+  return isVpCheckWithFix(tokens);
+}
+
+function isVpCheckWithFix(tokens: string[]): boolean {
+  const [exe, sub] = tokens;
+  return (
+    exe === "vp" && sub === "check" && tokens.some((t) => t === "--fix" || t.startsWith("--fix="))
+  );
 }
 
 function hasVerifiedCombinedFixCommand(
