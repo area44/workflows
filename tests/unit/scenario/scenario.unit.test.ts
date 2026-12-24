@@ -67,3 +67,29 @@ describe("Scenario factory — symlink traversal protection", () => {
     expect(fs.readFileSync(path.join(tempDir, "subdir", "file.txt"), "utf8")).toBe("content");
   });
 });
+
+describe("Scenario factory — cleanup lifecycle", () => {
+  it("removes auto-created scenario directories on cleanupScenarios()", () => {
+    const dir = createScenario();
+    expect(fs.existsSync(dir)).toBe(true);
+    cleanupScenarios();
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
+  it("does not remove caller-supplied directories on cleanupScenarios()", () => {
+    const callerDir = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-caller-"));
+    const result = createScenario({ dir: callerDir });
+    expect(result).toBe(callerDir);
+    expect(fs.existsSync(callerDir)).toBe(true);
+    cleanupScenarios();
+    expect(fs.existsSync(callerDir)).toBe(true);
+    fs.rmSync(callerDir, { recursive: true, force: true });
+  });
+
+  it("cleanupScenarios is safe to call multiple times", () => {
+    createScenario();
+    cleanupScenarios();
+    cleanupScenarios();
+    expect(true).toBe(true);
+  });
+});

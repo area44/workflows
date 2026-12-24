@@ -104,15 +104,17 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
     });
 
     const plan = await planFromDir(dir);
-    expect(plan.tasks).toHaveLength(3);
-    // Root-level Prettier covers format for the whole workspace.
+    // Root-level Prettier covers format at the root scope only; members are independent scopes
+    // and receive the Vite+ fallback for capabilities they lack.
+    expect(plan.tasks).toHaveLength(5);
     expect(plan.tasks.some((t) => t.id === "prettier-format" && t.cwd === dir)).toBe(true);
-    // Members have no lint tool, so each member receives the Vite+ lint fallback.
-    const lintTasks = plan.tasks.filter((t) => t.id === "vite-plus-lint-fix");
-    expect(lintTasks).toHaveLength(2);
-    expect(lintTasks.map((t) => t.cwd).sort()).toEqual(
-      [path.join(dir, "packages", "a"), path.join(dir, "packages", "b")].sort(),
-    );
+    for (const memberDir of [path.join(dir, "packages", "a"), path.join(dir, "packages", "b")]) {
+      expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === memberDir)).toBe(true);
+      expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === memberDir)).toBe(
+        true,
+      );
+    }
+    expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === dir)).toBe(false);
     expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["prettier", "vite-plus"]);
   });
 
@@ -134,10 +136,17 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
     // Root intentionally has no source files.
 
     const plan = await planFromDir(dir);
-    expect(plan.tasks).toHaveLength(3);
+    // Root-level Prettier covers format at the root scope only; members are independent scopes
+    // and receive the Vite+ fallback for capabilities they lack.
+    expect(plan.tasks).toHaveLength(5);
     expect(plan.tasks.some((t) => t.id === "prettier-format" && t.cwd === dir)).toBe(true);
-    const lintTasks = plan.tasks.filter((t) => t.id === "vite-plus-lint-fix");
-    expect(lintTasks).toHaveLength(2);
+    for (const memberDir of [path.join(dir, "packages", "a"), path.join(dir, "packages", "b")]) {
+      expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === memberDir)).toBe(true);
+      expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === memberDir)).toBe(
+        true,
+      );
+    }
+    expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === dir)).toBe(false);
     expect(plan.tasks.every((t) => t.capability === "format" || t.capability === "lint")).toBe(
       true,
     );
@@ -530,11 +539,23 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
       });
 
       const plan = await planFromDir(dir);
-      expect(plan.tasks).toHaveLength(2);
+      // Root-level Prettier/ESLint cover root scope only; members are independent scopes and
+      // receive the Vite+ fallback for capabilities they lack.
+      expect(plan.tasks).toHaveLength(6);
       expect(plan.tasks.some((t) => t.id === "prettier-format" && t.cwd === dir)).toBe(true);
       expect(plan.tasks.some((t) => t.id === "eslint-lint-fix" && t.cwd === dir)).toBe(true);
-      expect(plan.tasks.some((t) => toolIsVitePlus(t))).toBe(false);
-      expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["eslint", "prettier"]);
+      const memberDirs2 = [path.join(dir, "packages", "a"), path.join(dir, "packages", "b")];
+      for (const memberDir of memberDirs2) {
+        expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === memberDir)).toBe(true);
+        expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === memberDir)).toBe(
+          true,
+        );
+      }
+      expect(plan.selectedTools.map((t) => t.id).sort()).toEqual([
+        "eslint",
+        "prettier",
+        "vite-plus",
+      ]);
     });
 
     it("a configured-but-ineligible member tool does not block fallback", async () => {
@@ -609,6 +630,93 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
         "prettier",
         "vite-plus",
       ]);
+    });
+
+    it("root source and member source both get Vite+ fallback when no tool is configured", async () => {
+      const dir = tempDir();
+      const [a, b] = memberRoot(dir);
+      writeTree(dir, {
+        "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+        "src/index.ts": "export const root = 1;\n",
+        "packages/a/package.json": JSON.stringify({ name: "a", private: true }),
+        "packages/a/src/index.ts": "export const a = 1;\n",
+        "packages/b/package.json": JSON.stringify({ name: "b", private: true }),
+        "packages/b/src/index.ts": "export const b = 2;\n",
+      });
+
+      const plan = await planFromDir(dir);
+      // Root source gets Vite+ format and lint at the workspace root.
+      expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === dir)).toBe(true);
+      expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === dir)).toBe(true);
+      // Each member source gets its own Vite+ format and lint tasks.
+      for (const memberDir of [a, b]) {
+        expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === memberDir)).toBe(true);
+        expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === memberDir)).toBe(
+          true,
+        );
+      }
+      expect(plan.tasks).toHaveLength(6);
+      expect(plan.selectedTools.map((t) => t.id)).toEqual(["vite-plus"]);
+    });
+
+    it("root without source does not receive Vite+ fallback, members do", async () => {
+      const dir = tempDir();
+      const [a, b] = memberRoot(dir);
+      writeTree(dir, {
+        "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+        // Root intentionally has no source files.
+        "packages/a/package.json": JSON.stringify({ name: "a", private: true }),
+        "packages/a/src/index.ts": "export const a = 1;\n",
+        "packages/b/package.json": JSON.stringify({ name: "b", private: true }),
+        "packages/b/src/index.ts": "export const b = 2;\n",
+      });
+
+      const plan = await planFromDir(dir);
+      // No Vite+ tasks at the root because there is no root source.
+      expect(plan.tasks.some((t) => toolIsVitePlus(t) && t.cwd === dir)).toBe(false);
+      // Each member source gets Vite+ format and lint.
+      for (const memberDir of [a, b]) {
+        expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === memberDir)).toBe(true);
+        expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === memberDir)).toBe(
+          true,
+        );
+      }
+      expect(plan.tasks).toHaveLength(4);
+      expect(plan.selectedTools.map((t) => t.id)).toEqual(["vite-plus"]);
+    });
+
+    it("root-level Prettier covers root format; members still get per-member fallback", async () => {
+      const dir = tempDir();
+      const [a, b] = memberRoot(dir);
+      writeTree(dir, {
+        "package.json": JSON.stringify({
+          name: "root",
+          private: true,
+          workspaces: ["packages/*"],
+          devDependencies: { prettier: "^3.0.0" },
+        }),
+        ".prettierrc": "{}",
+        "src/index.ts": "export const root = 1;\n",
+        "packages/a/package.json": JSON.stringify({ name: "a", private: true }),
+        "packages/a/src/index.ts": "export const a = 1;\n",
+        "packages/b/package.json": JSON.stringify({ name: "b", private: true }),
+        "packages/b/src/index.ts": "export const b = 2;\n",
+      });
+
+      const plan = await planFromDir(dir);
+      // Root format is covered by Prettier at the root; root does not get Vite+ format.
+      expect(plan.tasks.some((t) => t.id === "prettier-format" && t.cwd === dir)).toBe(true);
+      expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === dir)).toBe(false);
+      // Root lint still falls back to Vite+ at the root.
+      expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === dir)).toBe(true);
+      // Members are independent: members A and B get Vite+ format+lint (root coverage does not
+      // suppress per-member fallback).
+      for (const memberDir of [a, b]) {
+        expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === memberDir)).toBe(true);
+        expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === memberDir)).toBe(
+          true,
+        );
+      }
     });
   });
 });

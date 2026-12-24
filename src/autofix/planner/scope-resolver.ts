@@ -281,18 +281,48 @@ export async function processCandidateTools(
       adapter.id === "vite-plus" && hasMembers && !isVitePlusConfiguredAtRoot(context);
 
     if (isVitePlusFallback) {
+      // Vite+ is the default fallback. When the workspace has folded members it runs per
+      // member for capabilities that member still lacks. The workspace root is treated as
+      // its own scope: if the root has source, Vite+ runs at the root for capabilities the
+      // root lacks, independently of per-member coverage. Root coverage does not suppress
+      // per-member fallback, and per-member coverage does not suppress root fallback — they
+      // operate on different source directories.
+      // The workspace root is its own scope. `context.javascript.hasSource` reflects the
+      // whole workspace (project-discovery assigns member source files to the root group),
+      // so determine root-only source from source files that are not inside any member dir.
+      const isUnderMemberDir = (file: string) =>
+        memberDirs.some((m) => file === m || file.startsWith(`${m}${path.sep}`));
+      const rootSourceFiles = (context.javascript?.sourceFiles ?? []).filter(
+        (file) => !isUnderMemberDir(file),
+      );
+      const rootHasSource = rootSourceFiles.length > 0;
+
+      // Root scope (workspace root as its own scope).
+      if (rootHasSource) {
+        for (const rootTask of capabilityKept) {
+          const cap = rootTask.capability;
+          if (workspaceScope.has(cap)) continue;
+          anyKept = true;
+          allKept.push({
+            ...rootTask,
+            cwd: context.cwd,
+            provisioningCwd: context.cwd,
+            providerId: candidate.providerId,
+          });
+          addTaskCapability(workspaceScope, rootTask);
+        }
+      }
+
+      // Member scopes: each member is independent, tracked per member directory.
       for (const rootTask of capabilityKept) {
         const cap = rootTask.capability;
-        const workspaceCovered = workspaceScope.has(cap);
         for (const memberDir of memberDirs) {
           const memberScopeKey = `${candidate.scope}:member:${memberDir}`;
           const memberCaps = getOrCreateScopeCapabilities(
             coveredCapabilitiesByScope,
             memberScopeKey,
           );
-          if (memberCaps.has(cap) || workspaceCovered) {
-            continue;
-          }
+          if (memberCaps.has(cap)) continue;
           anyKept = true;
           allKept.push({
             ...rootTask,
@@ -303,7 +333,7 @@ export async function processCandidateTools(
           addTaskCapability(memberCaps, rootTask);
         }
       }
-      // Root-level Vite+ tasks that could not be mapped to an uncovered member are skipped.
+      // Root-level Vite+ tasks that could not be mapped to an uncovered scope are skipped.
       allSkipped.push(...capabilityKept);
     } else {
       const isWorkspaceWide = capabilityKept.every((t) => t.cwd === context.cwd);

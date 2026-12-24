@@ -7,22 +7,31 @@ interface WorkspaceOptions {
   name?: string;
   /** Parent directory. Defaults to the OS temp directory. */
   dir?: string;
-  /** Automatically remove the directory when the process exits. Default true. */
+  /**
+   * Automatically register the directory for cleanup via `cleanupWorkspaces()`.
+   * Defaults to `true` when no explicit `dir` is supplied (caller-owned dirs are
+   * never auto-registered). Explicitly set `false` to opt out.
+   */
   autoCleanup?: boolean;
 }
 
 /**
  * Create an isolated temporary workspace directory.
  *
- * Directories created without an explicit `dir` are registered for
- * deterministic cleanup via `cleanupWorkspaces()`. Callers that supply `dir`
- * own that directory's lifetime.
+ * Directories created without an explicit `dir` (and without `autoCleanup: false`)
+ * are registered for deterministic cleanup via `cleanupWorkspaces()`. Callers that
+ * supply `dir` own that directory's lifetime and are not auto-registered.
  */
 export function createWorkspace(options: WorkspaceOptions = {}): string {
   const parent = options.dir ?? os.tmpdir();
   const name = options.name ?? `workspace-${process.pid}-${Date.now()}`;
   const target = fs.mkdtempSync(path.join(parent, `${name}-`));
   fs.mkdirSync(target, { recursive: true });
+
+  const autoCleanup = options.autoCleanup !== false && options.dir === undefined;
+  if (autoCleanup) {
+    registerWorkspace(target);
+  }
   return target;
 }
 
@@ -40,15 +49,16 @@ export function removeWorkspace(dir: string): void {
 let createdWorkspaceDirs: string[] = [];
 
 /**
- * Register a workspace directory for automatic cleanup at process exit.
+ * Register a workspace directory for automatic cleanup at process exit / via
+ * `cleanupWorkspaces()`.
  */
 export function registerWorkspace(dir: string): void {
   createdWorkspaceDirs.push(dir);
 }
 
 /**
- * Remove every workspace registered via `registerWorkspace` (or `createWorkspace`
- * when `autoCleanup` is not disabled). Safe to call multiple times.
+ * Remove every workspace registered via `registerWorkspace` (including those
+ * created by `createWorkspace` with auto-cleanup). Safe to call multiple times.
  */
 export function cleanupWorkspaces(): void {
   for (const dir of createdWorkspaceDirs) {

@@ -1,9 +1,8 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { createConsumerProject } from "./consumer-project";
-import { createWorkspace, cleanupWorkspaces, removeWorkspace } from "./workspace";
+import { createWorkspace, cleanupWorkspaces } from "./workspace";
 
 export interface ScenarioOptions {
   /** Base name for the generated project directory (a unique suffix is appended). */
@@ -37,22 +36,17 @@ export interface ScenarioOptions {
   allowNonEmpty?: boolean;
 }
 
-let createdScenarioDirs: string[] = [];
-
 /**
  * Generate a consumer project scenario and return its absolute path.
  *
  * When `dir` is omitted, a fresh `mkdtemp` directory under the OS temp dir is
- * created and registered for automatic cleanup via `cleanupScenarios()`.
- * When `dir` is provided, the caller owns the directory lifetime.
+ * created (via `createWorkspace`, which auto-registers it) and cleaned up via
+ * `cleanupScenarios()`. When `dir` is provided, the caller owns the directory
+ * lifetime.
  */
 export function createScenario(options: ScenarioOptions = {}): string {
   const target = options.dir ?? createWorkspace({ name: `workflows-scenario-${process.pid}` });
   fs.mkdirSync(target, { recursive: true });
-
-  if (options.dir === undefined) {
-    createdScenarioDirs.push(target);
-  }
 
   createConsumerProject(target, {
     action: options.action,
@@ -121,7 +115,6 @@ export function createScenario(options: ScenarioOptions = {}): string {
  */
 export function cleanupScenarios(): void {
   cleanupWorkspaces();
-  createdScenarioDirs = [];
 }
 
 /**
