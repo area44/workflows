@@ -1,4 +1,4 @@
-import { createScenario, cleanupScenarios, presets } from "@tests/helpers/scenario";
+import { createScenario, cleanupScenarios, presets } from "@tests/support/scenario";
 /**
  * Integration tests for Rust consumer projects.
  *

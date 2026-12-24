@@ -1,5 +1,5 @@
-import { createConsumerProject } from "@tests/helpers/consumer-project/index";
-import { writeFile } from "@tests/helpers/write";
+import { createConsumerProject } from "@tests/support/consumer-project";
+import { writeFile } from "@tests/support/files";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

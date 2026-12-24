@@ -1,4 +1,4 @@
-import { writeFile } from "@tests/helpers/write";
+import { writeFile } from "@tests/support/files";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

@@ -1,5 +1,5 @@
 import * as core from "@actions/core";
-import { createConsumerProject } from "@tests/helpers/consumer-project/index";
+import { createConsumerProject } from "@tests/support/consumer-project";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
