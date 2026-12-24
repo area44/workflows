@@ -150,10 +150,10 @@ function readPackageJson(dir: string): JsPackageManifest | undefined {
   }
 }
 
-function directoryToolState(
+async function directoryToolState(
   dir: string,
   config: AdapterConfig,
-): { configured: boolean; declared: boolean; hasExecutable: boolean } {
+): Promise<{ configured: boolean; declared: boolean; hasExecutable: boolean }> {
   const pkg = readPackageJson(dir);
   const declared = pkg
     ? hasDependency(pkg, config.requiredPackage) ||
@@ -162,7 +162,10 @@ function directoryToolState(
   const configured =
     Boolean(pkg && config.pkgConfigKeys?.some((key) => pkg[key])) ||
     config.configFiles.some((file) => fs.existsSync(path.join(dir, file)));
-  const hasExecutable = Boolean(resolveProjectBinary(dir, config.executable));
+  // NOTE: resolveProjectBinary is async (PATH fallback). Await it here so a
+  // config-only member with no declared dependency and no executable is not
+  // wrongly treated as eligible (Boolean of a pending promise is always true).
+  const hasExecutable = Boolean(await resolveProjectBinary(dir, config.executable));
   return { configured, declared, hasExecutable };
 }
 
@@ -172,13 +175,19 @@ function directoryToolState(
  * declared dependency or an executable; configuration alone without either is not eligible
  * (and must not block the fallback for the other capability).
  */
-function resolveToolOwnership(context: ProjectContext, config: AdapterConfig): ToolOwnership {
-  const root = directoryToolState(context.cwd, config);
+async function resolveToolOwnership(
+  context: ProjectContext,
+  config: AdapterConfig,
+): Promise<ToolOwnership> {
+  const root = await directoryToolState(context.cwd, config);
   const rootEligible = root.configured && (root.declared || root.hasExecutable);
-  const memberDirs = (context.javascript?.memberDirs ?? []).filter((dir) => {
-    const state = directoryToolState(dir, config);
-    return state.configured && (state.declared || state.hasExecutable);
-  });
+  const memberDirs: string[] = [];
+  for (const dir of context.javascript?.memberDirs ?? []) {
+    const state = await directoryToolState(dir, config);
+    if (state.configured && (state.declared || state.hasExecutable)) {
+      memberDirs.push(dir);
+    }
+  }
   return { rootEligible, memberDirs };
 }
 
@@ -198,7 +207,7 @@ export abstract class BaseToolAdapter implements ToolAdapter {
   public async detect(context: ProjectContext): Promise<AdapterDetectionResult> {
     const rootResult = await this.detectRoot(context);
     if (rootResult.detected && rootResult.isEligible !== false) return rootResult;
-    const ownership = resolveToolOwnership(context, this.config);
+    const ownership = await resolveToolOwnership(context, this.config);
     if (ownership.rootEligible) return rootResult;
     if (ownership.memberDirs.length > 0) {
       return {
@@ -215,7 +224,7 @@ export abstract class BaseToolAdapter implements ToolAdapter {
 
   public async plan(context: ProjectContext): Promise<ExecutionTask[]> {
     if (this.config.customPlan) return this.config.customPlan(context);
-    const ownership = resolveToolOwnership(context, this.config);
+    const ownership = await resolveToolOwnership(context, this.config);
     if (ownership.rootEligible) return this.plannedTasksFor(context);
     if (ownership.memberDirs.length > 0) {
       return ownership.memberDirs.flatMap((dir) =>

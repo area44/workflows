@@ -183,3 +183,74 @@ describe("script trust boundary: environment wrappers", () => {
     expect(resolveScriptTasks({ fix: "FOO=bar prettier --write ." })).toHaveLength(1);
   });
 });
+
+describe("script trust boundary: duplicate suppression for fix scripts", () => {
+  it("does not add a separate format task when fix directly covers format", () => {
+    const tasks = resolveScriptTasks({
+      fix: "prettier --write .",
+      format: "prettier --write .",
+    });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].scriptName).toBe("fix");
+  });
+
+  it("does not add a separate lint task when fix directly covers lint", () => {
+    const tasks = resolveScriptTasks({
+      fix: "eslint --fix .",
+      "lint:fix": "eslint --fix .",
+    });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].scriptName).toBe("fix");
+  });
+
+  it("does not add separate format and lint tasks when fix covers both", () => {
+    const tasks = resolveScriptTasks({
+      fix: "prettier --write . && eslint --fix .",
+      format: "prettier --write .",
+      lint: "eslint --fix .",
+    });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].scriptName).toBe("fix");
+    expect(tasks[0].capabilities).toEqual(expect.arrayContaining(["format", "lint"]));
+  });
+
+  it("does not add a separate format task when fix delegates to the format script", () => {
+    const tasks = resolveScriptTasks({
+      fix: "npm run format",
+      format: "prettier --write .",
+    });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].scriptName).toBe("fix");
+  });
+
+  it("still adds a lint task when fix covers format but not lint", () => {
+    const tasks = resolveScriptTasks({
+      fix: "prettier --write .",
+      format: "prettier --write .",
+      "lint:fix": "eslint --fix .",
+    });
+    expect(tasks).toHaveLength(2);
+    expect(tasks.map((t) => t.scriptName).sort()).toEqual(["fix", "lint:fix"]);
+  });
+
+  it("still adds a format task when fix covers lint but not format", () => {
+    const tasks = resolveScriptTasks({
+      fix: "eslint --fix .",
+      format: "prettier --write .",
+      "lint:fix": "eslint --fix .",
+    });
+    expect(tasks).toHaveLength(2);
+    expect(tasks.map((t) => t.scriptName).sort()).toEqual(["fix", "format"]);
+  });
+
+  it("suppresses duplicates using the hook-expanded fix body", () => {
+    const tasks = resolveScriptTasks({
+      fix: "prettier --write .",
+      prefix: "eslint --fix .",
+      format: "prettier --write .",
+      "lint:fix": "eslint --fix .",
+    });
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].scriptName).toBe("fix");
+  });
+});

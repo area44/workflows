@@ -6,7 +6,6 @@ export interface ScriptMapping {
   scriptName: string;
 }
 
-import { delegatesToScript } from "./delegation-analyzer";
 import {
   expandScriptWithHooks,
   resolveFormatScript,
@@ -16,6 +15,7 @@ import {
   hasVerifiedFullCheckCommand,
   hasVerifiedCombinedFixCommand,
   checkCoverage,
+  getVerifiedCapabilities,
 } from "./script-classifier";
 
 function shouldIncludeFormatWithFix(
@@ -24,8 +24,13 @@ function shouldIncludeFormatWithFix(
   formatScript?: string,
 ): boolean {
   if (!formatScript || formatScript === fixScript) return false;
-  const fixBody = scripts[fixScript] || "";
-  return !delegatesToScript(fixBody, formatScript, scripts);
+  const fixBody = expandScriptWithHooks(fixScript, scripts) || scripts[fixScript] || "";
+  // Suppress the independent format task when the fix script itself (lifecycle
+  // hooks expanded) already verifiably covers formatting, directly or by
+  // delegating to the format script. Otherwise the same capability would be
+  // executed twice: once by `fix` and once by the standalone `format` script.
+  const capabilities = getVerifiedCapabilities(fixBody, scripts);
+  return capabilities === null || !capabilities.has("format");
 }
 
 function shouldIncludeLintWithFix(
@@ -34,8 +39,9 @@ function shouldIncludeLintWithFix(
   lintScript?: string,
 ): boolean {
   if (!lintScript || lintScript === fixScript) return false;
-  const fixBody = scripts[fixScript] || "";
-  return !delegatesToScript(fixBody, lintScript, scripts);
+  const fixBody = expandScriptWithHooks(fixScript, scripts) || scripts[fixScript] || "";
+  const capabilities = getVerifiedCapabilities(fixBody, scripts);
+  return capabilities === null || !capabilities.has("lint");
 }
 
 function createFixScriptMappings(

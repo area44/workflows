@@ -608,4 +608,5 @@ export {
   hasVerifiedFullCheckCommand,
   hasVerifiedCombinedFixCommand,
   checkCoverage,
+  getVerifiedCapabilities,
 };

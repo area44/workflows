@@ -104,16 +104,16 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
     });
 
     const plan = await planFromDir(dir);
-    expect(plan.tasks.length).toBeGreaterThan(0);
-    // All tasks run at the workspace root, never per member.
-    expect(plan.tasks.every((task) => task.cwd === dir)).toBe(true);
-    expect(plan.tasks.some((task) => task.cwd.startsWith(path.join(dir, "packages")))).toBe(false);
-    expectOneTaskPerCapability(plan, "prettier");
-    expect(capabilities(plan, "prettier")).toEqual(["format"]);
-    // Vite+ fills the uncovered lint capability.
-    expect(capabilities(plan, "vite-plus")).toEqual(["lint"]);
-    expect(plan.selectedTools.some((tool) => tool.id === "prettier")).toBe(true);
-    expect(plan.selectedTools.some((tool) => tool.id === "vite-plus")).toBe(true);
+    expect(plan.tasks).toHaveLength(3);
+    // Root-level Prettier covers format for the whole workspace.
+    expect(plan.tasks.some((t) => t.id === "prettier-format" && t.cwd === dir)).toBe(true);
+    // Members have no lint tool, so each member receives the Vite+ lint fallback.
+    const lintTasks = plan.tasks.filter((t) => t.id === "vite-plus-lint-fix");
+    expect(lintTasks).toHaveLength(2);
+    expect(lintTasks.map((t) => t.cwd).sort()).toEqual(
+      [path.join(dir, "packages", "a"), path.join(dir, "packages", "b")].sort(),
+    );
+    expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["prettier", "vite-plus"]);
   });
 
   it("plans a root without source from member source at the folded root", async () => {
@@ -134,10 +134,13 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
     // Root intentionally has no source files.
 
     const plan = await planFromDir(dir);
-    expect(plan.tasks.length).toBeGreaterThan(0);
-    expect(plan.tasks.every((task) => task.cwd === dir)).toBe(true);
-    expect(capabilities(plan, "prettier")).toEqual(["format"]);
-    expect(capabilities(plan, "vite-plus")).toEqual(["lint"]);
+    expect(plan.tasks).toHaveLength(3);
+    expect(plan.tasks.some((t) => t.id === "prettier-format" && t.cwd === dir)).toBe(true);
+    const lintTasks = plan.tasks.filter((t) => t.id === "vite-plus-lint-fix");
+    expect(lintTasks).toHaveLength(2);
+    expect(plan.tasks.every((t) => t.capability === "format" || t.capability === "lint")).toBe(
+      true,
+    );
   });
 
   it("uses a Vite+ declaration in the workspace root instead of npx per member", async () => {
@@ -406,5 +409,187 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
     expect(plan.tasks.filter((task) => task.capability === "format")).toHaveLength(1);
     expect(plan.tasks.filter((task) => task.capability === "lint")).toHaveLength(1);
     expect(plan.tasks.some((task) => task.toolId === "vite-plus")).toBe(true);
+  });
+
+  describe("workspace member capability coverage", () => {
+    const memberRoot = (dir: string) => [
+      path.join(dir, "packages", "a"),
+      path.join(dir, "packages", "b"),
+    ];
+
+    it("prettier only in member A; member B gets fallback formatting", async () => {
+      const dir = tempDir();
+      const [a, b] = memberRoot(dir);
+      writeTree(dir, {
+        "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+        "packages/a/package.json": JSON.stringify({
+          name: "a",
+          private: true,
+          devDependencies: { prettier: "^3.0.0" },
+        }),
+        "packages/a/.prettierrc": "{}",
+        "packages/a/src/index.ts": "export const a = 1;\n",
+        "packages/b/package.json": JSON.stringify({ name: "b", private: true }),
+        "packages/b/src/index.ts": "export const b = 2;\n",
+      });
+
+      const plan = await planFromDir(dir);
+      expect(plan.tasks.some((t) => t.id === "prettier-format" && t.cwd === a)).toBe(true);
+      // Member B has no configured tool, so it receives the Vite+ fallback.
+      expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === b)).toBe(true);
+      // Member A is covered by Prettier, so it must not get a duplicate fallback.
+      expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === a)).toBe(false);
+      expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["prettier", "vite-plus"]);
+    });
+
+    it("eslint only in member A; member B gets fallback linting", async () => {
+      const dir = tempDir();
+      const [a, b] = memberRoot(dir);
+      writeTree(dir, {
+        "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+        "packages/a/package.json": JSON.stringify({
+          name: "a",
+          private: true,
+          devDependencies: { eslint: "^9.0.0" },
+        }),
+        "packages/a/eslint.config.js": "export default [];\n",
+        "packages/a/src/index.ts": "export const a = 1;\n",
+        "packages/b/package.json": JSON.stringify({ name: "b", private: true }),
+        "packages/b/src/index.ts": "export const b = 2;\n",
+      });
+
+      const plan = await planFromDir(dir);
+      expect(plan.tasks.some((t) => t.id === "eslint-lint-fix" && t.cwd === a)).toBe(true);
+      // Member B has no configured tool, so it receives the Vite+ fallback.
+      expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === b)).toBe(true);
+      // Member A is covered by ESLint, so it must not get a duplicate fallback.
+      expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === a)).toBe(false);
+      expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["eslint", "vite-plus"]);
+    });
+
+    it("both members have the same tool; no duplicate fallback", async () => {
+      const dir = tempDir();
+      const [a, b] = memberRoot(dir);
+      const memberPkg = (name: string) =>
+        JSON.stringify({
+          name,
+          private: true,
+          devDependencies: { prettier: "^3.0.0", eslint: "^9.0.0" },
+        });
+      writeTree(dir, {
+        "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+        "packages/a/package.json": memberPkg("a"),
+        "packages/a/.prettierrc": "{}",
+        "packages/a/eslint.config.js": "export default [];\n",
+        "packages/a/src/index.ts": "export const a = 1;\n",
+        "packages/b/package.json": memberPkg("b"),
+        "packages/b/.prettierrc": "{}",
+        "packages/b/eslint.config.js": "export default [];\n",
+        "packages/b/src/index.ts": "export const b = 2;\n",
+      });
+
+      const plan = await planFromDir(dir);
+      expect(plan.tasks).toHaveLength(4);
+      for (const taskId of ["prettier-format", "eslint-lint-fix"]) {
+        const memberTasks = plan.tasks.filter((t) => t.id === taskId);
+        expect(memberTasks).toHaveLength(2);
+        expect(memberTasks.map((t) => t.cwd).sort()).toEqual([a, b].sort());
+      }
+      expect(plan.tasks.some((t) => toolIsVitePlus(t))).toBe(false);
+      expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["eslint", "prettier"]);
+    });
+
+    it("a root-level tool covers the entire workspace", async () => {
+      const dir = tempDir();
+      writeTree(dir, {
+        "package.json": JSON.stringify({
+          name: "root",
+          private: true,
+          workspaces: ["packages/*"],
+          devDependencies: { prettier: "^3.0.0", eslint: "^9.0.0" },
+        }),
+        ".prettierrc": "{}",
+        "eslint.config.js": "export default [];\n",
+        "src/index.ts": "export const root = 1;\n",
+        "packages/a/package.json": JSON.stringify({ name: "a", private: true }),
+        "packages/a/src/index.ts": "export const a = 1;\n",
+        "packages/b/package.json": JSON.stringify({ name: "b", private: true }),
+        "packages/b/src/index.ts": "export const b = 2;\n",
+      });
+
+      const plan = await planFromDir(dir);
+      expect(plan.tasks).toHaveLength(2);
+      expect(plan.tasks.some((t) => t.id === "prettier-format" && t.cwd === dir)).toBe(true);
+      expect(plan.tasks.some((t) => t.id === "eslint-lint-fix" && t.cwd === dir)).toBe(true);
+      expect(plan.tasks.some((t) => toolIsVitePlus(t))).toBe(false);
+      expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["eslint", "prettier"]);
+    });
+
+    it("a configured-but-ineligible member tool does not block fallback", async () => {
+      const dir = tempDir();
+      const [a, b] = memberRoot(dir);
+      writeTree(dir, {
+        "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+        // Member A declares Oxlint config but no dependency/executable: ineligible.
+        "packages/a/package.json": JSON.stringify({ name: "a", private: true }),
+        "packages/a/.oxlintrc.json": "{}",
+        "packages/a/src/index.ts": "export const a = 1;\n",
+        // Member B has Oxlint installed and configured.
+        "packages/b/package.json": JSON.stringify({
+          name: "b",
+          private: true,
+          devDependencies: { oxlint: "^1.0.0" },
+        }),
+        "packages/b/.oxlintrc.json": "{}",
+        "packages/b/src/index.ts": "export const b = 2;\n",
+      });
+
+      const plan = await planFromDir(dir);
+      console.error(
+        "SCEN5 TASKS:",
+        JSON.stringify(plan.tasks.map((t) => ({ id: t.id, cwd: t.cwd, toolId: t.toolId }))),
+      );
+      // Member A falls back to Vite+; the ineligible config does not block it.
+      expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === a)).toBe(true);
+      // Member B uses Oxlint.
+      expect(plan.tasks.some((t) => t.id === "oxlint-lint-fix" && t.cwd === b)).toBe(true);
+      expect(plan.tasks.some((t) => t.id === "oxlint-lint-fix" && t.cwd === a)).toBe(false);
+      expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["oxlint", "vite-plus"]);
+    });
+
+    it("multiple members use different tools", async () => {
+      const dir = tempDir();
+      const [a, b] = memberRoot(dir);
+      writeTree(dir, {
+        "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+        "packages/a/package.json": JSON.stringify({
+          name: "a",
+          private: true,
+          devDependencies: { prettier: "^3.0.0" },
+        }),
+        "packages/a/.prettierrc": "{}",
+        "packages/a/src/index.ts": "export const a = 1;\n",
+        "packages/b/package.json": JSON.stringify({
+          name: "b",
+          private: true,
+          devDependencies: { eslint: "^9.0.0" },
+        }),
+        "packages/b/eslint.config.js": "export default [];\n",
+        "packages/b/src/index.ts": "export const b = 2;\n",
+      });
+
+      const plan = await planFromDir(dir);
+      expect(plan.tasks.some((t) => t.id === "prettier-format" && t.cwd === a)).toBe(true);
+      expect(plan.tasks.some((t) => t.id === "eslint-lint-fix" && t.cwd === b)).toBe(true);
+      // Each member still needs the capability the other member's tool provides.
+      expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === a)).toBe(true);
+      expect(plan.tasks.some((t) => t.id === "vite-plus-fmt" && t.cwd === b)).toBe(true);
+      expect(plan.tasks).toHaveLength(4);
+      expect(plan.selectedTools.map((t) => t.id).sort()).toEqual([
+        "eslint",
+        "prettier",
+        "vite-plus",
+      ]);
+    });
   });
 });

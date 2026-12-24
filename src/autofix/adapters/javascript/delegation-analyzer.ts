@@ -1,3 +1,4 @@
+import { expandScriptWithHooks } from "./script-classifier";
 import { parseCommandInvocationsDetailed, extractShellWrapperScript } from "./shell-parser";
 
 function matchesPmDelegation(cmdTokens: string[], targetScriptName: string): boolean {
@@ -53,7 +54,8 @@ export function delegatesToScript(
   if (!scriptBodyOrName || !targetScriptName) return false;
 
   const scriptBody =
-    scripts[scriptBodyOrName] !== undefined ? scripts[scriptBodyOrName] : scriptBodyOrName;
+    expandScriptWithHooks(scriptBodyOrName, scripts) ??
+    (scripts[scriptBodyOrName] !== undefined ? scripts[scriptBodyOrName] : scriptBodyOrName);
 
   const { invocations, hasSyntaxError, hasUnsupportedSyntax } =
     parseCommandInvocationsDetailed(scriptBody);
@@ -72,7 +74,7 @@ export function delegatesToScript(
       if (!activePath.has(delegated) && scripts[delegated] !== undefined) {
         activePath.add(delegated);
         try {
-          if (delegatesToScript(scripts[delegated], targetScriptName, scripts, activePath)) {
+          if (delegatesToScript(delegated, targetScriptName, scripts, activePath)) {
             return true;
           }
         } finally {
