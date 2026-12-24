@@ -351,7 +351,11 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
         name: "biome-format-only",
         devDependencies: { "@biomejs/biome": "^2.0.0", eslint: "^9.0.0" },
       }),
-      "biome.json": JSON.stringify({ formatter: { enabled: true } }),
+      "biome.json": JSON.stringify({
+        formatter: { enabled: true },
+        linter: { enabled: false },
+        assist: { enabled: false },
+      }),
       "eslint.config.js": "export default [];\n",
       "src/index.ts": "export const value = 1;\n",
     });
@@ -374,7 +378,11 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
         name: "biome-lint-only",
         devDependencies: { "@biomejs/biome": "^2.0.0", prettier: "^3.0.0" },
       }),
-      "biome.json": JSON.stringify({ linter: { enabled: true } }),
+      "biome.json": JSON.stringify({
+        linter: { enabled: true },
+        formatter: { enabled: false },
+        assist: { enabled: false },
+      }),
       ".prettierrc": "{}",
       "src/index.ts": "export const value = 1;\n",
     });
@@ -390,14 +398,18 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
     expect(plan.tasks.filter((task) => task.capability === "lint")).toHaveLength(1);
   });
 
-  it("includes the Biome assist task only when assists are enabled", async () => {
+  it("includes the Biome assist task only when assist is enabled", async () => {
     const dir = tempDir();
     writeTree(dir, {
       "package.json": JSON.stringify({
-        name: "biome-assists",
+        name: "biome-assist",
         devDependencies: { "@biomejs/biome": "^2.0.0" },
       }),
-      "biome.json": JSON.stringify({ assists: { enabled: true } }),
+      "biome.json": JSON.stringify({
+        assist: { enabled: true },
+        formatter: { enabled: false },
+        linter: { enabled: false },
+      }),
       "src/index.ts": "export const value = 1;\n",
     });
 

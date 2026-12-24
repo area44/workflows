@@ -223,7 +223,7 @@ function readBiomeCapabilities(cwd: string): BiomeSectionCapabilities {
   const configFile = ["biome.json", "biome.jsonc"].find((file) =>
     fs.existsSync(path.join(cwd, file)),
   );
-  if (!configFile) return { format: true, lint: true, assist: false };
+  if (!configFile) return { format: true, lint: true, assist: true };
 
   let parsed: unknown;
   try {
@@ -231,25 +231,28 @@ function readBiomeCapabilities(cwd: string): BiomeSectionCapabilities {
   } catch {
     // Unreadable/invalid configuration: keep the legacy behavior of allowing
     // Biome to report its own capabilities rather than silently dropping tasks.
-    return { format: true, lint: true, assist: false };
+    return { format: true, lint: true, assist: true };
   }
 
   if (!parsed || typeof parsed !== "object") {
-    return { format: true, lint: true, assist: false };
+    return { format: true, lint: true, assist: true };
   }
 
   const config = parsed as Record<string, unknown>;
+  // Biome enables formatter, linter, and assist by default. A section is only
+  // considered disabled when it explicitly sets `enabled: false`; a missing
+  // section (or any value other than `enabled: false`) keeps the default.
   const sectionEnabled = (section: unknown): boolean => {
-    if (section === undefined) return false;
-    if (section === null) return false;
-    if (typeof section !== "object") return true;
-    return (section as { enabled?: unknown }).enabled !== false;
+    if (section && typeof section === "object") {
+      return (section as { enabled?: unknown }).enabled !== false;
+    }
+    return true;
   };
 
   return {
     format: sectionEnabled(config.formatter),
     lint: sectionEnabled(config.linter),
-    assist: sectionEnabled(config.assists),
+    assist: sectionEnabled(config.assist),
   };
 }
 
