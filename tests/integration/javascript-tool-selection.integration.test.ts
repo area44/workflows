@@ -544,17 +544,24 @@ describe("JavaScript tool selection and Vite+ fallback", () => {
         "packages/b/src/index.ts": "export const b = 2;\n",
       });
 
-      const plan = await planFromDir(dir);
-      console.error(
-        "SCEN5 TASKS:",
-        JSON.stringify(plan.tasks.map((t) => ({ id: t.id, cwd: t.cwd, toolId: t.toolId }))),
-      );
-      // Member A falls back to Vite+; the ineligible config does not block it.
-      expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === a)).toBe(true);
-      // Member B uses Oxlint.
-      expect(plan.tasks.some((t) => t.id === "oxlint-lint-fix" && t.cwd === b)).toBe(true);
-      expect(plan.tasks.some((t) => t.id === "oxlint-lint-fix" && t.cwd === a)).toBe(false);
-      expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["oxlint", "vite-plus"]);
+      // Isolate PATH so eligibility never depends on an oxlint binary that
+      // happens to be installed on the CI runner (project-local, workspace-root,
+      // and global resolution must all be exercised deterministically).
+      const originalPath = process.env.PATH;
+      const emptyBinDir = path.join(dir, ".empty-bin");
+      fs.mkdirSync(emptyBinDir, { recursive: true });
+      process.env.PATH = emptyBinDir;
+      try {
+        const plan = await planFromDir(dir);
+        // Member A falls back to Vite+; the ineligible config does not block it.
+        expect(plan.tasks.some((t) => t.id === "vite-plus-lint-fix" && t.cwd === a)).toBe(true);
+        // Member B uses Oxlint.
+        expect(plan.tasks.some((t) => t.id === "oxlint-lint-fix" && t.cwd === b)).toBe(true);
+        expect(plan.tasks.some((t) => t.id === "oxlint-lint-fix" && t.cwd === a)).toBe(false);
+        expect(plan.selectedTools.map((t) => t.id).sort()).toEqual(["oxlint", "vite-plus"]);
+      } finally {
+        process.env.PATH = originalPath;
+      }
     });
 
     it("multiple members use different tools", async () => {
