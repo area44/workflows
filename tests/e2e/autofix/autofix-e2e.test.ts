@@ -217,28 +217,33 @@ describe("Autofix E2E — committed dist artifact", () => {
     20_000,
   );
 
-  it.skipIf(!hasUv)("all three languages together: detects all domains", () => {
-    const dir = createScenario(
-      presets.mixedJsPython({
-        hasRustProject: true,
-        rustToolchain: "stable",
-        rustToolchainFile: "toml",
-      }),
-    );
-    createdDirs.push(dir);
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = setEnv({ PACKAGE_MANAGER: "npm" });
-      const { code, output } = runAutofix(dir, env);
-      expect(code).toBe(0);
-      expect(output["javascript-detected"]).toBe("true");
-      expect(output["python-detected"]).toBe("true");
-      expect(output["rust-detected"]).toBe("true");
-    } finally {
-      process.chdir(prev);
-    }
-  });
+  // Combines JavaScript, Python and Rust provisioning; allow up to 30s.
+  it.skipIf(!hasUv)(
+    "all three languages together: detects all domains",
+    () => {
+      const dir = createScenario(
+        presets.mixedJsPython({
+          hasRustProject: true,
+          rustToolchain: "stable",
+          rustToolchainFile: "toml",
+        }),
+      );
+      createdDirs.push(dir);
+      const prev = process.cwd();
+      process.chdir(dir);
+      try {
+        const env = setEnv({ PACKAGE_MANAGER: "npm" });
+        const { code, output } = runAutofix(dir, env);
+        expect(code).toBe(0);
+        expect(output["javascript-detected"]).toBe("true");
+        expect(output["python-detected"]).toBe("true");
+        expect(output["rust-detected"]).toBe("true");
+      } finally {
+        process.chdir(prev);
+      }
+    },
+    30_000,
+  );
 
   it("conflicting environment declarations fail closed", () => {
     // Bun runtime + npm package manager is an unsupported combination.

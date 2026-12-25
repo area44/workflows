@@ -2,7 +2,7 @@ import * as core from "@actions/core";
 import * as io from "@actions/io";
 import fs from "node:fs";
 import path from "node:path";
-import { intersects, validRange } from "semver";
+import { intersects, satisfies, validRange } from "semver";
 
 import type { ExecutionTask, ProjectContext, ExecutableResolution } from "@/autofix/types";
 
@@ -141,10 +141,25 @@ function manifestDeclares(pkg: JsPackageManifest | undefined, depName: string): 
  * the package but the root does not, the root copy is not tied to that dependency and
  * is rejected.
  */
+function readInstalledPackageVersion(
+  scope: string | undefined,
+  pkgName: string,
+): string | undefined {
+  if (!scope) return undefined;
+  try {
+    const pkgPath = path.join(scope, "node_modules", ...pkgName.split("/"), "package.json");
+    const manifest = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: string };
+    return typeof manifest.version === "string" ? manifest.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function rootBinaryIsCompatibleWithMember(
   memberManifest: JsPackageManifest | undefined,
   rootManifest: JsPackageManifest | undefined,
   pkgName: string | undefined,
+  rootScope: string | undefined,
 ): boolean {
   if (!pkgName) return true; // no declared package to conflict with the root copy
   const memberDeclares = manifestDeclares(memberManifest, pkgName);
@@ -160,7 +175,14 @@ function rootBinaryIsCompatibleWithMember(
   if (!validRange(memberRange) || !validRange(rootRange)) {
     return memberRange === rootRange;
   }
-  return intersects(memberRange, rootRange);
+  if (!intersects(memberRange, rootRange)) return false;
+
+  // Ranges intersecting is necessary but not sufficient: the binary actually
+  // installed at the root must satisfy the member's declared range. If the
+  // installed version cannot be determined, do not trust the root binary.
+  const installedVersion = readInstalledPackageVersion(rootScope, pkgName);
+  if (!installedVersion) return false;
+  return satisfies(installedVersion, memberRange);
 }
 
 export function requiresProjectDependencies(
@@ -280,7 +302,7 @@ export async function provisionTool(
   const memberManifest = readPackageJson(taskCwd);
   const rootManifest = rootScope ? readPackageJson(rootScope) : undefined;
   const rootFallbackAllowed = rootScope
-    ? rootBinaryIsCompatibleWithMember(memberManifest, rootManifest, pkgName)
+    ? rootBinaryIsCompatibleWithMember(memberManifest, rootManifest, pkgName, rootScope)
     : true;
 
   const memberLocal = resolveProjectLocalBinary(taskCwd, executable, process.platform);

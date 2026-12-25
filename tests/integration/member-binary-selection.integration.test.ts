@@ -257,6 +257,12 @@ describe("Member-scoped binary provisioning", () => {
     });
     writeMemberConfigs(dir);
     writeFakeTool(path.join(dir, "node_modules", ".bin"), "eslint", "root-9");
+    fs.mkdirSync(path.join(dir, "node_modules", "eslint"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "node_modules", "eslint", "package.json"),
+      JSON.stringify({ name: "eslint", version: "9.0.0" }),
+      "utf8",
+    );
 
     const plan = await planFromDir(dir);
     const task = plan.tasks.find(
@@ -266,7 +272,7 @@ describe("Member-scoped binary provisioning", () => {
 
     const resolved = await provisionTool(task!, makeContext(dir));
 
-    // The ranges overlap, so the root ESLint 9 satisfies the member's range.
+    // The ranges overlap and the root's installed 9.0.0 satisfies ^9.0.0, so the root binary is used.
     expect(resolved.executable).toBe(binPath(dir, "eslint"));
     expect(resolved.source).toBe("project-binary");
     expect(resolved.requiresProjectInstall).toBe(false);
@@ -312,6 +318,53 @@ describe("Member-scoped binary provisioning", () => {
     expect(resolved.requiresProjectInstall).toBe(true);
     expect(resolved.executable).toBe("eslint");
     expect(resolved.executable).not.toBe(binPath(dir, "eslint"));
+  });
+
+  it("requires an install when the root's installed version does not satisfy the member range", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+        devDependencies: { prettier: ">=8.0.0 <10.0.0" },
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+        devDependencies: { prettier: "^9.0.0" },
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { prettier: "^9.0.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+    // Root's ranges overlap ^9.0.0, but the actually installed binary is 8.5.0.
+    writeFakeTool(path.join(dir, "node_modules", ".bin"), "prettier", "root-8.5");
+    fs.mkdirSync(path.join(dir, "node_modules", "prettier"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "node_modules", "prettier", "package.json"),
+      JSON.stringify({ name: "prettier", version: "8.5.0" }),
+      "utf8",
+    );
+
+    const plan = await planFromDir(dir);
+    const task = plan.tasks.find(
+      (t) => t.toolId === "prettier" && t.cwd === path.join(dir, "packages", "a"),
+    );
+    expect(task).toBeDefined();
+
+    const resolved = await provisionTool(task!, makeContext(dir));
+
+    // The root's installed 8.5.0 does not satisfy ^9.0.0, so the member must install.
+    expect(resolved.source).toBe("project-dependency");
+    expect(resolved.requiresProjectInstall).toBe(true);
+    expect(resolved.executable).toBe("prettier");
   });
 
   it("engine resolves the member binary at execution time even when the root has a copy", async () => {
