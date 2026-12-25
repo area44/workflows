@@ -367,6 +367,89 @@ describe("Member-scoped binary provisioning", () => {
     expect(resolved.executable).toBe("prettier");
   });
 
+  it("engine never returns a conflicting root binary", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+        devDependencies: { eslint: "^8.0.0" },
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+    writeFakeTool(path.join(dir, "node_modules", ".bin"), "eslint", "root-9");
+    fs.mkdirSync(path.join(dir, "node_modules", "eslint"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "node_modules", "eslint", "package.json"),
+      JSON.stringify({ name: "eslint", version: "9.0.0" }),
+      "utf8",
+    );
+
+    const plan = await planFromDir(dir);
+    const task = plan.tasks.find(
+      (t) => t.toolId === "eslint" && t.cwd === path.join(dir, "packages", "a"),
+    );
+    expect(task).toBeDefined();
+
+    const engine = new ExecutionEngine();
+    const rootBin = binPath(dir, "eslint");
+    let resolved: string | undefined;
+    try {
+      resolved = await engine.resolveTaskExecutable(task!);
+    } catch {
+      resolved = undefined;
+    }
+    expect(resolved).not.toBe(rootBin);
+  });
+
+  it("does not treat another member's dependency as this member's declaration", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+
+    const plan = await planFromDir(dir);
+    const task = plan.tasks.find(
+      (t) => t.toolId === "eslint" && t.cwd === path.join(dir, "packages", "a"),
+    );
+    if (task) {
+      const resolved = await provisionTool(task, makeContext(dir));
+      expect(resolved.source).not.toBe("project-dependency");
+      expect(resolved.requiresProjectInstall).toBe(false);
+    }
+  });
+
   it("engine resolves the member binary at execution time even when the root has a copy", async () => {
     const dir = tempDir();
     writeTree(dir, {

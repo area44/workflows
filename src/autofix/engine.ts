@@ -11,6 +11,11 @@ import {
   validateTaskTimeout,
 } from "@/autofix/exec";
 import { resolveProjectBinary, resolveProjectLocalBinary } from "@/autofix/executable-resolver";
+import {
+  getPackageName,
+  readPackageJson,
+  rootBinaryIsCompatibleWithMember,
+} from "@/autofix/tool-provisioning";
 
 export interface ExecutionResult {
   task: ExecutionTask;
@@ -111,12 +116,21 @@ export class ExecutionEngine {
     const local = resolveProjectLocalBinary(task.cwd, task.executable, this.platform);
     if (local) return local;
     if (task.provisioningCwd && task.provisioningCwd !== task.cwd) {
-      const rooted = resolveProjectLocalBinary(
+      const pkgName = getPackageName(task.toolId) ?? task.requiredPackage;
+      const rootAllowed = rootBinaryIsCompatibleWithMember(
+        readPackageJson(task.cwd),
+        readPackageJson(task.provisioningCwd),
+        pkgName,
         task.provisioningCwd,
-        task.executable,
-        this.platform,
       );
-      if (rooted) return rooted;
+      if (rootAllowed) {
+        const rooted = resolveProjectLocalBinary(
+          task.provisioningCwd,
+          task.executable,
+          this.platform,
+        );
+        if (rooted) return rooted;
+      }
     }
     const pathResolved = await resolveProjectBinary(task.cwd, task.executable, this.platform);
     if (pathResolved) return pathResolved;

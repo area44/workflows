@@ -76,7 +76,7 @@ function hasProjectDependency(pkg: JsPackageManifest | undefined, depName: strin
   );
 }
 
-function readPackageJson(dir: string): JsPackageManifest | undefined {
+export function readPackageJson(dir: string): JsPackageManifest | undefined {
   try {
     return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as JsPackageManifest;
   } catch {
@@ -100,6 +100,37 @@ function hasVitePlusDependencyAnywhere(context: ProjectContext): boolean {
   return (context.javascript?.memberDirs ?? []).some((dir) =>
     hasVitePlusDependency(readPackageJson(dir)),
   );
+}
+
+/**
+ * Scope-aware dependency detection: a task is considered to declare a dependency
+ * only when its own package.json or the folded workspace root (provisioningCwd)
+ * declares it. Other workspace members' declarations do not count, because their
+ * binaries are not guaranteed to be hoisted to the root node_modules/.bin.
+ */
+function hasProjectDependencyInScope(
+  task: ExecutionTask,
+  context: ProjectContext,
+  pkgName: string,
+): boolean {
+  if (hasProjectDependency(readPackageJson(task.cwd), pkgName)) return true;
+  if (task.provisioningCwd && task.provisioningCwd !== task.cwd) {
+    if (hasProjectDependency(readPackageJson(task.provisioningCwd), pkgName)) return true;
+  }
+  // The in-memory root manifest (context.javascript.env.packageJson) covers the
+  // workspace root even when no provisioningCwd is set or the manifest is not on
+  // disk (e.g. unit tests / in-memory contexts).
+  if (hasProjectDependency(context.javascript?.env.packageJson, pkgName)) return true;
+  return false;
+}
+
+function hasVitePlusDependencyInScope(task: ExecutionTask, context: ProjectContext): boolean {
+  if (hasVitePlusDependency(readPackageJson(task.cwd))) return true;
+  if (task.provisioningCwd && task.provisioningCwd !== task.cwd) {
+    if (hasVitePlusDependency(readPackageJson(task.provisioningCwd))) return true;
+  }
+  if (hasVitePlusDependency(context.javascript?.env.packageJson)) return true;
+  return false;
 }
 
 const DEPENDENCY_FIELDS = [
@@ -155,7 +186,7 @@ function readInstalledPackageVersion(
   }
 }
 
-function rootBinaryIsCompatibleWithMember(
+export function rootBinaryIsCompatibleWithMember(
   memberManifest: JsPackageManifest | undefined,
   rootManifest: JsPackageManifest | undefined,
   pkgName: string | undefined,
@@ -213,10 +244,10 @@ export function requiresProjectDependencies(
   // resolvedSource is "project-dependency" here
   if (toolId === "vite-plus") {
     // Declared under `vite-plus` or a `@voidzero-dev/vite-plus*` package name.
-    return hasVitePlusDependencyAnywhere(context);
+    return hasVitePlusDependencyInScope(task, context);
   }
   const pkgName = getPackageName(toolId) ?? task.requiredPackage;
-  if (pkgName && hasProjectDependencyAnywhere(context, pkgName)) {
+  if (pkgName && hasProjectDependencyInScope(task, context, pkgName)) {
     return true;
   }
   return false;
@@ -285,8 +316,8 @@ export async function provisionTool(
   const pkgName = getPackageName(toolId) ?? requiredPackage;
   const declaredInProject =
     toolId === "vite-plus"
-      ? hasVitePlusDependencyAnywhere(context)
-      : Boolean(pkgName && hasProjectDependencyAnywhere(context, pkgName));
+      ? hasVitePlusDependencyInScope(task, context)
+      : Boolean(pkgName && hasProjectDependencyInScope(task, context, pkgName));
 
   // A declared tool that is not installed locally must be installed as a project dependency,
   // even when a global/PATH copy exists. Falling back to PATH would silently use a different
@@ -463,7 +494,9 @@ export function collectProvisioningRequirements(
     } else if (task.toolId === "vite-plus") {
       // Declared Vite+ is installed from the project; otherwise the pinned
       // npx package provides `vp`. Neither relies on an action setup step.
-      provisioningSource = hasVitePlusDependencyAnywhere(context) ? "project-dependency" : "npx";
+      provisioningSource = hasVitePlusDependencyInScope(task, context)
+        ? "project-dependency"
+        : "npx";
     } else if (task.toolId === "cargo" || task.toolId === "rustfmt" || task.toolId === "clippy") {
       provisioningSource = "runtime-component";
     } else if (task.toolId === "ruff") {
