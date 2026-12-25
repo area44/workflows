@@ -144,8 +144,9 @@ function manifestDeclares(pkg: JsPackageManifest | undefined, depName: string): 
 function rootBinaryIsCompatibleWithMember(
   memberManifest: JsPackageManifest | undefined,
   rootManifest: JsPackageManifest | undefined,
-  pkgName: string,
+  pkgName: string | undefined,
 ): boolean {
+  if (!pkgName) return true; // no declared package to conflict with the root copy
   const memberDeclares = manifestDeclares(memberManifest, pkgName);
   if (!memberDeclares) return true; // member inherits the root-provided dependency
   if (!rootManifest || !manifestDeclares(rootManifest, pkgName)) return false;

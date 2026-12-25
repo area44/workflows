@@ -12,12 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import type {
-  ExecutionTask,
-  JavaScriptProjectContext,
-  PlannedExecution,
-  ProjectContext,
-} from "@/autofix/types";
+import type { JavaScriptProjectContext, PlannedExecution, ProjectContext } from "@/autofix/types";
 
 import { ExecutionEngine } from "@/autofix/engine";
 import { planExecution } from "@/autofix/planner/index";
