@@ -48,7 +48,8 @@ export interface ScenarioOptions {
  */
 export function createScenario(options: ScenarioOptions = {}): string {
   const target =
-    options.dir ?? createWorkspace({ name: `workflows-scenario-${process.pid}`, autoCleanup: false });
+    options.dir ??
+    createWorkspace({ name: `workflows-scenario-${process.pid}`, autoCleanup: false });
   fs.mkdirSync(target, { recursive: true });
 
   if (options.dir === undefined && options.cleanup !== false) {
