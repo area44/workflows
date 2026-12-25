@@ -101,6 +101,64 @@ function hasVitePlusDependencyAnywhere(context: ProjectContext): boolean {
   );
 }
 
+const DEPENDENCY_FIELDS = [
+  "dependencies",
+  "devDependencies",
+  "peerDependencies",
+  "optionalDependencies",
+] as const;
+
+/**
+ * Returns the declared version range for `depName` in a manifest, or undefined when
+ * the package is not declared in any dependency field.
+ */
+function manifestDependencyRange(
+  pkg: JsPackageManifest | undefined,
+  depName: string,
+): string | undefined {
+  if (!pkg) return undefined;
+  for (const field of DEPENDENCY_FIELDS) {
+    const range = pkg[field]?.[depName];
+    if (range) return range;
+  }
+  return undefined;
+}
+
+function manifestDeclares(pkg: JsPackageManifest | undefined, depName: string): boolean {
+  return Boolean(manifestDependencyRange(pkg, depName));
+}
+
+/**
+ * Extracts the major version from a semver range (e.g. "^8.0.0" → 8, "~8.3.1" → 8,
+ * ">=8.0.0" → 8). Returns undefined for ranges that cannot express a single major
+ * ("*", "latest", "workspace:*"), which are treated as compatible.
+ */
+function majorOfRange(range: string | undefined): number | undefined {
+  if (!range) return undefined;
+  const match = range.match(/^\s*[^0-9]*(\d+)/);
+  return match ? Number(match[1]) : undefined;
+}
+
+/**
+ * Whether a binary resolved from the folded workspace root may be used for a task that
+ * runs in a member. A member that declares its own dependency must not silently use the
+ * root's copy when the declared major versions conflict (e.g. member wants ESLint 8,
+ * root only provides ESLint 9). Ranges that cannot be compared ("*", "latest") are
+ * treated as compatible.
+ */
+function rootBinaryIsCompatibleWithMember(
+  memberManifest: JsPackageManifest | undefined,
+  rootManifest: JsPackageManifest | undefined,
+  pkgName: string,
+): boolean {
+  const memberDeclares = manifestDeclares(memberManifest, pkgName);
+  if (!memberDeclares) return true; // member inherits the root-provided dependency
+  if (!rootManifest || !manifestDeclares(rootManifest, pkgName)) return false; // root copy is not tied to this dependency
+  const memberMajor = majorOfRange(manifestDependencyRange(memberManifest, pkgName));
+  const rootMajor = majorOfRange(manifestDependencyRange(rootManifest, pkgName));
+  return memberMajor === undefined || rootMajor === undefined || memberMajor === rootMajor;
+}
+
 export function requiresProjectDependencies(
   toolId: string,
   task: ExecutionTask,
@@ -211,12 +269,22 @@ export async function provisionTool(
   // over the folded workspace root, so a member with a different tool version keeps
   // its own binary. The workspace root is only consulted as a fallback.
   const provisioningCwd = task.provisioningCwd;
-  const scopes: string[] = [taskCwd];
-  if (provisioningCwd && provisioningCwd !== taskCwd) scopes.push(provisioningCwd);
+  const rootScope = provisioningCwd && provisioningCwd !== taskCwd ? provisioningCwd : undefined;
 
-  const hasLocalBinary = scopes.some((scope) =>
-    Boolean(resolveProjectLocalBinary(scope, executable, process.platform)),
-  );
+  // Resolve per scope, but never let the root binary satisfy a member that declares
+  // a conflicting version: the member's declared major must match the root's.
+  const memberManifest = readPackageJson(taskCwd);
+  const rootManifest = rootScope ? readPackageJson(rootScope) : undefined;
+  const rootFallbackAllowed = rootScope
+    ? rootBinaryIsCompatibleWithMember(memberManifest, rootManifest, pkgName)
+    : true;
+
+  const memberLocal = resolveProjectLocalBinary(taskCwd, executable, process.platform);
+  const rootLocal =
+    rootFallbackAllowed && rootScope
+      ? resolveProjectLocalBinary(rootScope, executable, process.platform)
+      : undefined;
+  const hasLocalBinary = Boolean(memberLocal || rootLocal);
 
   if (declaredInProject && !hasLocalBinary) {
     core.info(
@@ -234,18 +302,15 @@ export async function provisionTool(
 
   const resolution = task.resolution ?? "project-binary";
 
-  // Resolve binary member-first, then fall back to the folded workspace root.
+  // Resolve binary member-first, then fall back to the folded workspace root
+  // (only when the root binary is compatible with the member's declared version).
   async function resolveAcrossScopes(): Promise<{
     path: string | undefined;
     source: ToolProvisioningSource;
   }> {
-    // Local binaries member-first, then the folded workspace root. A member's own
-    // node_modules/.bin always wins over the root copy.
-    for (const scope of scopes) {
-      const local = resolveProjectLocalBinary(scope, executable, process.platform);
-      if (local) return { path: local, source: "project-binary" };
-    }
-    // No local binary in either scope: fall back to PATH (resolved from the task scope).
+    if (memberLocal) return { path: memberLocal, source: "project-binary" };
+    if (rootLocal) return { path: rootLocal, source: "project-binary" };
+    // No local binary in either allowed scope: fall back to PATH (resolved from the task scope).
     const pathBin = await resolveProjectBinary(taskCwd, executable, process.platform);
     return pathBin ? { path: pathBin, source: "path" } : { path: undefined, source: "path" };
   }

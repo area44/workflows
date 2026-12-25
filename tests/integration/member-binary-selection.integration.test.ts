@@ -12,27 +12,17 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import type { JavaScriptProjectContext, ProjectContext } from "@/autofix/types";
+import type {
+  ExecutionTask,
+  JavaScriptProjectContext,
+  PlannedExecution,
+  ProjectContext,
+} from "@/autofix/types";
 
 import { ExecutionEngine } from "@/autofix/engine";
 import { planExecution } from "@/autofix/planner/index";
 import { defaultRegistry } from "@/autofix/registry";
 import { provisionTool } from "@/autofix/tool-provisioning";
-
-interface PlannedTask {
-  id: string;
-  toolId: string;
-  executable: string;
-  args: string[];
-  cwd: string;
-  provisioningCwd?: string;
-}
-
-interface Planned {
-  tasks: PlannedTask[];
-  selectedTools: Array<{ id: string; name: string }>;
-  skippedTools: Array<{ id: string; name: string; reason: string }>;
-}
 
 let originalCwd: string;
 const tempDirs: string[] = [];
@@ -87,8 +77,8 @@ function writeMemberConfigs(dir: string): void {
   });
 }
 
-async function planFromDir(dir: string): Promise<Planned> {
-  return (await planExecution(defaultRegistry, { cwd: dir })) as unknown as Planned;
+async function planFromDir(dir: string): Promise<PlannedExecution> {
+  return planExecution(defaultRegistry, { cwd: dir });
 }
 
 function makeContext(dir: string): ProjectContext {
@@ -203,6 +193,48 @@ describe("Member-scoped binary provisioning", () => {
     // The member binary is used and no root install is requested.
     expect(resolved.executable).toBe(binPath(task!.cwd, "eslint"));
     expect(resolved.requiresProjectInstall).toBe(false);
+  });
+
+  it("does not use a root binary when the member declares a conflicting version", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+        devDependencies: { eslint: "^8.0.0" },
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+    // Root provides ESLint 9 only; member a declares ESLint 8 but has no local binary.
+    writeFakeTool(path.join(dir, "node_modules", ".bin"), "eslint", "root-9");
+
+    const plan = await planFromDir(dir);
+    const task = plan.tasks.find(
+      (t) => t.toolId === "eslint" && t.cwd === path.join(dir, "packages", "a"),
+    );
+    expect(task).toBeDefined();
+
+    const resolved = await provisionTool(task!, makeContext(dir));
+
+    // Must install the member's ESLint 8 rather than run the root's ESLint 9.
+    expect(resolved.source).toBe("project-dependency");
+    expect(resolved.requiresProjectInstall).toBe(true);
+    expect(resolved.executable).toBe("eslint");
+    expect(resolved.executable).not.toBe(binPath(dir, "eslint"));
   });
 
   it("engine resolves the member binary at execution time even when the root has a copy", async () => {
