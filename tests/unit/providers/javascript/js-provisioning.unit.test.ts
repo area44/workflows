@@ -95,7 +95,6 @@ describe("JS provisioning: optional dependencies count as declared", () => {
 
   it("treats a tool in optionalDependencies as declared (project-dependency, requires install)", async () => {
     const resolved = await provisionTool(
-      tempDir,
       makeTask(),
       makeContext({
         name: "plain",
@@ -174,13 +173,11 @@ describe("JS provisioning: per-tool independence", () => {
       requiredPackage: "some-unknown-tool",
     });
 
-    const prettierResolved = await provisionTool(tempDir, prettierTask, makeContext({}));
+    const prettierResolved = await provisionTool(prettierTask, makeContext({}));
     expect(prettierResolved.source).toBe("path");
     expect(prettierResolved.executable).toBe("/usr/bin/prettier");
 
-    await expect(provisionTool(tempDir, unknownTask, makeContext({}))).rejects.toThrow(
-      /not available/,
-    );
+    await expect(provisionTool(unknownTask, makeContext({}))).rejects.toThrow(/not available/);
   });
 
   it("collectProvisioningRequirements deduplicates by toolId:resolution and never throws", () => {
@@ -215,7 +212,6 @@ describe("JS provisioning: npm-scripts and local tool cover", () => {
 
   it("npm-scripts resolves with source 'path' and never requires project install", async () => {
     const resolved = await provisionTool(
-      tempDir,
       makeTask({ toolId: "npm-scripts", executable: "npm", args: ["run", "lint"] }),
       makeContext({ devDependencies: { "some-tool": "^1.0.0" } }),
     );
@@ -233,7 +229,6 @@ describe("JS provisioning: npm-scripts and local tool cover", () => {
     if (process.platform !== "win32") fs.chmodSync(biomeBin, 0o755);
 
     const resolved = await provisionTool(
-      tempDir,
       makeTask(),
       makeContext({ devDependencies: { "@biomejs/biome": "^1.9.4" } }),
     );
@@ -246,7 +241,6 @@ describe("JS provisioning: npm-scripts and local tool cover", () => {
   it("does not fall back to a global binary when the tool is declared but not installed", async () => {
     vi.spyOn(io, "which").mockResolvedValue("/usr/local/bin/prettier");
     const resolved = await provisionTool(
-      tempDir,
       makeTask({
         id: "prettier-format",
         toolId: "prettier",
@@ -316,7 +310,6 @@ describe("JS provisioning: npx args for non-Vite+ tools", () => {
 
   it("biome provisions via npx with pinned version and package name", async () => {
     const resolved = await provisionTool(
-      tempDir,
       makeTask(),
       makeContext({ name: "plain", version: "0.0.0", private: true }),
     );
@@ -330,7 +323,6 @@ describe("JS provisioning: npx args for non-Vite+ tools", () => {
 
   it("eslint provisions via npx with pinned version", async () => {
     const resolved = await provisionTool(
-      tempDir,
       makeTask({
         id: "eslint-lint",
         toolId: "eslint",
@@ -348,7 +340,6 @@ describe("JS provisioning: npx args for non-Vite+ tools", () => {
 
   it("prettier provisions via npx with pinned version", async () => {
     const resolved = await provisionTool(
-      tempDir,
       makeTask({
         id: "prettier-fmt",
         toolId: "prettier",
@@ -366,7 +357,6 @@ describe("JS provisioning: npx args for non-Vite+ tools", () => {
 
   it("oxlint and oxfmt provision via npx with pinned versions", async () => {
     const oxlintResolved = await provisionTool(
-      tempDir,
       makeTask({
         id: "oxlint-lint",
         toolId: "oxlint",
@@ -379,7 +369,6 @@ describe("JS provisioning: npx args for non-Vite+ tools", () => {
     expect(oxlintResolved.args).toEqual(["--yes", "oxlint@0.12.0", "--fix", "."]);
 
     const oxfmtResolved = await provisionTool(
-      tempDir,
       makeTask({
         id: "oxfmt-fmt",
         toolId: "oxfmt",

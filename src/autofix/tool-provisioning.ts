@@ -5,7 +5,7 @@ import path from "node:path";
 
 import type { ExecutionTask, ProjectContext, ExecutableResolution } from "@/autofix/types";
 
-import { resolveProjectLocalBinary } from "@/autofix/executable-resolver";
+import { resolveProjectBinary, resolveProjectLocalBinary } from "@/autofix/executable-resolver";
 import { hasVitePlusDependency, type JsPackageManifest } from "@/javascript-env";
 
 export type ToolProvisioningSource =
@@ -178,7 +178,6 @@ function buildVitePlusNpxArgs(version: string, executable: string, args: string[
 }
 
 export async function provisionTool(
-  cwd: string,
   task: ExecutionTask,
   context: ProjectContext,
 ): Promise<ResolvedTool> {
@@ -186,6 +185,7 @@ export async function provisionTool(
   const executable = task.executable;
   const args = task.args;
   const requiredPackage = task.requiredPackage;
+  const taskCwd = task.cwd || context.cwd;
 
   if (toolId === "npm-scripts") {
     return {
@@ -207,7 +207,18 @@ export async function provisionTool(
   // A declared tool that is not installed locally must be installed as a project dependency,
   // even when a global/PATH copy exists. Falling back to PATH would silently use a different
   // version (or an unrelated global binary) instead of the project's declared tool.
-  if (declaredInProject && !resolveProjectLocalBinary(cwd, executable, process.platform)) {
+  // Resolve binaries member-first: a member's own node_modules/.bin takes precedence
+  // over the folded workspace root, so a member with a different tool version keeps
+  // its own binary. The workspace root is only consulted as a fallback.
+  const provisioningCwd = task.provisioningCwd;
+  const scopes: string[] = [taskCwd];
+  if (provisioningCwd && provisioningCwd !== taskCwd) scopes.push(provisioningCwd);
+
+  const hasLocalBinary = scopes.some((scope) =>
+    Boolean(resolveProjectLocalBinary(scope, executable, process.platform)),
+  );
+
+  if (declaredInProject && !hasLocalBinary) {
     core.info(
       `${task.toolName} is declared in the project but not installed; installing project dependencies`,
     );
@@ -223,12 +234,24 @@ export async function provisionTool(
 
   const resolution = task.resolution ?? "project-binary";
 
+  // Resolve binary member-first, then fall back to the folded workspace root.
+  async function resolveAcrossScopes(): Promise<{
+    path: string | undefined;
+    source: ToolProvisioningSource;
+  }> {
+    // Local binaries member-first, then the folded workspace root. A member's own
+    // node_modules/.bin always wins over the root copy.
+    for (const scope of scopes) {
+      const local = resolveProjectLocalBinary(scope, executable, process.platform);
+      if (local) return { path: local, source: "project-binary" };
+    }
+    // No local binary in either scope: fall back to PATH (resolved from the task scope).
+    const pathBin = await resolveProjectBinary(taskCwd, executable, process.platform);
+    return pathBin ? { path: pathBin, source: "path" } : { path: undefined, source: "path" };
+  }
+
   if (resolution === "passthrough") {
-    const { path: resolvedPath, source: resolvedSource } = await resolveToolExecutable(
-      cwd,
-      toolId,
-      executable,
-    );
+    const { path: resolvedPath, source: resolvedSource } = await resolveAcrossScopes();
     if (resolvedPath) {
       const requiresDeps = requiresProjectDependencies(toolId, task, context, resolvedSource);
       return {
@@ -246,11 +269,7 @@ export async function provisionTool(
     );
   }
 
-  const { path: resolvedPath, source: resolvedSource } = await resolveToolExecutable(
-    cwd,
-    toolId,
-    executable,
-  );
+  const { path: resolvedPath, source: resolvedSource } = await resolveAcrossScopes();
 
   if (resolvedPath) {
     const requiresDeps = requiresProjectDependencies(toolId, task, context, resolvedSource);

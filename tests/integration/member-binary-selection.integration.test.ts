@@ -1,0 +1,244 @@
+/**
+ * Integration tests for member-scoped binary provisioning in folded npm workspaces.
+ *
+ * Covers the failure where a member task running in a member directory but resolving
+ * binaries from the folded workspace root could pick up the root's copy of a tool
+ * (e.g. ESLint 9 from the root) instead of the member's own copy (ESLint 8 in
+ * packages/a, ESLint 9 in packages/b). Also covers binaries that only exist in a
+ * member: provisioning must not require a root install in that case.
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+
+import type { JavaScriptProjectContext, ProjectContext } from "@/autofix/types";
+
+import { ExecutionEngine } from "@/autofix/engine";
+import { planExecution } from "@/autofix/planner/index";
+import { defaultRegistry } from "@/autofix/registry";
+import { provisionTool } from "@/autofix/tool-provisioning";
+
+interface PlannedTask {
+  id: string;
+  toolId: string;
+  executable: string;
+  args: string[];
+  cwd: string;
+  provisioningCwd?: string;
+}
+
+interface Planned {
+  tasks: PlannedTask[];
+  selectedTools: Array<{ id: string; name: string }>;
+  skippedTools: Array<{ id: string; name: string; reason: string }>;
+}
+
+let originalCwd: string;
+const tempDirs: string[] = [];
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `js-member-provision-${process.pid}-`));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function writeTree(root: string, files: Record<string, string>): void {
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(root, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, "utf8");
+  }
+}
+
+/**
+ * Writes a fake tool binary. On POSIX a shebang script; on Windows a .cmd shim.
+ * Returns the executable filename that `node_modules/.bin/<name>` resolution picks.
+ */
+function writeFakeTool(binDir: string, name: string, marker: string): string {
+  fs.mkdirSync(binDir, { recursive: true });
+  if (process.platform === "win32") {
+    const file = `${name}.cmd`;
+    fs.writeFileSync(path.join(binDir, file), `@echo off\necho ${marker}\r\n`, "utf8");
+    return file;
+  }
+  const file = name;
+  fs.writeFileSync(
+    path.join(binDir, file),
+    `#!/usr/bin/env node\nprocess.stdout.write('${marker}\\n');\n`,
+    "utf8",
+  );
+  fs.chmodSync(path.join(binDir, file), 0o755);
+  return file;
+}
+
+const binName = (name: string): string => (process.platform === "win32" ? `${name}.cmd` : name);
+
+const binPath = (dir: string, name: string): string =>
+  path.join(dir, "node_modules", ".bin", binName(name));
+
+/** Minimal ESLint/Prettier configs so the planner selects the declared tools per member. */
+function writeMemberConfigs(dir: string): void {
+  writeTree(dir, {
+    "packages/a/.prettierrc": "{}\n",
+    "packages/a/eslint.config.js": "export default [];\n",
+    "packages/b/.prettierrc": "{}\n",
+    "packages/b/eslint.config.js": "export default [];\n",
+  });
+}
+
+async function planFromDir(dir: string): Promise<Planned> {
+  return (await planExecution(defaultRegistry, { cwd: dir })) as unknown as Planned;
+}
+
+function makeContext(dir: string): ProjectContext {
+  const memberDirs = [path.join(dir, "packages", "a"), path.join(dir, "packages", "b")];
+  const javascript: JavaScriptProjectContext = {
+    hasSource: true,
+    hasManifest: true,
+    hasWorkspace: true,
+    memberDirs,
+    capabilities: {
+      dependency: { enabled: true, reason: "test" },
+      format: { enabled: true, reason: "test" },
+      lint: { enabled: true, reason: "test" },
+    },
+    env: {
+      hasPackageJson: true,
+      hasBunVersionFile: false,
+      hasNodeVersionFile: false,
+      hasPnpmLock: false,
+      hasPackageLock: true,
+      hasBunLock: false,
+    },
+  };
+  return { cwd: dir, javascript };
+}
+
+beforeAll(() => {
+  originalCwd = process.cwd();
+});
+
+afterAll(() => {
+  process.chdir(originalCwd);
+  for (const dir of tempDirs) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("Member-scoped binary provisioning", () => {
+  it("resolves a member's own ESLint binary instead of the workspace root copy", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+        devDependencies: { eslint: "^8.0.0" },
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+    writeFakeTool(path.join(dir, "node_modules", ".bin"), "eslint", "root-9");
+    writeFakeTool(path.join(dir, "packages", "a", "node_modules", ".bin"), "eslint", "a-8");
+    writeFakeTool(path.join(dir, "packages", "b", "node_modules", ".bin"), "eslint", "b-9");
+
+    const plan = await planFromDir(dir);
+    const lintTasks = plan.tasks.filter((task) => task.toolId === "eslint");
+    expect(lintTasks).toHaveLength(2);
+
+    for (const task of lintTasks) {
+      const resolved = await provisionTool(task, makeContext(dir));
+
+      expect(resolved.executable).toBe(binPath(task.cwd, "eslint"));
+      expect(resolved.source).toBe("project-binary");
+      expect(resolved.requiresProjectInstall).toBe(false);
+    }
+  });
+
+  it("does not require a root install when the binary only exists in the member", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+    writeFakeTool(path.join(dir, "packages", "a", "node_modules", ".bin"), "eslint", "a-9");
+
+    const plan = await planFromDir(dir);
+    const task = plan.tasks.find(
+      (t) => t.toolId === "eslint" && t.cwd === path.join(dir, "packages", "a"),
+    );
+    expect(task).toBeDefined();
+
+    const resolved = await provisionTool(task!, makeContext(dir));
+
+    // The member binary is used and no root install is requested.
+    expect(resolved.executable).toBe(binPath(task!.cwd, "eslint"));
+    expect(resolved.requiresProjectInstall).toBe(false);
+  });
+
+  it("engine resolves the member binary at execution time even when the root has a copy", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+        devDependencies: { eslint: "^8.0.0" },
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+    writeFakeTool(path.join(dir, "node_modules", ".bin"), "eslint", "root-9");
+    writeFakeTool(path.join(dir, "packages", "a", "node_modules", ".bin"), "eslint", "a-8");
+
+    const plan = await planFromDir(dir);
+    const task = plan.tasks.find(
+      (t) => t.toolId === "eslint" && t.cwd === path.join(dir, "packages", "a"),
+    );
+    expect(task).toBeDefined();
+
+    const engine = new ExecutionEngine();
+    const resolved = await engine.resolveTaskExecutable(task!);
+    expect(resolved).toBe(binPath(task!.cwd, "eslint"));
+  });
+});

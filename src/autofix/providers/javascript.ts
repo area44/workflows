@@ -152,7 +152,7 @@ async function runJsProvider(
 
   for (const task of tasks) {
     try {
-      const resolved = await provisionTool(context.cwd, task, context);
+      const resolved = await provisionTool(task, context);
       resolvedTasks.push({
         ...task,
         executable: resolved.executable,

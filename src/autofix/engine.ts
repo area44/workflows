@@ -10,7 +10,7 @@ import {
   TaskTimeoutError,
   validateTaskTimeout,
 } from "@/autofix/exec";
-import { resolveProjectBinary } from "@/autofix/executable-resolver";
+import { resolveProjectBinary, resolveProjectLocalBinary } from "@/autofix/executable-resolver";
 
 export interface ExecutionResult {
   task: ExecutionTask;
@@ -104,25 +104,27 @@ export class ExecutionEngine {
       return task.executable;
     }
 
-    // project-binary: resolve from node_modules/.bin or PATH, preferring the folded
-    // workspace root when the task runs in a member directory (dependencies are installed
-    // there even when the binary is invoked from the member).
-    const resolved = await resolveProjectBinary(
-      task.provisioningCwd ?? task.cwd,
-      task.executable,
-      this.platform,
-    );
-    if (!resolved) {
-      // Fall back to the task's own directory for non-folded member layouts.
-      const local = await resolveProjectBinary(task.cwd, task.executable, this.platform);
-      if (local) return local;
-      const toolName = task.toolName || task.toolId;
-      const depName = task.requiredPackage || task.executable;
-      throw new Error(
-        `Configured tool "${toolName}" could not run: executable "${task.executable}" is not available in node_modules/.bin or PATH. Please install "${depName}" in project dependencies.`,
+    // project-binary: prefer the task's own directory (member-level binary) first,
+    // then fall back to the folded workspace root (provisioningCwd). Never let a
+    // root binary override a member-specific binary. PATH is consulted last so a
+    // root-local binary is still preferred over a global/PATH copy.
+    const local = resolveProjectLocalBinary(task.cwd, task.executable, this.platform);
+    if (local) return local;
+    if (task.provisioningCwd && task.provisioningCwd !== task.cwd) {
+      const rooted = resolveProjectLocalBinary(
+        task.provisioningCwd,
+        task.executable,
+        this.platform,
       );
+      if (rooted) return rooted;
     }
-    return resolved;
+    const pathResolved = await resolveProjectBinary(task.cwd, task.executable, this.platform);
+    if (pathResolved) return pathResolved;
+    const toolName = task.toolName || task.toolId;
+    const depName = task.requiredPackage || task.executable;
+    throw new Error(
+      `Configured tool "${toolName}" could not run: executable "${task.executable}" is not available in node_modules/.bin or PATH. Please install "${depName}" in project dependencies.`,
+    );
   }
 
   /**
