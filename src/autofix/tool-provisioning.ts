@@ -2,6 +2,7 @@ import * as core from "@actions/core";
 import * as io from "@actions/io";
 import fs from "node:fs";
 import path from "node:path";
+import { intersects, validRange } from "semver";
 
 import type { ExecutionTask, ProjectContext, ExecutableResolution } from "@/autofix/types";
 
@@ -129,22 +130,16 @@ function manifestDeclares(pkg: JsPackageManifest | undefined, depName: string): 
 }
 
 /**
- * Extracts the major version from a semver range (e.g. "^8.0.0" → 8, "~8.3.1" → 8,
- * ">=8.0.0" → 8). Returns undefined for ranges that cannot express a single major
- * ("*", "latest", "workspace:*"), which are treated as compatible.
- */
-function majorOfRange(range: string | undefined): number | undefined {
-  if (!range) return undefined;
-  const match = range.match(/^\s*[^0-9]*(\d+)/);
-  return match ? Number(match[1]) : undefined;
-}
-
-/**
  * Whether a binary resolved from the folded workspace root may be used for a task that
  * runs in a member. A member that declares its own dependency must not silently use the
- * root's copy when the declared major versions conflict (e.g. member wants ESLint 8,
- * root only provides ESLint 9). Ranges that cannot be compared ("*", "latest") are
- * treated as compatible.
+ * root's copy when the declared version ranges do not intersect (e.g. member wants
+ * ESLint 8, root only provides ESLint 9). Uses semver range intersection so partial
+ * overlaps and 0.x ranges are handled correctly.
+ *
+ * Non-semver specifiers (`workspace:*`, `file:`, `link:`, git URLs) are not compared by
+ * semver; they are only considered compatible when identical. When the member declares
+ * the package but the root does not, the root copy is not tied to that dependency and
+ * is rejected.
  */
 function rootBinaryIsCompatibleWithMember(
   memberManifest: JsPackageManifest | undefined,
@@ -153,10 +148,18 @@ function rootBinaryIsCompatibleWithMember(
 ): boolean {
   const memberDeclares = manifestDeclares(memberManifest, pkgName);
   if (!memberDeclares) return true; // member inherits the root-provided dependency
-  if (!rootManifest || !manifestDeclares(rootManifest, pkgName)) return false; // root copy is not tied to this dependency
-  const memberMajor = majorOfRange(manifestDependencyRange(memberManifest, pkgName));
-  const rootMajor = majorOfRange(manifestDependencyRange(rootManifest, pkgName));
-  return memberMajor === undefined || rootMajor === undefined || memberMajor === rootMajor;
+  if (!rootManifest || !manifestDeclares(rootManifest, pkgName)) return false;
+
+  const memberRange = manifestDependencyRange(memberManifest, pkgName);
+  const rootRange = manifestDependencyRange(rootManifest, pkgName);
+  if (!memberRange || !rootRange) return false;
+
+  // Only compare with semver when both specifiers are valid semver ranges. For
+  // workspace/file/link/git specifiers semver cannot decide, so fall back to equality.
+  if (!validRange(memberRange) || !validRange(rootRange)) {
+    return memberRange === rootRange;
+  }
+  return intersects(memberRange, rootRange);
 }
 
 export function requiresProjectDependencies(
@@ -271,8 +274,8 @@ export async function provisionTool(
   const provisioningCwd = task.provisioningCwd;
   const rootScope = provisioningCwd && provisioningCwd !== taskCwd ? provisioningCwd : undefined;
 
-  // Resolve per scope, but never let the root binary satisfy a member that declares
-  // a conflicting version: the member's declared major must match the root's.
+  // Resolve per scope, but never let the root binary satisfy a member whose declared
+  // version range does not intersect the root's (see rootBinaryIsCompatibleWithMember).
   const memberManifest = readPackageJson(taskCwd);
   const rootManifest = rootScope ? readPackageJson(rootScope) : undefined;
   const rootFallbackAllowed = rootScope

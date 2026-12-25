@@ -237,6 +237,88 @@ describe("Member-scoped binary provisioning", () => {
     expect(resolved.executable).not.toBe(binPath(dir, "eslint"));
   });
 
+  it("uses the root binary when the member range overlaps it", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+        devDependencies: { eslint: ">=8.0.0 <10.0.0" },
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+    writeFakeTool(path.join(dir, "node_modules", ".bin"), "eslint", "root-9");
+
+    const plan = await planFromDir(dir);
+    const task = plan.tasks.find(
+      (t) => t.toolId === "eslint" && t.cwd === path.join(dir, "packages", "a"),
+    );
+    expect(task).toBeDefined();
+
+    const resolved = await provisionTool(task!, makeContext(dir));
+
+    // The ranges overlap, so the root ESLint 9 satisfies the member's range.
+    expect(resolved.executable).toBe(binPath(dir, "eslint"));
+    expect(resolved.source).toBe("project-binary");
+    expect(resolved.requiresProjectInstall).toBe(false);
+  });
+
+  it("rejects the root binary for non-overlapping 0.x ranges", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+        devDependencies: { eslint: "^0.4.0" },
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+        devDependencies: { eslint: "^0.3.0" },
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { eslint: "^0.4.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+    writeFakeTool(path.join(dir, "node_modules", ".bin"), "eslint", "root-0.4");
+
+    const plan = await planFromDir(dir);
+    const task = plan.tasks.find(
+      (t) => t.toolId === "eslint" && t.cwd === path.join(dir, "packages", "a"),
+    );
+    expect(task).toBeDefined();
+
+    const resolved = await provisionTool(task!, makeContext(dir));
+
+    // ^0.3.0 and ^0.4.0 do not intersect; install the member's version instead of
+    // silently using the root's 0.4 binary.
+    expect(resolved.source).toBe("project-dependency");
+    expect(resolved.requiresProjectInstall).toBe(true);
+    expect(resolved.executable).toBe("eslint");
+    expect(resolved.executable).not.toBe(binPath(dir, "eslint"));
+  });
+
   it("engine resolves the member binary at execution time even when the root has a copy", async () => {
     const dir = tempDir();
     writeTree(dir, {

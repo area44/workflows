@@ -48,10 +48,14 @@ export interface ExecutionTask {
   args: string[];
   cwd: string;
   /**
-   * Directory used to resolve the task's executable when it differs from the working directory.
-   * Workspace member tasks run in the member directory but resolve binaries from the folded
-   * workspace root (where dependencies are installed), so provisioning and resolution do not
-   * require a duplicate install in each member.
+   * Directory used to resolve the task's executable when it differs from the working directory
+   * (typically the folded workspace root for member tasks).
+   *
+   * Resolution prefers a binary in the task's own directory (`cwd`) first, then falls back to
+   * this directory only when no member-local binary exists and the root binary satisfies the
+   * member's declared dependency range (semver range intersection). When the root declares a
+   * non-overlapping range, the task requires a project install instead of using the root binary,
+   * so a member is never silently executed with the workspace root's tool version.
    */
   provisioningCwd?: string;
   env?: Record<string, string>;
