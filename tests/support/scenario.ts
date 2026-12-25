@@ -2,7 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createConsumerProject } from "./consumer-project";
-import { createWorkspace, cleanupWorkspaces } from "./workspace";
+import { createWorkspace } from "./workspace";
+
+let createdScenarioDirs: string[] = [];
 
 export interface ScenarioOptions {
   /** Base name for the generated project directory (a unique suffix is appended). */
@@ -45,8 +47,13 @@ export interface ScenarioOptions {
  * lifetime.
  */
 export function createScenario(options: ScenarioOptions = {}): string {
-  const target = options.dir ?? createWorkspace({ name: `workflows-scenario-${process.pid}` });
+  const target =
+    options.dir ?? createWorkspace({ name: `workflows-scenario-${process.pid}`, autoCleanup: false });
   fs.mkdirSync(target, { recursive: true });
+
+  if (options.dir === undefined && options.cleanup !== false) {
+    createdScenarioDirs.push(target);
+  }
 
   createConsumerProject(target, {
     action: options.action,
@@ -114,7 +121,14 @@ export function createScenario(options: ScenarioOptions = {}): string {
  * (those where `dir` was omitted). Safe to call multiple times.
  */
 export function cleanupScenarios(): void {
-  cleanupWorkspaces();
+  for (const dir of createdScenarioDirs) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+  createdScenarioDirs = [];
 }
 
 /**
