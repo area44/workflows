@@ -175,20 +175,25 @@ describe("Autofix E2E — committed dist artifact", () => {
     }
   });
 
-  it.skipIf(!hasCargo)("rust basic project: detects Rust and runs without failure", () => {
-    const dir = createScenario(presets.rustBasic());
-    createdDirs.push(dir);
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = setEnv();
-      const { code, output } = runAutofix(dir, env);
-      expect(code).toBe(0);
-      expect(output["rust-detected"]).toBe("true");
-    } finally {
-      process.chdir(prev);
-    }
-  });
+  // Rust E2E takes longer on GitHub Runners; allow up to 20s instead of the default 5s.
+  it.skipIf(!hasCargo)(
+    "rust basic project: detects Rust and runs without failure",
+    () => {
+      const dir = createScenario(presets.rustBasic());
+      createdDirs.push(dir);
+      const prev = process.cwd();
+      process.chdir(dir);
+      try {
+        const env = setEnv();
+        const { code, output } = runAutofix(dir, env);
+        expect(code).toBe(0);
+        expect(output["rust-detected"]).toBe("true");
+      } finally {
+        process.chdir(prev);
+      }
+    },
+    20_000,
+  );
 
   // Mixed JS + Python takes longer due to provisioning both toolchains;
   // allow up to 20s instead of the default 5s.
