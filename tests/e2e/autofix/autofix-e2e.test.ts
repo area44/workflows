@@ -218,7 +218,7 @@ describe("Autofix E2E — committed dist artifact", () => {
   );
 
   // Combines JavaScript, Python and Rust provisioning; allow up to 30s.
-  it.skipIf(!hasUv)(
+  it.skipIf(!hasUv || !hasCargo)(
     "all three languages together: detects all domains",
     () => {
       const dir = createScenario(
