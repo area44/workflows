@@ -416,7 +416,7 @@ describe("Member-scoped binary provisioning", () => {
     expect(resolved).not.toBe(rootBin);
   });
 
-  it("does not treat another member's dependency as this member's declaration", async () => {
+  it("does not treat another member's declaration as this member's declaration", async () => {
     const dir = tempDir();
     writeTree(dir, {
       "package.json": JSON.stringify({
@@ -439,15 +439,76 @@ describe("Member-scoped binary provisioning", () => {
     });
     writeMemberConfigs(dir);
 
-    const plan = await planFromDir(dir);
-    const task = plan.tasks.find(
-      (t) => t.toolId === "eslint" && t.cwd === path.join(dir, "packages", "a"),
+    const memberTask = {
+      id: "eslint-lint-fix",
+      toolId: "eslint",
+      toolName: "ESLint",
+      capability: "lint",
+      executable: "eslint",
+      args: ["--fix", "."],
+      cwd: path.join(dir, "packages", "a"),
+      provisioningCwd: dir,
+      resolution: "project-binary",
+    };
+    const resolved = await provisionTool(memberTask, makeContext(dir));
+
+    // Member B declares eslint, but member A does not; provisioning must fall
+    // back to pinned npx rather than classifying A as project-dependency.
+    expect(resolved.source).toBe("npx");
+    expect(resolved.executable).toBe("npx");
+    expect(resolved.requiresProjectInstall).toBe(false);
+  });
+
+  it("rejects root binary present only as a transitive dependency", async () => {
+    const dir = tempDir();
+    writeTree(dir, {
+      "package.json": JSON.stringify({
+        name: "root",
+        private: true,
+        workspaces: ["packages/*"],
+      }),
+      "src/index.ts": "export const root = 1;\n",
+      "packages/a/package.json": JSON.stringify({
+        name: "a",
+        private: true,
+      }),
+      "packages/a/src/index.ts": "export const a = 1;\n",
+      "packages/b/package.json": JSON.stringify({
+        name: "b",
+        private: true,
+        devDependencies: { eslint: "^9.0.0" },
+      }),
+      "packages/b/src/index.ts": "export const b = 2;\n",
+    });
+    writeMemberConfigs(dir);
+    // Root provides eslint transitively but declares neither eslint nor any
+    // dependency that would hoist it intentionally.
+    writeFakeTool(path.join(dir, "node_modules", ".bin"), "eslint", "root-transitive");
+    fs.mkdirSync(path.join(dir, "node_modules", "eslint"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "node_modules", "eslint", "package.json"),
+      JSON.stringify({ name: "eslint", version: "9.0.0" }),
+      "utf8",
     );
-    if (task) {
-      const resolved = await provisionTool(task, makeContext(dir));
-      expect(resolved.source).not.toBe("project-dependency");
-      expect(resolved.requiresProjectInstall).toBe(false);
-    }
+
+    const memberTask = {
+      id: "eslint-lint-fix",
+      toolId: "eslint",
+      toolName: "ESLint",
+      capability: "lint",
+      executable: "eslint",
+      args: ["--fix", "."],
+      cwd: path.join(dir, "packages", "a"),
+      provisioningCwd: dir,
+      resolution: "project-binary",
+    };
+    const resolved = await provisionTool(memberTask, makeContext(dir));
+
+    // Neither root nor member declares eslint, so provision via pinned npx
+    // instead of silently using the root's transitive binary.
+    expect(resolved.source).toBe("npx");
+    expect(resolved.executable).toBe("npx");
+    expect(resolved.executable).not.toBe(binPath(dir, "eslint"));
   });
 
   it("engine resolves the member binary at execution time even when the root has a copy", async () => {

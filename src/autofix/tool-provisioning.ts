@@ -88,20 +88,6 @@ export function readPackageJson(dir: string): JsPackageManifest | undefined {
  * A tool declared in any folded workspace member is treated as a project dependency:
  * installing at the workspace root resolves the whole workspace (npm/yarn/pnpm workspaces).
  */
-function hasProjectDependencyAnywhere(context: ProjectContext, pkgName: string): boolean {
-  if (hasProjectDependency(context.javascript?.env.packageJson, pkgName)) return true;
-  return (context.javascript?.memberDirs ?? []).some((dir) =>
-    hasProjectDependency(readPackageJson(dir), pkgName),
-  );
-}
-
-function hasVitePlusDependencyAnywhere(context: ProjectContext): boolean {
-  if (hasVitePlusDependency(context.javascript?.env.packageJson)) return true;
-  return (context.javascript?.memberDirs ?? []).some((dir) =>
-    hasVitePlusDependency(readPackageJson(dir)),
-  );
-}
-
 /**
  * Scope-aware dependency detection: a task is considered to declare a dependency
  * only when its own package.json or the folded workspace root (provisioningCwd)
@@ -194,7 +180,12 @@ export function rootBinaryIsCompatibleWithMember(
 ): boolean {
   if (!pkgName) return true; // no declared package to conflict with the root copy
   const memberDeclares = manifestDeclares(memberManifest, pkgName);
-  if (!memberDeclares) return true; // member inherits the root-provided dependency
+  if (!memberDeclares) {
+    // Member has no version preference: inherit root's copy only if root actually
+    // declares the package. A binary present only transitively (never declared)
+    // must not be used, so fall through to the pinned-version provisioning path.
+    return Boolean(rootManifest && manifestDeclares(rootManifest, pkgName));
+  }
   if (!rootManifest || !manifestDeclares(rootManifest, pkgName)) return false;
 
   const memberRange = manifestDependencyRange(memberManifest, pkgName);
