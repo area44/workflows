@@ -12,7 +12,12 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 
-import type { JavaScriptProjectContext, PlannedExecution, ProjectContext } from "@/autofix/types";
+import type {
+  ExecutionTask,
+  JavaScriptProjectContext,
+  PlannedExecution,
+  ProjectContext,
+} from "@/autofix/types";
 
 import { ExecutionEngine } from "@/autofix/engine";
 import { planExecution } from "@/autofix/planner/index";
@@ -449,7 +454,7 @@ describe("Member-scoped binary provisioning", () => {
       cwd: path.join(dir, "packages", "a"),
       provisioningCwd: dir,
       resolution: "project-binary",
-    };
+    } satisfies ExecutionTask;
     const resolved = await provisionTool(memberTask, makeContext(dir));
 
     // Member B declares eslint, but member A does not; provisioning must fall
@@ -501,7 +506,7 @@ describe("Member-scoped binary provisioning", () => {
       cwd: path.join(dir, "packages", "a"),
       provisioningCwd: dir,
       resolution: "project-binary",
-    };
+    } satisfies ExecutionTask;
     const resolved = await provisionTool(memberTask, makeContext(dir));
 
     // Neither root nor member declares eslint, so provision via pinned npx

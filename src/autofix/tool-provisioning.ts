@@ -182,9 +182,14 @@ export function rootBinaryIsCompatibleWithMember(
   const memberDeclares = manifestDeclares(memberManifest, pkgName);
   if (!memberDeclares) {
     // Member has no version preference: inherit root's copy only if root actually
-    // declares the package. A binary present only transitively (never declared)
-    // must not be used, so fall through to the pinned-version provisioning path.
-    return Boolean(rootManifest && manifestDeclares(rootManifest, pkgName));
+    // declares the package and the installed root version satisfies root's own
+    // declared range. A binary present only transitively (never declared) must not
+    // be used, so fall through to the pinned-version provisioning path.
+    if (!rootManifest || !manifestDeclares(rootManifest, pkgName)) return false;
+    const rootRange = manifestDependencyRange(rootManifest, pkgName);
+    const installedVersion = readInstalledPackageVersion(rootScope, pkgName);
+    if (!rootRange || !installedVersion) return false;
+    return satisfies(installedVersion, rootRange);
   }
   if (!rootManifest || !manifestDeclares(rootManifest, pkgName)) return false;
 
