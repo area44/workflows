@@ -1,19 +1,11 @@
-import {
-  createConsumerProject,
-  generateConsumerProjectFiles,
-} from "@tests/helpers/consumer-project";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
-/**
- * Shared scenario factory for integration, e2e, and security tests.
- *
- * All consumer projects are generated via `createConsumerProject` from
- * `tests/helpers/consumer-project/generate-consumer-project.ts`, which is the
- * single source of truth for templates, manifests, lockfiles, and overwrite
-   protection. Tests in this repo must not duplicate fixture-generation logic.
- */
+import { createConsumerProject } from "./consumer-project";
+import { createWorkspace } from "./workspace";
+
+let createdScenarioDirs: string[] = [];
+
 export interface ScenarioOptions {
   /** Base name for the generated project directory (a unique suffix is appended). */
   name?: string;
@@ -23,35 +15,20 @@ export interface ScenarioOptions {
   cleanup?: boolean;
   /** Passed through to `createConsumerProject`. */
   action?: string;
-  /** Passed through to `createConsumerProject`. */
   runtime?: string;
-  /** Passed through to `createConsumerProject`. */
   pm?: string;
-  /** Passed through to `createConsumerProject`. */
   packageManager?: string;
-  /** Passed through to `createConsumerProject`. */
   toolchain?: string;
-  /** Passed through to `createConsumerProject`. */
   type?: string;
-  /** Passed through to `createConsumerProject`. */
   hasJsProject?: boolean | string;
-  /** Passed through to `createConsumerProject`. */
   hasPythonSource?: boolean | string;
-  /** Passed through to `createConsumerProject`. */
   hasRustProject?: boolean | string;
-  /** Passed through to `createConsumerProject`. */
   rustToolchain?: string;
-  /** Passed through to `createConsumerProject`. */
   rustToolchainFile?: string;
-  /** Passed through to `createConsumerProject`. */
   rustSubdir?: boolean | string;
-  /** Passed through to `createConsumerProject`. */
   pythonPm?: string;
-  /** Passed through to `createConsumerProject`. */
   pythonVersion?: string;
-  /** Passed through to `createConsumerProject`. */
   ruffVersion?: string;
-  /** Passed through to `createConsumerProject`. */
   markerContent?: string;
   /** Inline files to merge into the generated project (overrides generated files). */
   files?: Record<string, string>;
@@ -61,21 +38,21 @@ export interface ScenarioOptions {
   allowNonEmpty?: boolean;
 }
 
-let createdScenarioDirs: string[] = [];
-
 /**
  * Generate a consumer project scenario and return its absolute path.
  *
  * When `dir` is omitted, a fresh `mkdtemp` directory under the OS temp dir is
- * created and registered for automatic cleanup via `cleanupScenarios()`.
- * When `dir` is provided, the caller owns the directory lifetime.
+ * created (via `createWorkspace`, which auto-registers it) and cleaned up via
+ * `cleanupScenarios()`. When `dir` is provided, the caller owns the directory
+ * lifetime.
  */
 export function createScenario(options: ScenarioOptions = {}): string {
   const target =
-    options.dir ?? fs.mkdtempSync(path.join(os.tmpdir(), `workflows-scenario-${process.pid}-`));
+    options.dir ??
+    createWorkspace({ name: `workflows-scenario-${process.pid}`, autoCleanup: false });
   fs.mkdirSync(target, { recursive: true });
 
-  if (options.dir === undefined) {
+  if (options.dir === undefined && options.cleanup !== false) {
     createdScenarioDirs.push(target);
   }
 
@@ -103,10 +80,6 @@ export function createScenario(options: ScenarioOptions = {}): string {
   if (options.files) {
     const root = path.resolve(target);
     const rootReal = fs.realpathSync(root);
-    // Resolve the canonical path of a directory by walking up until an
-    // existing ancestor is found, then following symlinks. This prevents
-    // symlink traversal where a directory inside root is a symlink to
-    // a location outside root.
     function getCanonicalParent(dir: string): string {
       let current = dir;
       while (true) {
@@ -114,9 +87,7 @@ export function createScenario(options: ScenarioOptions = {}): string {
           return fs.realpathSync(current);
         } catch {
           const parent = path.dirname(current);
-          if (parent === current) {
-            return current; // Reached filesystem root
-          }
+          if (parent === current) return current;
           current = parent;
         }
       }
@@ -126,8 +97,6 @@ export function createScenario(options: ScenarioOptions = {}): string {
       if (filePath !== root && !filePath.startsWith(`${root}${path.sep}`)) {
         throw new Error(`Scenario file path escapes project root: ${rel}`);
       }
-      // Canonical check: resolve symlinks in the parent chain to prevent
-      // symlink traversal where a directory inside root points outside root.
       const parentReal = getCanonicalParent(path.dirname(filePath));
       const canonicalFilePath = path.join(
         parentReal,
@@ -140,25 +109,12 @@ export function createScenario(options: ScenarioOptions = {}): string {
         throw new Error(`Scenario file path escapes project root via symlink: ${rel}`);
       }
       const parent = path.dirname(filePath);
-      if (!fs.existsSync(parent)) {
-        fs.mkdirSync(parent, { recursive: true });
-      }
+      if (!fs.existsSync(parent)) fs.mkdirSync(parent, { recursive: true });
       fs.writeFileSync(filePath, content, "utf8");
     }
   }
 
   return target;
-}
-
-/**
- * Generate consumer project files in memory without touching the filesystem.
- */
-export function generateScenarioFiles(
-  options: Record<string, unknown> = {},
-): Record<string, string> {
-  return generateConsumerProjectFiles(
-    options as Parameters<typeof generateConsumerProjectFiles>[0],
-  );
 }
 
 /**
@@ -170,7 +126,7 @@ export function cleanupScenarios(): void {
     try {
       fs.rmSync(dir, { recursive: true, force: true });
     } catch {
-      // Best-effort cleanup; do not fail tests on cleanup errors.
+      // Best-effort cleanup.
     }
   }
   createdScenarioDirs = [];
@@ -327,9 +283,4 @@ export const presets = {
   }),
 } as const;
 
-/**
- * Registers automatic cleanup of all created scenarios when `vitest`'s
- * `afterAll` is invoked by the importing test file. Importing files should call
- * `cleanupScenarios()` in their own `afterAll`/`afterEach` as appropriate.
- */
-export { createConsumerProject, generateConsumerProjectFiles };
+// ScenarioOptions is exported via `export interface ScenarioOptions` above.

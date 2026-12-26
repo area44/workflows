@@ -1,4 +1,4 @@
-import { createScenario, cleanupScenarios, presets } from "@tests/helpers/scenario";
+import { createScenario, cleanupScenarios, presets } from "@tests/support/scenario";
 import { execSync } from "node:child_process";
 /**
  * Module integration tests: the real composite action entrypoints wired together

@@ -1,4 +1,4 @@
-import { createScenario, cleanupScenarios, presets } from "@tests/helpers/scenario";
+import { createScenario, cleanupScenarios, presets } from "@tests/support/scenario";
 import { execSync } from "node:child_process";
 /**
  * E2E tests for the Autofix composite action using committed `dist/` artifacts.
@@ -175,20 +175,25 @@ describe("Autofix E2E — committed dist artifact", () => {
     }
   });
 
-  it.skipIf(!hasCargo)("rust basic project: detects Rust and runs without failure", () => {
-    const dir = createScenario(presets.rustBasic());
-    createdDirs.push(dir);
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = setEnv();
-      const { code, output } = runAutofix(dir, env);
-      expect(code).toBe(0);
-      expect(output["rust-detected"]).toBe("true");
-    } finally {
-      process.chdir(prev);
-    }
-  });
+  // Rust E2E takes longer on GitHub Runners; allow up to 20s instead of the default 5s.
+  it.skipIf(!hasCargo)(
+    "rust basic project: detects Rust and runs without failure",
+    () => {
+      const dir = createScenario(presets.rustBasic());
+      createdDirs.push(dir);
+      const prev = process.cwd();
+      process.chdir(dir);
+      try {
+        const env = setEnv();
+        const { code, output } = runAutofix(dir, env);
+        expect(code).toBe(0);
+        expect(output["rust-detected"]).toBe("true");
+      } finally {
+        process.chdir(prev);
+      }
+    },
+    20_000,
+  );
 
   // Mixed JS + Python takes longer due to provisioning both toolchains;
   // allow up to 20s instead of the default 5s.
@@ -212,28 +217,33 @@ describe("Autofix E2E — committed dist artifact", () => {
     20_000,
   );
 
-  it.skipIf(!hasUv)("all three languages together: detects all domains", () => {
-    const dir = createScenario(
-      presets.mixedJsPython({
-        hasRustProject: true,
-        rustToolchain: "stable",
-        rustToolchainFile: "toml",
-      }),
-    );
-    createdDirs.push(dir);
-    const prev = process.cwd();
-    process.chdir(dir);
-    try {
-      const env = setEnv({ PACKAGE_MANAGER: "npm" });
-      const { code, output } = runAutofix(dir, env);
-      expect(code).toBe(0);
-      expect(output["javascript-detected"]).toBe("true");
-      expect(output["python-detected"]).toBe("true");
-      expect(output["rust-detected"]).toBe("true");
-    } finally {
-      process.chdir(prev);
-    }
-  });
+  // Combines JavaScript, Python and Rust provisioning; allow up to 30s.
+  it.skipIf(!hasUv || !hasCargo)(
+    "all three languages together: detects all domains",
+    () => {
+      const dir = createScenario(
+        presets.mixedJsPython({
+          hasRustProject: true,
+          rustToolchain: "stable",
+          rustToolchainFile: "toml",
+        }),
+      );
+      createdDirs.push(dir);
+      const prev = process.cwd();
+      process.chdir(dir);
+      try {
+        const env = setEnv({ PACKAGE_MANAGER: "npm" });
+        const { code, output } = runAutofix(dir, env);
+        expect(code).toBe(0);
+        expect(output["javascript-detected"]).toBe("true");
+        expect(output["python-detected"]).toBe("true");
+        expect(output["rust-detected"]).toBe("true");
+      } finally {
+        process.chdir(prev);
+      }
+    },
+    30_000,
+  );
 
   it("conflicting environment declarations fail closed", () => {
     // Bun runtime + npm package manager is an unsupported combination.

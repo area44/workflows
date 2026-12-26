@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { isMain } from "../../../src/utils/is-main.js";
+import { isMain } from "../../src/utils/is-main.js";
 
 /**
  * Normalizes a project name for Python package compatibility (PEP 508 / PEP 621).

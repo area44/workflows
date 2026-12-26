@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import type { AutofixRegistry } from "@/autofix/registry";
 import type {
   Capability,
@@ -6,6 +9,23 @@ import type {
   ProjectContext,
   ToolAdapter,
 } from "@/autofix/types";
+
+import { hasVitePlusDependency } from "@/javascript-env";
+
+const VITE_PLUS_CONFIG_FILES = [
+  "vite.config.ts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.cjs",
+];
+
+function isVitePlusConfiguredAtRoot(context: ProjectContext): boolean {
+  const pkg = context.javascript?.env?.packageJson;
+  if (hasVitePlusDependency(pkg)) {
+    return true;
+  }
+  return VITE_PLUS_CONFIG_FILES.some((file) => fs.existsSync(path.join(context.cwd, file)));
+}
 
 interface CandidateTool {
   adapter: ToolAdapter;
@@ -161,6 +181,15 @@ function disabledCapabilityReason(
   return reason ? `capability ${cap} disabled (${reason})` : `capability ${cap} disabled`;
 }
 
+function addTaskCapability(scopeCapabilities: Set<Capability>, task: ExecutionTask): void {
+  scopeCapabilities.add(task.capability);
+  if (task.capabilities) {
+    for (const cap of task.capabilities) {
+      scopeCapabilities.add(cap);
+    }
+  }
+}
+
 export async function processCandidateTools(
   candidateTools: CandidateTool[],
   coveredCapabilitiesByScope: Map<string, Set<Capability>>,
@@ -169,6 +198,9 @@ export async function processCandidateTools(
   skippedTools: Array<{ id: string; name: string; reason: string; providerId?: string }>,
   tasks: ExecutionTask[],
 ): Promise<void> {
+  const memberDirs: string[] = context.javascript?.memberDirs ?? [];
+  const hasMembers = memberDirs.length > 0;
+
   for (const candidate of candidateTools) {
     const adapter = candidate.adapter;
     const langCaps = getLanguageCapabilities(candidate.providerId, candidate.scope, context);
@@ -200,15 +232,9 @@ export async function processCandidateTools(
       continue;
     }
 
-    const scopeCapabilities = getOrCreateScopeCapabilities(
-      coveredCapabilitiesByScope,
-      candidate.scope,
-    );
     const plannedTasks = await adapter.plan(context);
 
     if (plannedTasks.length === 0) {
-      // Adapter detected and eligible but produced no tasks.
-      // This can happen for source-only projects with missing configuration (e.g., rustfmt without edition).
       skippedTools.push({
         id: adapter.id,
         name: adapter.name,
@@ -223,12 +249,141 @@ export async function processCandidateTools(
       langCaps,
     );
 
-    const { kept, skipped } = filterCandidateTasks(capabilityKept, scopeCapabilities);
-
-    if (kept.length === 0) {
+    if (capabilityKept.length === 0) {
       const skippedReasons = capabilitySkipped
         .map((t) => disabledCapabilityReason(t.capability, langCaps))
-        .concat(skipped.map((t) => `capability ${t.capability} covered by higher priority tool`));
+        .join("; ");
+      skippedTools.push({
+        id: adapter.id,
+        name: adapter.name,
+        reason: skippedReasons || "no tasks available",
+        providerId: candidate.providerId,
+      });
+      continue;
+    }
+
+    const workspaceScope = getOrCreateScopeCapabilities(
+      coveredCapabilitiesByScope,
+      candidate.scope,
+    );
+
+    let anyKept = false;
+    const allKept: ExecutionTask[] = [];
+    const allSkipped: ExecutionTask[] = [];
+
+    // Vite+ is the default fallback. When the workspace has folded members it runs per
+    // member for capabilities that member still lacks, instead of once at the root. This
+    // avoids duplicating member-level tooling while still covering members that have no
+    // configured tool. A root-level tool that covers the whole workspace (workspace scope)
+    // suppresses the per-member fallback for every member. Vite+ explicitly declared or
+    // configured at the workspace root is a root-level tool and stays at the root.
+    const isVitePlusFallback =
+      adapter.id === "vite-plus" && hasMembers && !isVitePlusConfiguredAtRoot(context);
+
+    if (isVitePlusFallback) {
+      // Vite+ is the default fallback. When the workspace has folded members it runs per
+      // member for capabilities that member still lacks. The workspace root is treated as
+      // its own scope: if the root has source, Vite+ runs at the root for capabilities the
+      // root lacks, independently of per-member coverage. Root coverage does not suppress
+      // per-member fallback, and per-member coverage does not suppress root fallback — they
+      // operate on different source directories.
+      // The workspace root is its own scope. `context.javascript.hasSource` reflects the
+      // whole workspace (project-discovery assigns member source files to the root group),
+      // so determine root-only source from source files that are not inside any member dir.
+      const isUnderMemberDir = (file: string) =>
+        memberDirs.some((m) => file === m || file.startsWith(`${m}${path.sep}`));
+      const rootSourceFiles = (context.javascript?.sourceFiles ?? []).filter(
+        (file) => !isUnderMemberDir(file),
+      );
+      const rootHasSource = rootSourceFiles.length > 0;
+
+      // Root scope (workspace root as its own scope).
+      if (rootHasSource) {
+        for (const rootTask of capabilityKept) {
+          const cap = rootTask.capability;
+          if (workspaceScope.has(cap)) continue;
+          anyKept = true;
+          allKept.push({
+            ...rootTask,
+            cwd: context.cwd,
+            provisioningCwd: context.cwd,
+            providerId: candidate.providerId,
+          });
+          addTaskCapability(workspaceScope, rootTask);
+        }
+      }
+
+      // Member scopes: each member is independent, tracked per member directory.
+      for (const rootTask of capabilityKept) {
+        const cap = rootTask.capability;
+        for (const memberDir of memberDirs) {
+          const memberScopeKey = `${candidate.scope}:member:${memberDir}`;
+          const memberCaps = getOrCreateScopeCapabilities(
+            coveredCapabilitiesByScope,
+            memberScopeKey,
+          );
+          if (memberCaps.has(cap)) continue;
+          anyKept = true;
+          allKept.push({
+            ...rootTask,
+            cwd: memberDir,
+            provisioningCwd: context.cwd,
+            providerId: candidate.providerId,
+          });
+          addTaskCapability(memberCaps, rootTask);
+        }
+      }
+      // Root-level Vite+ tasks that could not be mapped to an uncovered scope are skipped.
+      allSkipped.push(...capabilityKept);
+    } else {
+      const isWorkspaceWide = capabilityKept.every((t) => t.cwd === context.cwd);
+
+      if (isWorkspaceWide) {
+        const { kept, skipped } = filterCandidateTasks(capabilityKept, workspaceScope);
+        if (kept.length > 0) {
+          anyKept = true;
+          allKept.push(...kept);
+          for (const task of kept) {
+            addTaskCapability(workspaceScope, task);
+          }
+        }
+        allSkipped.push(...skipped);
+      } else {
+        // Member-scoped tool: coverage is tracked per member so a tool configured in one
+        // member cannot suppress a fallback in another member. A root-level tool (workspace
+        // scope) still suppresses the fallback for every member.
+        const groups = new Map<string, ExecutionTask[]>();
+        for (const task of capabilityKept) {
+          const list = groups.get(task.cwd) ?? [];
+          list.push(task);
+          groups.set(task.cwd, list);
+        }
+        for (const [cwd, groupTasks] of groups) {
+          const memberScopeKey = `${candidate.scope}:member:${cwd}`;
+          const memberCaps = getOrCreateScopeCapabilities(
+            coveredCapabilitiesByScope,
+            memberScopeKey,
+          );
+          const combined = new Set<Capability>([...workspaceScope, ...memberCaps]);
+          const { kept, skipped } = filterCandidateTasks(groupTasks, combined);
+          if (kept.length > 0) {
+            anyKept = true;
+            allKept.push(...kept);
+            for (const task of kept) {
+              addTaskCapability(memberCaps, task);
+            }
+          }
+          allSkipped.push(...skipped);
+        }
+      }
+    }
+
+    if (!anyKept) {
+      const skippedReasons = capabilitySkipped
+        .map((t) => disabledCapabilityReason(t.capability, langCaps))
+        .concat(
+          allSkipped.map((t) => `capability ${t.capability} covered by higher priority tool`),
+        );
       skippedTools.push({
         id: adapter.id,
         name: adapter.name,
@@ -244,21 +399,13 @@ export async function processCandidateTools(
       reason: candidate.reason,
       providerId: candidate.providerId,
     });
-    for (const task of kept) {
-      scopeCapabilities.add(task.capability);
-      if (task.capabilities) {
-        for (const cap of task.capabilities) {
-          scopeCapabilities.add(cap);
-        }
-      }
-    }
     tasks.push(
-      ...kept.map((task) =>
+      ...allKept.map((task) =>
         candidate.providerId ? { ...task, providerId: candidate.providerId } : task,
       ),
     );
 
-    if (skipped.length > 0 || capabilitySkipped.length > 0) {
+    if (allSkipped.length > 0 || capabilitySkipped.length > 0) {
       const skippedReasons: string[] = [];
       if (capabilitySkipped.length > 0) {
         const caps = Array.from(
@@ -266,8 +413,8 @@ export async function processCandidateTools(
         ).join(", ");
         skippedReasons.push(caps);
       }
-      if (skipped.length > 0) {
-        const skippedCaps = Array.from(new Set(skipped.map((t) => t.capability))).join(", ");
+      if (allSkipped.length > 0) {
+        const skippedCaps = Array.from(new Set(allSkipped.map((t) => t.capability))).join(", ");
         skippedReasons.push(`partially skipped (${skippedCaps} covered by higher priority tool)`);
       }
       skippedTools.push({

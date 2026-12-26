@@ -1,11 +1,13 @@
 import * as core from "@actions/core";
 import * as io from "@actions/io";
+import fs from "node:fs";
 import path from "node:path";
+import { intersects, satisfies, validRange } from "semver";
 
 import type { ExecutionTask, ProjectContext, ExecutableResolution } from "@/autofix/types";
 
-import { resolveProjectLocalBinary } from "@/autofix/executable-resolver";
-import { hasVitePlusDependency } from "@/javascript-env";
+import { resolveProjectBinary, resolveProjectLocalBinary } from "@/autofix/executable-resolver";
+import { hasVitePlusDependency, type JsPackageManifest } from "@/javascript-env";
 
 export type ToolProvisioningSource =
   | "project-binary"
@@ -64,10 +66,7 @@ export function getPackageName(toolId: string): string | undefined {
   return PACKAGE_NAMES[toolId];
 }
 
-function hasProjectDependency(
-  pkg: import("@/javascript-env").JsPackageManifest | undefined,
-  depName: string,
-): boolean {
+function hasProjectDependency(pkg: JsPackageManifest | undefined, depName: string): boolean {
   if (!pkg) return false;
   return Boolean(
     pkg.dependencies?.[depName] ||
@@ -75,6 +74,142 @@ function hasProjectDependency(
     pkg.peerDependencies?.[depName] ||
     pkg.optionalDependencies?.[depName],
   );
+}
+
+export function readPackageJson(dir: string): JsPackageManifest | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as JsPackageManifest;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A tool declared in any folded workspace member is treated as a project dependency:
+ * installing at the workspace root resolves the whole workspace (npm/yarn/pnpm workspaces).
+ */
+/**
+ * Scope-aware dependency detection: a task is considered to declare a dependency
+ * only when its own package.json or the folded workspace root (provisioningCwd)
+ * declares it. Other workspace members' declarations do not count, because their
+ * binaries are not guaranteed to be hoisted to the root node_modules/.bin.
+ */
+function hasProjectDependencyInScope(
+  task: ExecutionTask,
+  context: ProjectContext,
+  pkgName: string,
+): boolean {
+  if (hasProjectDependency(readPackageJson(task.cwd), pkgName)) return true;
+  if (task.provisioningCwd && task.provisioningCwd !== task.cwd) {
+    if (hasProjectDependency(readPackageJson(task.provisioningCwd), pkgName)) return true;
+  }
+  // The in-memory root manifest (context.javascript.env.packageJson) covers the
+  // workspace root even when no provisioningCwd is set or the manifest is not on
+  // disk (e.g. unit tests / in-memory contexts).
+  if (hasProjectDependency(context.javascript?.env.packageJson, pkgName)) return true;
+  return false;
+}
+
+function hasVitePlusDependencyInScope(task: ExecutionTask, context: ProjectContext): boolean {
+  if (hasVitePlusDependency(readPackageJson(task.cwd))) return true;
+  if (task.provisioningCwd && task.provisioningCwd !== task.cwd) {
+    if (hasVitePlusDependency(readPackageJson(task.provisioningCwd))) return true;
+  }
+  if (hasVitePlusDependency(context.javascript?.env.packageJson)) return true;
+  return false;
+}
+
+const DEPENDENCY_FIELDS = [
+  "dependencies",
+  "devDependencies",
+  "peerDependencies",
+  "optionalDependencies",
+] as const;
+
+/**
+ * Returns the declared version range for `depName` in a manifest, or undefined when
+ * the package is not declared in any dependency field.
+ */
+function manifestDependencyRange(
+  pkg: JsPackageManifest | undefined,
+  depName: string,
+): string | undefined {
+  if (!pkg) return undefined;
+  for (const field of DEPENDENCY_FIELDS) {
+    const range = pkg[field]?.[depName];
+    if (range) return range;
+  }
+  return undefined;
+}
+
+function manifestDeclares(pkg: JsPackageManifest | undefined, depName: string): boolean {
+  return Boolean(manifestDependencyRange(pkg, depName));
+}
+
+/**
+ * Whether a binary resolved from the folded workspace root may be used for a task that
+ * runs in a member. A member that declares its own dependency must not silently use the
+ * root's copy when the declared version ranges do not intersect (e.g. member wants
+ * ESLint 8, root only provides ESLint 9). Uses semver range intersection so partial
+ * overlaps and 0.x ranges are handled correctly.
+ *
+ * Non-semver specifiers (`workspace:*`, `file:`, `link:`, git URLs) are not compared by
+ * semver; they are only considered compatible when identical. When the member declares
+ * the package but the root does not, the root copy is not tied to that dependency and
+ * is rejected.
+ */
+function readInstalledPackageVersion(
+  scope: string | undefined,
+  pkgName: string,
+): string | undefined {
+  if (!scope) return undefined;
+  try {
+    const pkgPath = path.join(scope, "node_modules", ...pkgName.split("/"), "package.json");
+    const manifest = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { version?: string };
+    return typeof manifest.version === "string" ? manifest.version : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function rootBinaryIsCompatibleWithMember(
+  memberManifest: JsPackageManifest | undefined,
+  rootManifest: JsPackageManifest | undefined,
+  pkgName: string | undefined,
+  rootScope: string | undefined,
+): boolean {
+  if (!pkgName) return true; // no declared package to conflict with the root copy
+  const memberDeclares = manifestDeclares(memberManifest, pkgName);
+  if (!memberDeclares) {
+    // Member has no version preference: inherit root's copy only if root actually
+    // declares the package and the installed root version satisfies root's own
+    // declared range. A binary present only transitively (never declared) must not
+    // be used, so fall through to the pinned-version provisioning path.
+    if (!rootManifest || !manifestDeclares(rootManifest, pkgName)) return false;
+    const rootRange = manifestDependencyRange(rootManifest, pkgName);
+    const installedVersion = readInstalledPackageVersion(rootScope, pkgName);
+    if (!rootRange || !installedVersion) return false;
+    return satisfies(installedVersion, rootRange);
+  }
+  if (!rootManifest || !manifestDeclares(rootManifest, pkgName)) return false;
+
+  const memberRange = manifestDependencyRange(memberManifest, pkgName);
+  const rootRange = manifestDependencyRange(rootManifest, pkgName);
+  if (!memberRange || !rootRange) return false;
+
+  // Only compare with semver when both specifiers are valid semver ranges. For
+  // workspace/file/link/git specifiers semver cannot decide, so fall back to equality.
+  if (!validRange(memberRange) || !validRange(rootRange)) {
+    return memberRange === rootRange;
+  }
+  if (!intersects(memberRange, rootRange)) return false;
+
+  // Ranges intersecting is necessary but not sufficient: the binary actually
+  // installed at the root must satisfy the member's declared range. If the
+  // installed version cannot be determined, do not trust the root binary.
+  const installedVersion = readInstalledPackageVersion(rootScope, pkgName);
+  if (!installedVersion) return false;
+  return satisfies(installedVersion, memberRange);
 }
 
 export function requiresProjectDependencies(
@@ -103,13 +238,12 @@ export function requiresProjectDependencies(
     return false;
   }
   // resolvedSource is "project-dependency" here
-  const pkg = context.javascript?.env.packageJson;
   if (toolId === "vite-plus") {
     // Declared under `vite-plus` or a `@voidzero-dev/vite-plus*` package name.
-    return hasVitePlusDependency(pkg);
+    return hasVitePlusDependencyInScope(task, context);
   }
   const pkgName = getPackageName(toolId) ?? task.requiredPackage;
-  if (pkgName && hasProjectDependency(pkg, pkgName)) {
+  if (pkgName && hasProjectDependencyInScope(task, context, pkgName)) {
     return true;
   }
   return false;
@@ -155,7 +289,6 @@ function buildVitePlusNpxArgs(version: string, executable: string, args: string[
 }
 
 export async function provisionTool(
-  cwd: string,
   task: ExecutionTask,
   context: ProjectContext,
 ): Promise<ResolvedTool> {
@@ -163,6 +296,7 @@ export async function provisionTool(
   const executable = task.executable;
   const args = task.args;
   const requiredPackage = task.requiredPackage;
+  const taskCwd = task.cwd || context.cwd;
 
   if (toolId === "npm-scripts") {
     return {
@@ -175,14 +309,67 @@ export async function provisionTool(
     };
   }
 
+  const pkgName = getPackageName(toolId) ?? requiredPackage;
+  const declaredInProject =
+    toolId === "vite-plus"
+      ? hasVitePlusDependencyInScope(task, context)
+      : Boolean(pkgName && hasProjectDependencyInScope(task, context, pkgName));
+
+  // A declared tool that is not installed locally must be installed as a project dependency,
+  // even when a global/PATH copy exists. Falling back to PATH would silently use a different
+  // version (or an unrelated global binary) instead of the project's declared tool.
+  // Resolve binaries member-first: a member's own node_modules/.bin takes precedence
+  // over the folded workspace root, so a member with a different tool version keeps
+  // its own binary. The workspace root is only consulted as a fallback.
+  const provisioningCwd = task.provisioningCwd;
+  const rootScope = provisioningCwd && provisioningCwd !== taskCwd ? provisioningCwd : undefined;
+
+  // Resolve per scope, but never let the root binary satisfy a member whose declared
+  // version range does not intersect the root's (see rootBinaryIsCompatibleWithMember).
+  const memberManifest = readPackageJson(taskCwd);
+  const rootManifest = rootScope ? readPackageJson(rootScope) : undefined;
+  const rootFallbackAllowed = rootScope
+    ? rootBinaryIsCompatibleWithMember(memberManifest, rootManifest, pkgName, rootScope)
+    : true;
+
+  const memberLocal = resolveProjectLocalBinary(taskCwd, executable, process.platform);
+  const rootLocal =
+    rootFallbackAllowed && rootScope
+      ? resolveProjectLocalBinary(rootScope, executable, process.platform)
+      : undefined;
+  const hasLocalBinary = Boolean(memberLocal || rootLocal);
+
+  if (declaredInProject && !hasLocalBinary) {
+    core.info(
+      `${task.toolName} is declared in the project but not installed; installing project dependencies`,
+    );
+    return {
+      toolId,
+      toolName: task.toolName ?? toolId,
+      executable,
+      args,
+      source: "project-dependency",
+      requiresProjectInstall: true,
+    };
+  }
+
   const resolution = task.resolution ?? "project-binary";
 
+  // Resolve binary member-first, then fall back to the folded workspace root
+  // (only when the root binary is compatible with the member's declared version).
+  async function resolveAcrossScopes(): Promise<{
+    path: string | undefined;
+    source: ToolProvisioningSource;
+  }> {
+    if (memberLocal) return { path: memberLocal, source: "project-binary" };
+    if (rootLocal) return { path: rootLocal, source: "project-binary" };
+    // No local binary in either allowed scope: fall back to PATH (resolved from the task scope).
+    const pathBin = await resolveProjectBinary(taskCwd, executable, process.platform);
+    return pathBin ? { path: pathBin, source: "path" } : { path: undefined, source: "path" };
+  }
+
   if (resolution === "passthrough") {
-    const { path: resolvedPath, source: resolvedSource } = await resolveToolExecutable(
-      cwd,
-      toolId,
-      executable,
-    );
+    const { path: resolvedPath, source: resolvedSource } = await resolveAcrossScopes();
     if (resolvedPath) {
       const requiresDeps = requiresProjectDependencies(toolId, task, context, resolvedSource);
       return {
@@ -200,11 +387,7 @@ export async function provisionTool(
     );
   }
 
-  const { path: resolvedPath, source: resolvedSource } = await resolveToolExecutable(
-    cwd,
-    toolId,
-    executable,
-  );
+  const { path: resolvedPath, source: resolvedSource } = await resolveAcrossScopes();
 
   if (resolvedPath) {
     const requiresDeps = requiresProjectDependencies(toolId, task, context, resolvedSource);
@@ -217,13 +400,6 @@ export async function provisionTool(
       requiresProjectInstall: requiresDeps,
     };
   }
-
-  const pkgName = getPackageName(toolId) ?? requiredPackage;
-  const pkg = context.javascript?.env.packageJson;
-  const declaredInProject =
-    toolId === "vite-plus"
-      ? hasVitePlusDependency(pkg)
-      : Boolean(pkgName && hasProjectDependency(pkg, pkgName));
 
   if (declaredInProject) {
     core.info(
@@ -314,7 +490,7 @@ export function collectProvisioningRequirements(
     } else if (task.toolId === "vite-plus") {
       // Declared Vite+ is installed from the project; otherwise the pinned
       // npx package provides `vp`. Neither relies on an action setup step.
-      provisioningSource = hasVitePlusDependency(context.javascript?.env.packageJson)
+      provisioningSource = hasVitePlusDependencyInScope(task, context)
         ? "project-dependency"
         : "npx";
     } else if (task.toolId === "cargo" || task.toolId === "rustfmt" || task.toolId === "clippy") {

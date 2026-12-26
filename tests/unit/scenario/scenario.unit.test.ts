@@ -1,4 +1,5 @@
-import { createScenario, cleanupScenarios } from "@tests/helpers/scenario";
+import { createScenario, cleanupScenarios } from "@tests/support/scenario";
+import { createWorkspace, removeWorkspace } from "@tests/support/workspace";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,5 +66,48 @@ describe("Scenario factory — symlink traversal protection", () => {
     });
     expect(result).toBe(tempDir);
     expect(fs.readFileSync(path.join(tempDir, "subdir", "file.txt"), "utf8")).toBe("content");
+  });
+});
+
+describe("Scenario factory — cleanup lifecycle", () => {
+  it("removes auto-created scenario directories on cleanupScenarios()", () => {
+    const dir = createScenario();
+    expect(fs.existsSync(dir)).toBe(true);
+    cleanupScenarios();
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+
+  it("does not remove caller-supplied directories on cleanupScenarios()", () => {
+    const callerDir = fs.mkdtempSync(path.join(os.tmpdir(), "scenario-caller-"));
+    const result = createScenario({ dir: callerDir });
+    expect(result).toBe(callerDir);
+    expect(fs.existsSync(callerDir)).toBe(true);
+    cleanupScenarios();
+    expect(fs.existsSync(callerDir)).toBe(true);
+    fs.rmSync(callerDir, { recursive: true, force: true });
+  });
+
+  it("cleanupScenarios is safe to call multiple times", () => {
+    createScenario();
+    cleanupScenarios();
+    cleanupScenarios();
+    expect(true).toBe(true);
+  });
+
+  it("cleanupScenarios does not remove independently created workspaces", () => {
+    const ws = createWorkspace({ name: "independent-ws" });
+    expect(fs.existsSync(ws)).toBe(true);
+    createScenario();
+    cleanupScenarios();
+    expect(fs.existsSync(ws)).toBe(true);
+    removeWorkspace(ws);
+  });
+
+  it("cleanup: false prevents auto-registration", () => {
+    const dir = createScenario({ cleanup: false });
+    expect(fs.existsSync(dir)).toBe(true);
+    cleanupScenarios();
+    expect(fs.existsSync(dir)).toBe(true);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 });

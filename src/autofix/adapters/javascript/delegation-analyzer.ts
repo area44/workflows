@@ -1,3 +1,4 @@
+import { expandScriptWithHooks } from "./script-classifier";
 import { parseCommandInvocationsDetailed, extractShellWrapperScript } from "./shell-parser";
 
 function matchesPmDelegation(cmdTokens: string[], targetScriptName: string): boolean {
@@ -24,17 +25,18 @@ export function extractDelegatedTarget(tokens: string[]): string | undefined {
   const [first, second, third] = tokens;
   if (
     (first === "npm" || first === "pnpm" || first === "yarn" || first === "bun") &&
-    second === "run" &&
-    third
+    second === "run"
   ) {
-    return third;
+    // Reject trailing arguments/flags: they are passed through to the target script
+    // and can change its behavior, so the invocation is not fully verifiable.
+    return tokens.length === 3 ? third : undefined;
   }
   if (
     (first === "pnpm" || first === "bun" || first === "yarn") &&
     second &&
     !second.startsWith("-")
   ) {
-    return second;
+    return tokens.length === 2 ? second : undefined;
   }
   return undefined;
 }
@@ -52,10 +54,12 @@ export function delegatesToScript(
   if (!scriptBodyOrName || !targetScriptName) return false;
 
   const scriptBody =
-    scripts[scriptBodyOrName] !== undefined ? scripts[scriptBodyOrName] : scriptBodyOrName;
+    expandScriptWithHooks(scriptBodyOrName, scripts) ??
+    (scripts[scriptBodyOrName] !== undefined ? scripts[scriptBodyOrName] : scriptBodyOrName);
 
-  const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(scriptBody);
-  if (hasSyntaxError) {
+  const { invocations, hasSyntaxError, hasUnsupportedSyntax } =
+    parseCommandInvocationsDetailed(scriptBody);
+  if (hasSyntaxError || hasUnsupportedSyntax) {
     return false;
   }
 
@@ -70,7 +74,7 @@ export function delegatesToScript(
       if (!activePath.has(delegated) && scripts[delegated] !== undefined) {
         activePath.add(delegated);
         try {
-          if (delegatesToScript(scripts[delegated], targetScriptName, scripts, activePath)) {
+          if (delegatesToScript(delegated, targetScriptName, scripts, activePath)) {
             return true;
           }
         } finally {

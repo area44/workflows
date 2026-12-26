@@ -137,6 +137,60 @@ export interface AdapterConfig {
   customPlan?: (context: ProjectContext) => Promise<ExecutionTask[]>;
 }
 
+interface ToolOwnership {
+  rootEligible: boolean;
+  memberDirs: string[];
+}
+
+function readPackageJson(dir: string): JsPackageManifest | undefined {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as JsPackageManifest;
+  } catch {
+    return undefined;
+  }
+}
+
+async function directoryToolState(
+  dir: string,
+  config: AdapterConfig,
+): Promise<{ configured: boolean; declared: boolean; hasExecutable: boolean }> {
+  const pkg = readPackageJson(dir);
+  const declared = pkg
+    ? hasDependency(pkg, config.requiredPackage) ||
+      (config.extraPackages ?? []).some((dep) => hasDependency(pkg, dep))
+    : false;
+  const configured =
+    Boolean(pkg && config.pkgConfigKeys?.some((key) => pkg[key])) ||
+    config.configFiles.some((file) => fs.existsSync(path.join(dir, file)));
+  // NOTE: resolveProjectBinary is async (PATH fallback). Await it here so a
+  // config-only member with no declared dependency and no executable is not
+  // wrongly treated as eligible (Boolean of a pending promise is always true).
+  const hasExecutable = Boolean(await resolveProjectBinary(dir, config.executable));
+  return { configured, declared, hasExecutable };
+}
+
+/**
+ * Resolves whether an explicit tool is configured at the workspace root or only in one or
+ * more folded workspace members. A tool is eligible when it has configuration and either a
+ * declared dependency or an executable; configuration alone without either is not eligible
+ * (and must not block the fallback for the other capability).
+ */
+async function resolveToolOwnership(
+  context: ProjectContext,
+  config: AdapterConfig,
+): Promise<ToolOwnership> {
+  const root = await directoryToolState(context.cwd, config);
+  const rootEligible = root.configured && (root.declared || root.hasExecutable);
+  const memberDirs: string[] = [];
+  for (const dir of context.javascript?.memberDirs ?? []) {
+    const state = await directoryToolState(dir, config);
+    if (state.configured && (state.declared || state.hasExecutable)) {
+      memberDirs.push(dir);
+    }
+  }
+  return { rootEligible, memberDirs };
+}
+
 export abstract class BaseToolAdapter implements ToolAdapter {
   public readonly id: string;
   public readonly name: string;
@@ -151,6 +205,39 @@ export abstract class BaseToolAdapter implements ToolAdapter {
   }
 
   public async detect(context: ProjectContext): Promise<AdapterDetectionResult> {
+    const rootResult = await this.detectRoot(context);
+    if (rootResult.detected && rootResult.isEligible !== false) return rootResult;
+    const ownership = await resolveToolOwnership(context, this.config);
+    if (ownership.rootEligible) return rootResult;
+    if (ownership.memberDirs.length > 0) {
+      return {
+        detected: true,
+        reason: `${this.name} configured in workspace member(s)`,
+        hasConfig: true,
+        hasDependency: true,
+        isExecutableAvailable: false,
+        isEligible: true,
+      };
+    }
+    return rootResult;
+  }
+
+  public async plan(context: ProjectContext): Promise<ExecutionTask[]> {
+    if (this.config.customPlan) return this.config.customPlan(context);
+    const ownership = await resolveToolOwnership(context, this.config);
+    if (ownership.rootEligible) return this.plannedTasksFor(context);
+    if (ownership.memberDirs.length > 0) {
+      return ownership.memberDirs.flatMap((dir) =>
+        this.plannedTasksFor({ ...context, cwd: dir }).map((task) => ({
+          ...task,
+          provisioningCwd: context.cwd,
+        })),
+      );
+    }
+    return this.plannedTasksFor(context);
+  }
+
+  private async detectRoot(context: ProjectContext): Promise<AdapterDetectionResult> {
     if (this.config.customDetect) {
       return this.config.customDetect(context);
     }
@@ -171,14 +258,8 @@ export abstract class BaseToolAdapter implements ToolAdapter {
     });
   }
 
-  public async plan(context: ProjectContext): Promise<ExecutionTask[]> {
-    if (this.config.customPlan) {
-      return this.config.customPlan(context);
-    }
-
-    const tasks = this.config.fixTasks;
-
-    return tasks.map((task) => ({
+  protected plannedTasksFor(context: ProjectContext): ExecutionTask[] {
+    return this.config.fixTasks.map((task) => ({
       id: task.id,
       toolId: this.id,
       toolName: this.name,

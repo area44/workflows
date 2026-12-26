@@ -6,7 +6,7 @@ import type {
   ToolAdapter,
 } from "@/autofix/types";
 
-import { sanitizePackageManager } from "@/javascript-env";
+import { resolveSupportedPackageManager } from "@/javascript-env";
 
 import { resolveScriptTasks } from "./index";
 
@@ -40,7 +40,9 @@ export class JavaScriptScriptAdapter implements ToolAdapter {
     const scripts = context.javascript?.env?.packageJson?.scripts || {};
     const scriptMappings = resolveScriptTasks(scripts);
 
-    const pm = sanitizePackageManager(context.javascript?.packageManager || "npm");
+    const pm = context.javascript?.packageManager
+      ? resolveSupportedPackageManager(context.javascript.packageManager)
+      : resolveSupportedPackageManager(process.env.PACKAGE_MANAGER ?? "npm");
     return scriptMappings.map((mapping) => {
       const scriptName = mapping.scriptName;
       return {

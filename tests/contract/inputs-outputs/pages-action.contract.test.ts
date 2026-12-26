@@ -13,6 +13,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, beforeEach, vi } from "vitest";
+import YAML from "yaml";
 
 vi.setConfig({ testTimeout: 30000 });
 
@@ -73,6 +74,69 @@ function readEnvFile(file: string): Record<string, string> {
   }
   return out;
 }
+
+describe("Pages action structure and execution guards", () => {
+  it("validates the composite action contract structure, inputs, outputs, and steps", () => {
+    const actionYmlPath = path.resolve(process.cwd(), "pages/action.yml");
+    const action = YAML.parse(fs.readFileSync(actionYmlPath, "utf8"));
+
+    expect(action.name).toBe("Build and Upload GitHub Pages Site");
+    expect(action.runs.using).toBe("composite");
+
+    expect(action.inputs.path).toEqual({
+      description: expect.any(String),
+      required: false,
+      default: "dist",
+    });
+    expect(action.inputs["build-command"]).toEqual({
+      description: expect.any(String),
+      required: false,
+    });
+
+    expect(action.outputs["javascript-detected"].value).toBe(
+      "${{ steps.resolve_environment.outputs.javascript-detected }}",
+    );
+    expect(action.outputs["javascript-runtime"].value).toBe(
+      "${{ steps.resolve_environment.outputs.javascript-runtime }}",
+    );
+    expect(action.outputs["javascript-package-manager"].value).toBe(
+      "${{ steps.resolve_environment.outputs.javascript-package-manager }}",
+    );
+    expect(action.outputs["javascript-toolchain"].value).toBe(
+      "${{ steps.resolve_environment.outputs.javascript-toolchain }}",
+    );
+    expect(action.outputs["vp-version"].value).toBe("${{ steps.setup_vp.outputs.version }}");
+
+    const steps = action.runs.steps;
+    expect(Array.isArray(steps)).toBe(true);
+
+    const resolveEnvStep = steps.find((s: any) => s.id === "resolve_environment");
+    expect(resolveEnvStep).toBeDefined();
+    expect(resolveEnvStep.run).toContain('node "$ACTION_PATH/../dist/environment-resolver.mjs"');
+
+    const siteVarsStep = steps.find((s: any) => s.id === "set_site_variables");
+    expect(siteVarsStep).toBeDefined();
+    expect(siteVarsStep.run).toContain('node "$ACTION_PATH/../dist/pages/site-variables.mjs"');
+    expect(siteVarsStep.if).toContain("steps.resolve_environment.outcome == 'success'");
+
+    const buildSiteStep = steps.find((s: any) => s.id === "build_site");
+    expect(buildSiteStep).toBeDefined();
+    expect(buildSiteStep.run).toContain('node "$ACTION_PATH/../dist/pages/build-command.mjs"');
+    expect(buildSiteStep.if).toContain("steps.resolve_environment.outcome == 'success'");
+    expect(buildSiteStep.if).toContain("steps.install_dependencies.outcome == 'success'");
+    expect(buildSiteStep.if).toContain("steps.setup_vp.outcome == 'success'");
+
+    const uploadStep = steps.find((s: any) => s.uses?.startsWith("actions/upload-pages-artifact"));
+    expect(uploadStep).toBeDefined();
+    expect(uploadStep.if).toContain("steps.resolve_environment.outcome == 'success'");
+    expect(uploadStep.if).toContain("steps.build_site.outcome == 'success'");
+    expect(uploadStep.with.path).toBe("${{ steps.build_site.outputs.path }}");
+
+    expect(fs.existsSync(path.resolve(process.cwd(), "dist/environment-resolver.mjs"))).toBe(true);
+    expect(fs.existsSync(path.resolve(process.cwd(), "dist/pages/site-variables.mjs"))).toBe(true);
+    expect(fs.existsSync(path.resolve(process.cwd(), "dist/pages/build-command.mjs"))).toBe(true);
+  });
+});
 
 describe("Pages action public contract (inputs/outputs)", () => {
   const declaredOutputs = [

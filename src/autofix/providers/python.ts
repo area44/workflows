@@ -1,3 +1,4 @@
+import * as core from "@actions/core";
 import * as io from "@actions/io";
 
 import type { ExecutionEngine } from "@/autofix/engine";
@@ -104,6 +105,18 @@ async function runPythonProvider(
   const isPythonProject = python?.hasProject ?? false;
 
   const errors: Error[] = [];
+
+  // No tasks = no need to install dependencies or execute Ruff. This mirrors the
+  // JavaScript provider so a detected-but-unfixable project does not trigger installs.
+  if (tasks.length === 0) {
+    if (isPythonProject && anySetupFailed(PYTHON_SETUP_OUTCOME_VARS)) {
+      return [new Error("Python runtime or package manager setup failed.")];
+    }
+    core.info(
+      "No autofix tasks planned for Python. Skipping dependency installation and task execution.",
+    );
+    return [];
+  }
 
   // Install Python dependencies for detected Python projects
   if (isPythonProject && !anySetupFailed(PYTHON_SETUP_OUTCOME_VARS)) {

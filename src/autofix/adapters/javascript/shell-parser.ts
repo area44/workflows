@@ -370,9 +370,12 @@ export function extractShellWrapperScript(tokens: string[]): string | undefined 
 }
 
 export function parseCommandInvocationsDetailed(scriptBody: string): ParsedCommandInvocations {
-  if (!scriptBody) return { invocations: [], hasSyntaxError: false };
+  if (!scriptBody) {
+    return { invocations: [], hasSyntaxError: false, hasUnsupportedSyntax: false };
+  }
   const splitResult = splitChainedCommandsDetailed(scriptBody);
   let hasSyntaxError = splitResult.hasSyntaxError;
+  let hasUnsupportedSyntax = false;
   const invocations: string[][] = [];
 
   for (const cmd of splitResult.commands) {
@@ -380,13 +383,16 @@ export function parseCommandInvocationsDetailed(scriptBody: string): ParsedComma
     if (inspection.hasSyntaxError) {
       hasSyntaxError = true;
     }
+    if (inspection.hasUnsupportedSyntax) {
+      hasUnsupportedSyntax = true;
+    }
     const cmdTokens = getCommandInvocationTokens(inspection.tokens);
     if (cmdTokens.length > 0) {
       invocations.push(cmdTokens);
     }
   }
 
-  return { invocations, hasSyntaxError };
+  return { invocations, hasSyntaxError, hasUnsupportedSyntax };
 }
 
 export function parseCommandInvocations(scriptBody: string): string[][] {

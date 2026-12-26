@@ -211,6 +211,30 @@ describe("PythonLanguageProvider", () => {
       }
     });
 
+    it("does not install dependencies when no tasks are planned", async () => {
+      const provider = new PythonLanguageProvider();
+      const ctx = projectContext({
+        packageManager: {
+          name: "uv",
+          installCommands: [{ executable: "uv", args: ["sync"] }],
+          execPrefix: "",
+          isStandalone: false,
+        },
+      });
+      const engine = mockEngine([]);
+      const whichSpy = vi.spyOn(io, "which").mockResolvedValue("");
+
+      try {
+        const errors = await provider.run(ctx, [], engine);
+        expect(errors).toEqual([]);
+        // eslint-disable-next-line @typescript-eslint/unbound-method
+        expect(vi.mocked(engine.executeTasks)).not.toHaveBeenCalled();
+        expect(whichSpy).not.toHaveBeenCalled();
+      } finally {
+        whichSpy.mockRestore();
+      }
+    });
+
     it("skips Ruff when no Python source code exists (hasSource=false)", async () => {
       const provider = new PythonLanguageProvider();
       const ctx = projectContext({ hasSource: false });

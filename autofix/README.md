@@ -10,9 +10,10 @@ Format and fix JavaScript/TypeScript and Python code. Reference: `area44/workflo
 
 ### JavaScript / TypeScript
 
-- Installs dependencies with the resolved package manager (`npm install`,
-  `pnpm install --no-frozen-lockfile`, or `bun install`) whenever a valid
-  `package.json` is present, independent of whether autofix tasks exist.
+- Installs project dependencies only when a planned task requires them (a tool that is
+  declared in the project but not yet installed) and a valid `package.json` exists.
+  Projects with no planned tasks, or whose tools resolve from `PATH`, npx, or a project
+  binary, do not run an install. An invalid `package.json` fails closed without installing.
 - Selects write-capable scripts from `package.json`: `fix` (or `check:fix`), `lint:fix`/`lint:write`, `format:fix`/`format:write`/`format`/`fmt`. Plain `lint`/`check`/`test` are never run as autofix tasks.
 - Falls back per capability to tool-native autofix (Biome, Oxfmt, Prettier, Oxlint, ESLint, Vite+)
   when no suitable scripts exist. Format and lint are covered independently: e.g. Prettier +
@@ -22,8 +23,9 @@ Format and fix JavaScript/TypeScript and Python code. Reference: `area44/workflo
   as the project has a `package.json` workspace. Provisioning distinguishes three states: declared
   in project dependencies (installed with the project), already on `PATH`, or neither — in which
   case the pinned package runs ephemerally via `npx --package vite-plus@<version> vp ...`. There is
-  no Vite+ setup step in this action. A source-only tree without `package.json` gets no Vite+
-  tasks, because `vp` launched through npx cannot resolve a workspace without one.
+  no Vite+ setup step in this action. A source-only tree without `package.json` gets no npx
+  fallback (npx cannot resolve a workspace without one), but an existing `vp` on `PATH` still
+  covers it.
 
 ### Rust / Cargo
 

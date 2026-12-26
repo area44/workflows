@@ -63,8 +63,9 @@ export function hasVitePlusCommand(
   activePath: Set<string> = new Set(),
 ): boolean {
   if (!scriptBody) return false;
-  const { invocations, hasSyntaxError } = parseCommandInvocationsDetailed(scriptBody);
-  if (hasSyntaxError) {
+  const { invocations, hasSyntaxError, hasUnsupportedSyntax } =
+    parseCommandInvocationsDetailed(scriptBody);
+  if (hasSyntaxError || hasUnsupportedSyntax) {
     return false;
   }
 

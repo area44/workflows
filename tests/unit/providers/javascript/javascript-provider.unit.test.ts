@@ -14,7 +14,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { ExecutionEngine, ExecutionResult } from "@/autofix/engine";
 import type { ExecutionTask, ProjectContext } from "@/autofix/types";
 
+import { runLoggedCommand } from "@/autofix/exec";
 import { JavaScriptLanguageProvider } from "@/autofix/providers/javascript";
+
+vi.mock("@/autofix/exec", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/autofix/exec")>();
+  return { ...actual, runLoggedCommand: vi.fn<typeof runLoggedCommand>().mockResolvedValue(0) };
+});
 
 function jsEnv(
   overrides: { hasPackageJson: boolean; hasSource: boolean } = {
@@ -114,13 +120,13 @@ describe("JavaScriptLanguageProvider", () => {
       };
     }
 
-    function baseContext(): ProjectContext {
+    function baseContext(packageJson: Record<string, unknown> = {}): ProjectContext {
       return {
         cwd: "/tmp/test",
         javascript: {
           env: {
             hasPackageJson: true,
-            packageJson: {},
+            packageJson,
             packageJsonError: undefined,
             packageJsonErrorType: undefined,
             packageJsonErrorCause: undefined,
@@ -168,6 +174,55 @@ describe("JavaScriptLanguageProvider", () => {
       // executeTasks should not be called
       // eslint-disable-next-line @typescript-eslint/unbound-method
       expect(vi.mocked(engine.executeTasks)).not.toHaveBeenCalled();
+      expect(vi.mocked(runLoggedCommand)).not.toHaveBeenCalled();
+    });
+
+    it("installs project dependencies when a planned task requires them", async () => {
+      const provider = new JavaScriptLanguageProvider();
+      const ctx = baseContext({
+        name: "with-dep",
+        devDependencies: { prettier: "^3.0.0" },
+      });
+      const task = mockTask({
+        id: "prettier-format",
+        toolId: "prettier",
+        executable: "prettier",
+        args: ["--write", "."],
+        resolution: "project-binary",
+      });
+      const engine = mockEngine([]);
+
+      const errors = await provider.run(ctx, [task], engine);
+
+      expect(errors).toHaveLength(0);
+      expect(vi.mocked(runLoggedCommand)).toHaveBeenCalledWith(
+        "npm",
+        ["install"],
+        "/tmp/test",
+        expect.any(Function),
+        expect.objectContaining({ taskId: "npm-install" }),
+      );
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(vi.mocked(engine.executeTasks)).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not install when tasks resolve from npx", async () => {
+      const provider = new JavaScriptLanguageProvider();
+      const ctx = baseContext();
+      const task = mockTask({
+        id: "vite-plus-fmt",
+        toolId: "vite-plus",
+        executable: "npx",
+        args: ["--yes", "--package", "vite-plus@1.8.0", "vp", "fmt"],
+      });
+      const engine = mockEngine([]);
+
+      const errors = await provider.run(ctx, [task], engine);
+
+      expect(errors).toHaveLength(0);
+      expect(vi.mocked(runLoggedCommand)).not.toHaveBeenCalled();
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      expect(vi.mocked(engine.executeTasks)).toHaveBeenCalledTimes(1);
     });
 
     it("executes resolved tasks and returns execution errors", async () => {

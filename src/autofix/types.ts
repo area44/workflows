@@ -47,6 +47,17 @@ export interface ExecutionTask {
   executable: string;
   args: string[];
   cwd: string;
+  /**
+   * Directory used to resolve the task's executable when it differs from the working directory
+   * (typically the folded workspace root for member tasks).
+   *
+   * Resolution prefers a binary in the task's own directory (`cwd`) first, then falls back to
+   * this directory only when no member-local binary exists and the root binary satisfies the
+   * member's declared dependency range (semver range intersection). When the root declares a
+   * non-overlapping range, the task requires a project install instead of using the root binary,
+   * so a member is never silently executed with the workspace root's tool version.
+   */
+  provisioningCwd?: string;
   env?: Record<string, string>;
   description?: string;
   toolName?: string;
@@ -93,6 +104,8 @@ export interface JavaScriptProjectContext {
   hasManifest: boolean;
   /** Whether a supported workspace has been identified (package.json workspaces). */
   hasWorkspace: boolean;
+  /** Workspace member directories for folded npm/yarn workspaces (root + members). */
+  memberDirs?: string[];
   /** Independent capability status for dependency maintenance, formatting, and linting. */
   capabilities: LanguageCapabilities;
 }
