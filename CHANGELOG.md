@@ -1,5 +1,83 @@
 # @area44/workflows
 
+## 11.0.0
+
+### Major Changes
+
+- 74109ba: feat(autofix): unify project discovery/planning, fix-only execution; breaking changes removed `ExecutionMode` and task `mode`, `plan(context)` no longer takes a mode, `planExecution(registry, context)`, check-mode selection removed; shared scanner/discovery/context builder with one context per logical project root
+
+### Minor Changes
+
+- ea83a99: feat(autofix): run native package-manager synchronization for JS, Python, and Rust
+
+  - JavaScript: run the normal dependency install command (`npm install`,
+    `pnpm install --no-frozen-lockfile`, `bun install`) whenever a valid
+    `package.json` is present, independent of whether autofix tasks exist.
+  - Python: preserve the existing `uv sync` / `pip install -r requirements.txt`
+    workflows; no Poetry support added.
+  - Rust: run Cargo's native dependency resolver (`cargo fetch`) to reconcile
+    `Cargo.lock` with the manifest, from the workspace/project root. Runs once per
+    workspace (not per member), and once per independent Cargo project in a
+    monorepo. No longer runs `cargo update` or `cargo generate-lockfile`.
+
+- 675fbae: feat(autofix): detect Rust environments
+
+  Add a `rust-env` module that inspects Cargo projects without executing Cargo:
+
+  - Detect `Cargo.toml`, `.rs` source, and Cargo workspaces (multi-crate) with Cargo glob
+    semantics (`*`, `?`, `**`, `[...]`) and automatic path-dependency membership.
+  - Read `rust-toolchain.toml` / `rust-toolchain` and detect `rustfmt.toml` / `.rustfmt.toml`
+    / `clippy.toml`.
+  - Scope source detection to the detected project/workspace root and reuse the result so the
+    repository is not walked twice per run.
+  - Extend `ProjectContext` with a Rust summary; TypeScript/Python detection is unchanged.
+
+- 8824c0b: feat(autofix): correct Rust toolchain setup and JavaScript setup outputs
+
+  - Detect Cargo projects located in subdirectories (not just `cwd`/ancestors) and honor the
+    toolchain file declared there. The Rust setup step now passes `rust-src-dir` instead of a
+    channel, so `rust-toolchain.toml` / `rust-toolchain` (channel, components, targets, profile)
+    is respected, with a `stable` fallback when no toolchain file exists.
+  - Pin `actions-rust-lang/setup-rust-toolchain` to a full commit SHA (`v1.17.0`).
+  - Make JavaScript setup outputs reflect each part of the plan: `setup-javascript-runtime`
+    now mirrors `runtime.shouldSetup` and `setup-javascript-package-manager` mirrors
+    `packageManager.shouldSetup` (Node+pnpm reports runtime `false`, package manager `true`).
+    The Pages action consumes the same contract as Autofix.
+  - Remove the unused `setup-python-cache` output and the unused `ToolSetupPlan.version` field.
+  - Add integration coverage for Rust setup (root/subdir/legacy toolchain, mixed projects).
+
+- 6326216: feat(autofix): make Vite+ the true default lint/format fallback for JavaScript/TypeScript
+
+  - Detection: Vite+ is now eligible as the default fallback for any format/lint
+    capability no explicit tool (scripts, Biome, Oxfmt, Prettier, Oxlint, ESLint)
+    covers, when JS/TS source lives in a `package.json` workspace — even before a
+    `vp` binary exists. A plain project with source and an empty `package.json`
+    now gets `vp fmt` and `vp lint --fix` instead of no tasks.
+  - Provisioning: the three Vite+ availability states are no longer conflated.
+    Declared in project dependencies (including `@voidzero-dev/vite-plus*`
+    packages) it installs with the project; on `PATH` it runs directly; otherwise
+    the pinned package is provisioned ephemerally via
+    `npx --package vite-plus@<version> vp ...`. The misleading `action-setup`
+    fallback (the Autofix action has no Vite+ setup step) is removed.
+  - Source-only trees without `package.json` plan no Vite+ tasks: `vp` launched
+    through npx cannot resolve a workspace there (`Package not found in
+    workspace`). A `vp` already on `PATH` still covers them.
+
+### Patch Changes
+
+- bbe1b30: audit: autofix and pages
+- 825f7a9: Refactor utility functions
+- 0398a51: feat(rust): implement Clippy and Rustfmt adapters, enhance CargoAdapter functionality
+- bbe1b30: fix(autofix): compare workspace root and member tool ranges with semver
+
+  - Replace the major-only version comparison with semver range intersection so
+    partial overlaps (e.g. `>=8.0.0 <10.0.0` vs `^9.0.0`) and 0.x ranges
+    (`^0.3.0` vs `^0.4.0`) are decided correctly.
+  - Reject the folded workspace root binary when the member declares a non-overlapping
+    range and require a project install instead of silently running the root version.
+  - Update the `provisioningCwd` contract comment to document member-first resolution
+    and the compatible-root fallback.
+
 ## 10.1.2
 
 ### Patch Changes
