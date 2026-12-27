@@ -66,7 +66,9 @@ function getDevEnginePackageManager(pkg: JsPackageManifest): JsPackageManagerInf
     return undefined;
   }
   if (devEngines.packageManager === null || devEngines.packageManager === undefined) {
-    throw new Error("Invalid devEngines.packageManager: expected npm, pnpm, or bun (or an object with a name property).");
+    throw new Error(
+      "Invalid devEngines.packageManager: expected npm, pnpm, or bun (or an object with a name property).",
+    );
   }
   const pmList = Array.isArray(devEngines.packageManager)
     ? devEngines.packageManager
