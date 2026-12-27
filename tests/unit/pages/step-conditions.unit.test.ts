@@ -385,6 +385,10 @@ function evaluationContext(scenario: Scenario): EvaluationContext {
 
 const INSTALL_CONDITION = extractStepIfCondition(readActionYml(), "Install dependencies");
 const BUILD_CONDITION = extractStepIfCondition(readActionYml(), "Build site");
+const REQUIRE_BUILD_CONDITION = extractStepIfCondition(
+  readActionYml(),
+  "Require a build command for non-JavaScript projects",
+);
 
 describe("Pages action.yml step conditions (evaluated from the real YAML)", () => {
   it("extracts the Install dependencies and Build site conditions", () => {
@@ -599,6 +603,8 @@ describe("Pages action.yml step conditions (evaluated from the real YAML)", () =
   });
 
   it("skips the build for a non-JavaScript project without a custom build command", () => {
+    // The build step is skipped, but the dedicated guard fails the action closed so a
+    // missing build can never be reported as a successful deployment.
     expect(
       GhaExpressionEvaluator.evaluate(
         evaluationContext({
@@ -613,6 +619,48 @@ describe("Pages action.yml step conditions (evaluated from the real YAML)", () =
         BUILD_CONDITION!,
       ),
     ).toBe(false);
+    expect(
+      GhaExpressionEvaluator.evaluate(
+        evaluationContext({
+          cancelled: false,
+          environmentResolved: true,
+          javascriptDetected: false,
+          toolchain: "",
+          setupVpOutcome: "skipped",
+          installDepsOutcome: "skipped",
+          buildCommand: "",
+        }),
+        REQUIRE_BUILD_CONDITION!,
+      ),
+    ).toBe(true);
+  });
+
+  it("does not require a build command for JavaScript projects or custom builds", () => {
+    for (const scenario of [
+      {
+        javascriptDetected: true,
+        buildCommand: "",
+      },
+      {
+        javascriptDetected: false,
+        buildCommand: "hugo --minify",
+      },
+    ]) {
+      expect(
+        GhaExpressionEvaluator.evaluate(
+          evaluationContext({
+            cancelled: false,
+            environmentResolved: true,
+            javascriptDetected: scenario.javascriptDetected,
+            toolchain: "",
+            setupVpOutcome: "skipped",
+            installDepsOutcome: "skipped",
+            buildCommand: scenario.buildCommand,
+          }),
+          REQUIRE_BUILD_CONDITION!,
+        ),
+      ).toBe(false);
+    }
   });
 
   it("does not build when both setup steps were skipped but JavaScript was detected", () => {
