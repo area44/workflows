@@ -1,6 +1,6 @@
 # autofix
 
-Format and fix JavaScript/TypeScript and Python code. Reference: `area44/workflows/autofix@main`.
+Format and fix JavaScript/TypeScript, Python, and Rust code. Reference: `area44/workflows/autofix@main`.
 
 ## Behavior
 

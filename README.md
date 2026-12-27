@@ -7,7 +7,7 @@ Reusable **GitHub Actions composite actions** for the AREA44 ecosystem: static-s
 | Action                         | Reference                       | Purpose                                           |
 | ------------------------------ | ------------------------------- | ------------------------------------------------- |
 | [pages](./pages/README.md)     | `area44/workflows/pages@main`   | Build a static site and upload the Pages artifact |
-| [autofix](./autofix/README.md) | `area44/workflows/autofix@main` | Format and fix JavaScript/TypeScript and Python   |
+| [autofix](./autofix/README.md) | `area44/workflows/autofix@main` | Format and fix JavaScript/TypeScript, Python, and Rust |
 
 Each action's `action.yml` is the source of truth for its public inputs and outputs. The per-action READMEs document purpose, behavior, and usage.
 

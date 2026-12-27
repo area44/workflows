@@ -168,9 +168,17 @@ function resolveLocalSpecifierPath(
 
 /**
  * Compares non-semver dependency specifiers from two different manifests. A specifier is
- * only considered compatible when both are local `file:`/`link:` paths that resolve to the
- * same absolute location. `workspace:*`, git URLs, npm aliases, and tarball URLs cannot be
- * proven equivalent from the manifest strings alone, so they fail closed.
+ * only considered compatible when both are local `link:` paths that resolve to the same
+ * absolute location (link: creates a symlink, so the installed binary IS the source).
+ *
+ * `file:` specifiers are NOT considered compatible even when paths match: package managers
+ * copy file: dependencies into node_modules, and the copy may be stale relative to the
+ * source. Without verifying the actually installed package matches the declared source,
+ * the root binary cannot be trusted, so we fail closed and require provisioning at the
+ * correct scope.
+ *
+ * `workspace:*`, git URLs, npm aliases, and tarball URLs cannot be proven equivalent from
+ * the manifest strings alone, so they fail closed.
  */
 function nonSemverSpecifiersCompatible(
   memberRange: string,
@@ -178,6 +186,17 @@ function nonSemverSpecifiersCompatible(
   memberScope: string | undefined,
   rootScope: string | undefined,
 ): boolean {
+  const memberMatch = /^(file|link):(.*)$/.exec(memberRange.trim());
+  const rootMatch = /^(file|link):(.*)$/.exec(rootRange.trim());
+  if (!memberMatch || !rootMatch) return false;
+
+  // file: and link: have different installation semantics; require the same protocol.
+  if (memberMatch[1] !== rootMatch[1]) return false;
+
+  // Only link: (symlink) specifiers can be trusted when paths match. file: (copy)
+  // specifiers may produce stale copies in node_modules, so fail closed.
+  if (memberMatch[1] !== "link") return false;
+
   const memberPath = resolveLocalSpecifierPath(memberRange, memberScope);
   const rootPath = resolveLocalSpecifierPath(rootRange, rootScope);
   if (!memberPath || !rootPath) return false;

@@ -1,5 +1,15 @@
 import * as core from "@actions/core";
 
+import { valid as validSemver, coerce as coerceSemver } from "semver";
+
+const KNOWN_DIST_TAGS = new Set(["latest", "next", "beta", "alpha", "canary", "rc", "experimental"]);
+
+function isValidVersionSuffix(version: string): boolean {
+  if (!version) return false;
+  if (KNOWN_DIST_TAGS.has(version.toLowerCase())) return true;
+  return coerceSemver(version) !== null;
+}
+
 import type { JsPackageManagerInfo, JsPackageManifest, JsProjectEnvironment } from "./types";
 
 function parsePackageManagerName(value: string, source: string): "npm" | "pnpm" | "bun" {
@@ -13,6 +23,14 @@ function parsePackageManagerName(value: string, source: string): "npm" | "pnpm" 
     throw new Error(
       `Unsupported package manager '${value}' in ${source}. Supported package managers are npm, pnpm, and bun.`,
     );
+  }
+  if (atIdx !== -1) {
+    const version = trimmed.slice(atIdx + 1).trim();
+    if (!version || !isValidVersionSuffix(version)) {
+      throw new Error(
+        `Unsupported package manager '${value}' in ${source}. Version suffix must be a valid semver version or dist-tag.`,
+      );
+    }
   }
   return name;
 }
@@ -67,8 +85,18 @@ export function resolvePmFromPackageJson(
   }
 
   const pkg = project.packageJson;
-  if (pkg.packageManager && typeof pkg.packageManager === "string") {
+  if (pkg.packageManager !== undefined && pkg.packageManager !== null) {
+    if (typeof pkg.packageManager !== "string") {
+      throw new Error(
+        `Unsupported package manager '${String(pkg.packageManager)}'. Supported package managers are npm, pnpm, and bun.`,
+      );
+    }
     const trimmed = pkg.packageManager.trim();
+    if (!trimmed) {
+      throw new Error(
+        `Unsupported package manager ''. Supported package managers are npm, pnpm, and bun.`,
+      );
+    }
     const atIdx = trimmed.indexOf("@");
     const rawName = (atIdx !== -1 ? trimmed.slice(0, atIdx) : trimmed).trim();
     const name = rawName.toLowerCase();
@@ -76,6 +104,14 @@ export function resolvePmFromPackageJson(
       throw new Error(
         `Unsupported package manager '${rawName}'. Supported package managers are npm, pnpm, and bun.`,
       );
+    }
+    if (atIdx !== -1) {
+      const version = trimmed.slice(atIdx + 1).trim();
+      if (!version || !isValidVersionSuffix(version)) {
+        throw new Error(
+          `Unsupported package manager '${pkg.packageManager}'. Version suffix must be a valid semver version or dist-tag.`,
+        );
+      }
     }
     return { name, source: "packageManager" };
   }

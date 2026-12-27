@@ -12,7 +12,7 @@ These modules and their tests are the authoritative specification for exact beha
 
 ## Domains
 
-JavaScript/TypeScript and Python resolve independently. A repo may contain either, both, or neither. When neither is detected, resolution logs `No JavaScript or Python environment detected.` and succeeds.
+JavaScript/TypeScript, Python, and Rust resolve independently. A repo may contain any combination. When none is detected, resolution logs `No JavaScript, Python, or Rust environment detected.` and succeeds.
 
 ## Resolution Flow
 

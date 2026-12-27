@@ -93,11 +93,11 @@ describe("rootBinaryIsCompatibleWithMember", () => {
     ).toBe(false);
   });
 
-  it("resolves file: specifiers relative to each manifest instead of comparing raw strings", () => {
+  it("fails closed for file: specifiers even when paths match", () => {
     const root = makeProject();
     const memberDir = path.join(root, "packages", "a");
 
-    // Root's "./shared" and the member's "../../shared" both resolve to <root>/shared.
+    // file: copies may be stale, so fail closed regardless of path equality.
     expect(
       rootBinaryIsCompatibleWithMember(
         { name: "a", dependencies: { tool: "file:../../shared" } },
@@ -106,15 +106,43 @@ describe("rootBinaryIsCompatibleWithMember", () => {
         root,
         memberDir,
       ),
+    ).toBe(false);
+  });
+
+  it("allows link: specifiers that resolve to the same path", () => {
+    const root = makeProject();
+    const memberDir = path.join(root, "packages", "a");
+
+    expect(
+      rootBinaryIsCompatibleWithMember(
+        { name: "a", dependencies: { tool: "link:../../shared" } },
+        { name: "root", dependencies: { tool: "link:./shared" } },
+        "tool",
+        root,
+        memberDir,
+      ),
     ).toBe(true);
 
     // Identical relative specifiers resolve differently from the two directories.
-    // Member's "../shared" resolves to <root>/packages/shared, root's "../shared"
-    // resolves to <root>/../shared (outside root) — not equivalent.
     expect(
       rootBinaryIsCompatibleWithMember(
-        { name: "a", dependencies: { tool: "file:../shared" } },
-        { name: "root", dependencies: { tool: "file:./shared" } },
+        { name: "a", dependencies: { tool: "link:../shared" } },
+        { name: "root", dependencies: { tool: "link:./shared" } },
+        "tool",
+        root,
+        memberDir,
+      ),
+    ).toBe(false);
+  });
+
+  it("fails closed when file: and link: protocols differ", () => {
+    const root = makeProject();
+    const memberDir = path.join(root, "packages", "a");
+
+    expect(
+      rootBinaryIsCompatibleWithMember(
+        { name: "a", dependencies: { tool: "file:../../shared" } },
+        { name: "root", dependencies: { tool: "link:./shared" } },
         "tool",
         root,
         memberDir,
