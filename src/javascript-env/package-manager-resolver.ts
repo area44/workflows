@@ -1,8 +1,15 @@
 import * as core from "@actions/core";
-
 import { valid as validSemver, coerce as coerceSemver } from "semver";
 
-const KNOWN_DIST_TAGS = new Set(["latest", "next", "beta", "alpha", "canary", "rc", "experimental"]);
+const KNOWN_DIST_TAGS = new Set([
+  "latest",
+  "next",
+  "beta",
+  "alpha",
+  "canary",
+  "rc",
+  "experimental",
+]);
 
 function isValidVersionSuffix(version: string): boolean {
   if (!version) return false;

@@ -1,10 +1,18 @@
-import type { SupportedPackageManager } from "./types";
-
 import { valid as validSemver, coerce as coerceSemver } from "semver";
+
+import type { SupportedPackageManager } from "./types";
 
 import { isSupportedPackageManager } from "./runtime-resolver";
 
-const KNOWN_DIST_TAGS = new Set(["latest", "next", "beta", "alpha", "canary", "rc", "experimental"]);
+const KNOWN_DIST_TAGS = new Set([
+  "latest",
+  "next",
+  "beta",
+  "alpha",
+  "canary",
+  "rc",
+  "experimental",
+]);
 
 function isValidVersionSuffix(version: string): boolean {
   if (!version) return false;

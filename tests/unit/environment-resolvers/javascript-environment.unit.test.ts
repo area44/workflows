@@ -334,9 +334,15 @@ describe("javascript-env", () => {
 
     it("should validate version suffixes", () => {
       expect(sanitizePackageManager("pnpm@10.0.0")).toBe("pnpm");
-      expect(() => sanitizePackageManager("npm@invalid-version")).toThrow(/Version suffix must be a valid semver version/);
-      expect(() => sanitizePackageManager("npm@")).toThrow(/Version suffix must be a valid semver version/);
-      expect(() => sanitizePackageManager("bun@")).toThrow(/Version suffix must be a valid semver version/);
+      expect(() => sanitizePackageManager("npm@invalid-version")).toThrow(
+        /Version suffix must be a valid semver version/,
+      );
+      expect(() => sanitizePackageManager("npm@")).toThrow(
+        /Version suffix must be a valid semver version/,
+      );
+      expect(() => sanitizePackageManager("bun@")).toThrow(
+        /Version suffix must be a valid semver version/,
+      );
     });
   });
 
