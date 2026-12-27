@@ -1,5 +1,5 @@
 import * as core from "@actions/core";
-import { valid as validSemver, coerce as coerceSemver } from "semver";
+import { valid as validSemver } from "semver";
 
 const KNOWN_DIST_TAGS = new Set([
   "latest",
@@ -14,7 +14,7 @@ const KNOWN_DIST_TAGS = new Set([
 function isValidVersionSuffix(version: string): boolean {
   if (!version) return false;
   if (KNOWN_DIST_TAGS.has(version.toLowerCase())) return true;
-  return coerceSemver(version) !== null;
+  return validSemver(version) !== null;
 }
 
 import type { JsPackageManagerInfo, JsPackageManifest, JsProjectEnvironment } from "./types";
@@ -62,7 +62,12 @@ function parseDevEnginePmItem(pm: unknown): JsPackageManagerInfo {
 function getDevEnginePackageManager(pkg: JsPackageManifest): JsPackageManagerInfo | undefined {
   if (!pkg.devEngines || typeof pkg.devEngines !== "object") return undefined;
   const devEngines = pkg.devEngines as Record<string, unknown>;
-  if (!devEngines.packageManager) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(devEngines, "packageManager")) {
+    return undefined;
+  }
+  if (devEngines.packageManager === null || devEngines.packageManager === undefined) {
+    throw new Error("Invalid devEngines.packageManager: expected npm, pnpm, or bun (or an object with a name property).");
+  }
   const pmList = Array.isArray(devEngines.packageManager)
     ? devEngines.packageManager
     : [devEngines.packageManager];

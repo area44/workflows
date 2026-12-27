@@ -1,4 +1,4 @@
-import { valid as validSemver, coerce as coerceSemver } from "semver";
+import { valid as validSemver } from "semver";
 
 import type { SupportedPackageManager } from "./types";
 
@@ -17,7 +17,7 @@ const KNOWN_DIST_TAGS = new Set([
 function isValidVersionSuffix(version: string): boolean {
   if (!version) return false;
   if (KNOWN_DIST_TAGS.has(version.toLowerCase())) return true;
-  return coerceSemver(version) !== null;
+  return validSemver(version) !== null;
 }
 
 /**

@@ -22,14 +22,19 @@ JavaScript/TypeScript, Python, and Rust resolve independently. A repo may contai
 flowchart TD
     A[Repo files & config] --> B1[Resolve JS domain]
     A --> B2[Resolve Python domain]
+    A --> B3[Resolve Rust domain]
     B1 --> C1{Validate JS signals}
     B2 --> C2{Validate Python config}
+    B3 --> C3{Validate Rust config}
     C1 -- conflict --> FAIL[core.setFailed]
     C2 -- invalid --> FAIL
+    C3 -- invalid --> FAIL
     C1 -- ok --> D1[Resolved JS env]
     C2 -- ok --> D2[Resolved Python env]
+    C3 -- ok --> D3[Resolved Rust env]
     D1 --> E[Aggregate env]
     D2 --> E
+    D3 --> E
     E --> F{validateEnvironment}
     F -- violation --> FAIL
     F -- ok --> G[createSetupPlan]
@@ -169,14 +174,17 @@ environment inspection does not repeat within a single action execution:
 
 1. **`buildProjectContexts(cwd)`** — inspects the JavaScript project (`inspectJsProjectEnvironment`),
    detects Python source (`hasPythonSource`), resolves the Python project context once
-   (`findPythonProjectContext`), and derives the Python project flag (`hasPythonProject`,
-   passed the precomputed `ctx` and `hasSource` so it does not re-walk or re-inspect).
+   (`findPythonProjectContext`), detects Rust/Cargo projects (`hasRustProject`), and derives
+   the Python and Rust project flags (`hasPythonProject`, `hasRustProject`), passed the
+   precomputed context so it does not re-walk or re-inspect.
 2. **Planner** (`src/autofix/planner/index.ts`) — builds `effectiveContext` from the supplied
-   context, carrying `python.hasSource` and `python.hasProject` forward. Provider and adapter
-   `detect()` calls read these precomputed flags instead of re-probing the filesystem.
-3. **Providers** — `JavaScriptLanguageProvider.detect` and `PythonLanguageProvider.detect` read
-   `context.javascript.env.hasPackageJson` / `context.python.hasProject`; `runPythonProvider`
-   passes the precomputed `ctx`/`hasSource`/`isProject` to `detectPythonPackageManager`, so
+   context, carrying `python.hasSource`, `python.hasProject`, and `rust.hasProject` forward.
+   Provider and adapter `detect()` calls read these precomputed flags instead of re-probing
+   the filesystem.
+3. **Providers** — `JavaScriptLanguageProvider.detect`, `PythonLanguageProvider.detect`, and
+   `RustLanguageProvider.detect` read `context.javascript.env.hasPackageJson` /
+   `context.python.hasProject` / `context.rust.hasProject`; `runPythonProvider` passes the
+   precomputed `ctx`/`hasSource`/`isProject` to `detectPythonPackageManager`, so
    `findPythonProjectContext` is not invoked a second time.
 4. **Vite+ state** (`src/autofix/adapters/javascript/tools.ts`, `src/autofix/planner/index.ts`) —
    Vite+ detection state (`resolveVitePlusState`, which includes the `vp` binary resolution) is
