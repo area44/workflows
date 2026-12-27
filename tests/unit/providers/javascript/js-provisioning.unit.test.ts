@@ -262,6 +262,12 @@ describe("JS provisioning: package manager validation", () => {
     expect(resolveSupportedPackageManager("bun")).toBe("bun");
     expect(() => resolveSupportedPackageManager("node")).toThrow(/Unsupported package manager/);
     expect(() => resolveSupportedPackageManager("yarn")).toThrow(/Unsupported package manager/);
+    expect(() => resolveSupportedPackageManager("npm; rm -rf /")).toThrow(
+      /Unsupported package manager/,
+    );
+    expect(() => resolveSupportedPackageManager("pnpm && echo hack")).toThrow(
+      /Unsupported package manager/,
+    );
   });
 
   it("rejects an unsupported PACKAGE_MANAGER override in resolveJsPm", () => {
@@ -288,6 +294,20 @@ describe("JS provisioning: package manager validation", () => {
       else process.env.PACKAGE_MANAGER = original;
     }
   });
+
+  it.each(["npm; rm -rf /", "pnpm && echo hack", "bun || rm -rf /"])(
+    "rejects an injected PACKAGE_MANAGER override (%s)",
+    (injected) => {
+      const original = process.env.PACKAGE_MANAGER;
+      process.env.PACKAGE_MANAGER = injected;
+      try {
+        expect(() => resolveJsPm({})).toThrow(/Unsupported package manager/);
+      } finally {
+        if (original === undefined) delete process.env.PACKAGE_MANAGER;
+        else process.env.PACKAGE_MANAGER = original;
+      }
+    },
+  );
 });
 
 describe("JS provisioning: npx args for non-Vite+ tools", () => {

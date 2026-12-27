@@ -147,16 +147,60 @@ function manifestDeclares(pkg: JsPackageManifest | undefined, depName: string): 
 }
 
 /**
+ * Resolves a relative `file:`/`link:` specifier against the manifest directory that
+ * declares it. Remote tarball URLs and non-directory specifiers return undefined so the
+ * caller fails closed instead of assuming the root copy is equivalent.
+ */
+function resolveLocalSpecifierPath(
+  specifier: string,
+  baseDir: string | undefined,
+): string | undefined {
+  if (!baseDir) return undefined;
+  const match = /^(file|link):(.*)$/.exec(specifier.trim());
+  if (!match) return undefined;
+  const target = match[2];
+  if (!target) return undefined;
+  if (target.startsWith(".") || path.isAbsolute(target)) {
+    return path.resolve(baseDir, target);
+  }
+  return undefined;
+}
+
+/**
+ * Compares non-semver dependency specifiers from two different manifests. A specifier is
+ * only considered compatible when both are local `file:`/`link:` paths that resolve to the
+ * same absolute location. `workspace:*`, git URLs, npm aliases, and tarball URLs cannot be
+ * proven equivalent from the manifest strings alone, so they fail closed.
+ */
+function nonSemverSpecifiersCompatible(
+  memberRange: string,
+  rootRange: string,
+  memberScope: string | undefined,
+  rootScope: string | undefined,
+): boolean {
+  const memberPath = resolveLocalSpecifierPath(memberRange, memberScope);
+  const rootPath = resolveLocalSpecifierPath(rootRange, rootScope);
+  if (!memberPath || !rootPath) return false;
+
+  const normalizedMember = path.resolve(memberPath);
+  const normalizedRoot = path.resolve(rootPath);
+  return process.platform === "win32"
+    ? normalizedMember.toLowerCase() === normalizedRoot.toLowerCase()
+    : normalizedMember === normalizedRoot;
+}
+
+/**
  * Whether a binary resolved from the folded workspace root may be used for a task that
  * runs in a member. A member that declares its own dependency must not silently use the
  * root's copy when the declared version ranges do not intersect (e.g. member wants
  * ESLint 8, root only provides ESLint 9). Uses semver range intersection so partial
  * overlaps and 0.x ranges are handled correctly.
  *
- * Non-semver specifiers (`workspace:*`, `file:`, `link:`, git URLs) are not compared by
- * semver; they are only considered compatible when identical. When the member declares
- * the package but the root does not, the root copy is not tied to that dependency and
- * is rejected.
+ * Non-semver specifiers (`workspace:*`, `file:`, `link:`, git URLs) are compared by
+ * resolving relative paths against each manifest's directory. Identical strings are not
+ * enough: the same relative specifier can point at different directories from the root
+ * and a member. When compatibility cannot be established safely, the root binary is not
+ * used and the task requires a project install instead.
  */
 function readInstalledPackageVersion(
   scope: string | undefined,
@@ -177,6 +221,7 @@ export function rootBinaryIsCompatibleWithMember(
   rootManifest: JsPackageManifest | undefined,
   pkgName: string | undefined,
   rootScope: string | undefined,
+  memberScope?: string,
 ): boolean {
   if (!pkgName) return true; // no declared package to conflict with the root copy
   const memberDeclares = manifestDeclares(memberManifest, pkgName);
@@ -198,9 +243,10 @@ export function rootBinaryIsCompatibleWithMember(
   if (!memberRange || !rootRange) return false;
 
   // Only compare with semver when both specifiers are valid semver ranges. For
-  // workspace/file/link/git specifiers semver cannot decide, so fall back to equality.
+  // workspace/file/link/git specifiers semver cannot decide, so resolve local paths
+  // against their declaring manifests and fail closed when equivalence cannot be shown.
   if (!validRange(memberRange) || !validRange(rootRange)) {
-    return memberRange === rootRange;
+    return nonSemverSpecifiersCompatible(memberRange, rootRange, memberScope, rootScope);
   }
   if (!intersects(memberRange, rootRange)) return false;
 
@@ -329,7 +375,7 @@ export async function provisionTool(
   const memberManifest = readPackageJson(taskCwd);
   const rootManifest = rootScope ? readPackageJson(rootScope) : undefined;
   const rootFallbackAllowed = rootScope
-    ? rootBinaryIsCompatibleWithMember(memberManifest, rootManifest, pkgName, rootScope)
+    ? rootBinaryIsCompatibleWithMember(memberManifest, rootManifest, pkgName, rootScope, taskCwd)
     : true;
 
   const memberLocal = resolveProjectLocalBinary(taskCwd, executable, process.platform);

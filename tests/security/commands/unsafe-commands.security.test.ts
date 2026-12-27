@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { sanitizePackageManager } from "@/javascript-env/installation-plan";
+import { getJsInstallationPlan, sanitizePackageManager } from "@/javascript-env/installation-plan";
 import { parseCommand } from "@/pages/build-command";
 
 describe("unsafe command inputs — no shell injection", () => {
@@ -46,11 +46,15 @@ describe("package manager sanitization", () => {
     expect(sanitizePackageManager("  NPM  ")).toBe("npm");
   });
 
-  it("falls back to npm for names with unsafe characters", () => {
-    expect(sanitizePackageManager("npm; rm -rf /")).toBe("npm");
+  it("rejects names with unsafe characters instead of falling back to npm", () => {
+    expect(() => sanitizePackageManager("npm; rm -rf /")).toThrow(/Unsupported package manager/);
   });
 
-  it("falls back to npm for empty input", () => {
-    expect(sanitizePackageManager("")).toBe("npm");
+  it("rejects empty input instead of falling back to npm", () => {
+    expect(() => sanitizePackageManager("")).toThrow(/Unsupported package manager/);
+  });
+
+  it("rejects injection in an installation plan request", () => {
+    expect(() => getJsInstallationPlan("npm; rm -rf /")).toThrow(/Unsupported package manager/);
   });
 });

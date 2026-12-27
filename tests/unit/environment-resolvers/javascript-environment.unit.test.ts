@@ -309,13 +309,27 @@ describe("javascript-env", () => {
       expect(sanitizePackageManager("npm")).toBe("npm");
       expect(sanitizePackageManager("pnpm")).toBe("pnpm");
       expect(sanitizePackageManager("bun")).toBe("bun");
-      expect(sanitizePackageManager("pnpm-10")).toBe("pnpm-10");
+      expect(sanitizePackageManager("pnpm@10.0.0")).toBe("pnpm");
     });
 
-    it("should sanitize untrusted input containing shell injection", () => {
-      expect(sanitizePackageManager("npm; calc")).toBe("npm");
-      expect(sanitizePackageManager("pnpm && echo hack")).toBe("npm");
-      expect(sanitizePackageManager("bun || rm -rf /")).toBe("npm");
+    it("should trim and lowercase valid package manager names", () => {
+      expect(sanitizePackageManager("  PNPM  ")).toBe("pnpm");
+    });
+
+    it("should reject untrusted input containing shell injection instead of defaulting to npm", () => {
+      expect(() => sanitizePackageManager("npm; calc")).toThrow(/Unsupported package manager/);
+      expect(() => sanitizePackageManager("pnpm && echo hack")).toThrow(
+        /Unsupported package manager/,
+      );
+      expect(() => sanitizePackageManager("bun || rm -rf /")).toThrow(
+        /Unsupported package manager/,
+      );
+    });
+
+    it("should reject unknown or empty package managers", () => {
+      expect(() => sanitizePackageManager("yarn")).toThrow(/Unsupported package manager/);
+      expect(() => sanitizePackageManager("")).toThrow(/Unsupported package manager/);
+      expect(() => sanitizePackageManager("pnpm-10")).toThrow(/Unsupported package manager/);
     });
   });
 
@@ -438,11 +452,31 @@ describe("javascript-env", () => {
     it("should trim whitespace and normalize uppercase in devEngines.packageManager", () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
-        JSON.stringify({ devEngines: { packageManager: [" Yarn@3.0 ", "  PNPM@9.1.0  "] } }),
+        JSON.stringify({ devEngines: { packageManager: [" pnpm@9.1.0 ", "  BUN@1.2.0  "] } }),
       );
       const project = inspectJsProjectEnvironment(tempDir);
       const pm = resolveJsPackageManager(project);
       expect(pm).toEqual({ name: "pnpm", source: "devEngines" });
+    });
+
+    it("should fail closed when devEngines.packageManager contains an unsupported manager", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ devEngines: { packageManager: ["yarn@3.0", "pnpm@9.1.0"] } }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      expect(() => resolveJsPackageManager(project)).toThrow(
+        /Unsupported package manager 'yarn@3.0'/,
+      );
+    });
+
+    it("should fail closed when devEngines.packageManager is an invalid object", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ devEngines: { packageManager: { name: "yarn" } } }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      expect(() => resolveJsPackageManager(project)).toThrow(/Unsupported package manager 'yarn'/);
     });
 
     it("should resolve fallback package manager from lockfile when package.json does not specify packageManager", () => {
