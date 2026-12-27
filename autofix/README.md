@@ -57,6 +57,7 @@ None.
 | `javascript-package-manager` | The package manager used (`npm`, `pnpm`, or `bun`)          |
 | `python-detected`            | Whether a Python project or Python source code was detected |
 | `python-package-manager`     | The Python package manager detected (`uv` or `pip`)         |
+| `rust-detected`              | Whether a Rust/Cargo project was detected                   |
 
 The canonical output contract is [action.yml](./action.yml); this table is a convenience summary.
 

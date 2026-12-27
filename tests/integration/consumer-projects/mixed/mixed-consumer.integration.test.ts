@@ -3,7 +3,7 @@ import { createScenario, cleanupScenarios, presets } from "@tests/support/scenar
  * Integration tests for mixed-language consumer projects.
  *
  * Generates real consumer projects containing multiple language domains via the
- * shared scenario factory (`tests/helpers/scenario`) and executes the real
+ * shared scenario factory (`tests/support/scenario`) and executes the real
  * environment resolution against them. Validates:
  * - Independent detection of JS, Python, and Rust domains in the same repo
  * - Capability-aware planning: each domain's capabilities computed independently

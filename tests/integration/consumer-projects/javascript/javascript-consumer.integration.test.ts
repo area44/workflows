@@ -3,7 +3,7 @@ import { createScenario, cleanupScenarios, presets } from "@tests/support/scenar
  * Integration tests for JavaScript consumer projects.
  *
  * Generates real consumer projects via the shared scenario factory
- * (`tests/helpers/scenario`) and executes the real resolution/planning modules
+ * (`tests/support/scenario`) and executes the real resolution/planning modules
  * against them. Validates:
  * - Detected environment (runtime, package manager, toolchain)
  * - Script selection from package.json

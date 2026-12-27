@@ -42,7 +42,7 @@ Tests are organized into five layers around verified public behavioral contracts
 - **`tests/e2e/`** — End-to-end tests invoking real composite actions via `dist/`.
 - **`tests/security/`** — Security tests (malformed manifests, unsafe commands, path traversal, lockfile integrity, unverified scripts, provider isolation).
 
-Shared scenario factory: `tests/helpers/scenario/index.ts` wraps `tests/helpers/consumer-project/generate-consumer-project.ts` as the single source of truth.
+Shared scenario factory: `tests/support/scenario.ts` wraps `tests/support/consumer-project.ts` as the single source of truth.
 
 Test runner: invoke directly via `node node_modules/vite-plus/bin/vp test` (PowerShell on this host blocks `npm` scripts and `&&`/`||` shell operators).
 
@@ -52,7 +52,7 @@ A change is done only when:
 
 - `npm run lint` passes with no errors.
 - `npm run format -- --check` passes.
-- `npm run test:all` passes (all 5 test layers: contract, unit, integration, security).
+- `npm run test:all` passes (all 5 test layers: contract, unit, integration, e2e, security).
 - If `src/` changed: `npm run build` was run and `dist/` changes are staged.
 - CI workflows (`.github/workflows/ci.yml`, `unit-tests.yml`, `integration-tests.yml`, `action-e2e.yml`, `security-tests.yml`) are updated if test infrastructure changed.
 

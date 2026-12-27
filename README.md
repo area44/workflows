@@ -102,7 +102,7 @@ Tests are organized into five layers around verified public behavioral contracts
 | E2E         | `tests/e2e/{pages,autofix}`                                                                                     |
 | Security    | `tests/security/{manifests,commands,path-traversal,lockfiles,unverified-scripts,provider-isolation}`            |
 
-Shared scenario factory: `tests/helpers/scenario/index.ts` wraps `tests/helpers/consumer-project/generate-consumer-project.ts` as the single source of truth for consumer project generation.
+Shared scenario factory: `tests/support/scenario.ts` wraps `tests/support/consumer-project.ts` as the single source of truth for consumer project generation.
 
 ## Documentation
 

@@ -3,7 +3,7 @@ import { createScenario, cleanupScenarios, presets } from "@tests/support/scenar
  * Integration tests for Rust consumer projects.
  *
  * Generates real consumer projects via the shared scenario factory
- * (`tests/helpers/scenario`) and executes the real Rust environment resolution
+ * (`tests/support/scenario`) and executes the real Rust environment resolution
  * against them. Validates:
  * - Detected environment (Cargo project, source, toolchain)
  * - Workspace detection

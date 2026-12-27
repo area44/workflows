@@ -167,7 +167,7 @@ The Autofix action (`src/autofix/index.ts`) resolves the project environment onc
 `run()` invocation and threads the resolved context through every downstream layer, so
 environment inspection does not repeat within a single action execution:
 
-1. **`buildProjectContext(cwd)`** — inspects the JavaScript project (`inspectJsProjectEnvironment`),
+1. **`buildProjectContexts(cwd)`** — inspects the JavaScript project (`inspectJsProjectEnvironment`),
    detects Python source (`hasPythonSource`), resolves the Python project context once
    (`findPythonProjectContext`), and derives the Python project flag (`hasPythonProject`,
    passed the precomputed `ctx` and `hasSource` so it does not re-walk or re-inspect).
@@ -235,7 +235,7 @@ Within a single `run()`, each of the following is performed at most once:
 - `resolveVitePlusState(context)` / `resolveProjectBinary(context.cwd, "vp")` (Vite+ detection)
 - `resolveJsPackageManager(...)` (JavaScript package manager resolution)
 
-Package manager resolution runs once on the success path (in `buildProjectContext()`). If
+Package manager resolution runs once on the success path (in `buildProjectContexts()`). If
 `resolveJsPm()` throws there, the error is swallowed, `packageManager` is left `undefined`, and
 the JavaScript provider may attempt resolution again during execution to surface a proper error.
 The "at most once" claim therefore covers the normal success path; a failed initial resolution
@@ -243,5 +243,5 @@ can trigger one retry at execution time.
 
 This was verified by manually instrumenting the code paths: before the fix, Vite+ state was
 resolved multiple times per `run()` (once in detect, again in plan, again at execution), and the
-JavaScript package manager was resolved twice per `run()` (once in buildProjectContext, again in
+JavaScript package manager was resolved twice per `run()` (once in buildProjectContexts, again in
 installAndExecuteJsTasks). After the fix, each runs exactly once per `run()` on the success path.
