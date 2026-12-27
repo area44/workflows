@@ -60,6 +60,11 @@ export default defineConfig({
   test: {
     globals: true,
     include: ["tests/**/*.test.ts"],
+    // Integration and E2E suites plan real projects and spawn toolchains. The default
+    // 5s timeout is too tight when many workers run in parallel; 20s preserves failure
+    // detection for genuinely hung commands without masking slow-but-valid runs.
+    testTimeout: 20_000,
+    hookTimeout: 20_000,
   },
   pack: [
     {
