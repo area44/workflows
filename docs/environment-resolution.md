@@ -1,179 +1,181 @@
 # Environment Resolution
 
-Cách các actions phát hiện runtime, package manager (bao gồm phiên bản) và toolchain của một repository. Triển khai trong:
+How the composite actions detect a repository's runtimes, package managers (including versions), and toolchains. Implemented in:
 
-- `src/environment-resolver.ts` — điều phối và xác thực
-- `src/javascript-env/` — phân giải môi trường JavaScript
-- `src/python-env/` — phân giải môi trường Python
-- `src/setup-plan.ts` — sinh kế hoạch thiết lập
-- `tests/` — đặc tả hành vi
+- `src/environment-resolver.ts` — orchestration and validation
+- `src/javascript-env/` — JavaScript environment resolution
+- `src/python-env/` — Python environment resolution
+- `src/setup-plan.ts` — setup plan generation
+- `tests/` — behavioral specification
 
-Các module này và test của chúng là đặc tả chính xác về hành vi.
+These modules and their tests are the authoritative specification for exact behavior.
 
 ## Domains
 
-JavaScript/TypeScript, Python và Rust phân giải độc lập. Một repo có thể chứa bất kỳ tổ hợp nào. Khi không có domain nào được phát hiện, resolution ghi `No JavaScript, Python, or Rust environment detected.` và thành công.
+JavaScript/TypeScript, Python, and Rust resolve independently. A repo may contain any combination. When none is detected, resolution logs `No JavaScript, Python, or Rust environment detected.` and succeeds.
 
-## Luồng phân giải
+## Resolution flow
 
-`run()` trong `src/environment-resolver.ts` thực thi tuần tự:
+`run()` in `src/environment-resolver.ts` executes sequentially:
 
 ```mermaid
 flowchart TD
-    A[Tập tin & cấu hình repo] --> B1[Phân giải domain JS]
-    A --> B2[Phân giải domain Python]
-    A --> B3[Phân giải domain Rust]
-    B1 --> C1{Xác thực tín hiệu JS}
-    B2 --> C2{Xác thực cấu hình Python}
-    B3 --> C3{Xác thực cấu hình Rust}
-    C1 -- xung đột --> FAIL[core.setFailed]
-    C2 -- không hợp lệ --> FAIL
-    C3 -- không hợp lệ --> FAIL
-    C1 -- ok --> D1[Môi trường JS đã phân giải]
-    C2 -- ok --> D2[Môi trường Python đã phân giải]
-    C3 -- ok --> D3[Môi trường Rust đã phân giải]
-    D1 --> E[Tập hợp môi trường]
+    A[Repo files & config] --> B1[Resolve JS domain]
+    A --> B2[Resolve Python domain]
+    A --> B3[Resolve Rust domain]
+    B1 --> C1{Validate JS signals}
+    B2 --> C2{Validate Python config}
+    B3 --> C3{Validate Rust config}
+    C1 -- conflict --> FAIL[core.setFailed]
+    C2 -- invalid --> FAIL
+    C3 -- invalid --> FAIL
+    C1 -- ok --> D1[Resolved JS env]
+    C2 -- ok --> D2[Resolved Python env]
+    C3 -- ok --> D3[Resolved Rust env]
+    D1 --> E[Aggregate environment]
     D2 --> E
     D3 --> E
     E --> F{validateEnvironment}
-    F -- vi phạm --> FAIL
-    F -- ok --> G[tạo kế hoạch thiết lập]
+    F -- violation --> FAIL
+    F -- ok --> G[Create setup plan]
     G --> H[core.setOutput]
 ```
 
-## Quy tắc
+## Rules
 
-- **Phân giải phiên bản được ủy thác** — `actions/setup-node`, `pnpm/setup`, `oven-sh/setup-bun`, `actions/setup-python`, `astral-sh/setup-uv`, `astral-sh/ruff-action` tự chọn phiên bản và cài đặt. Khi chọn `pnpm`, `pnpm/setup` cung cấp nó (và runtime) trực tiếp, do đó các bước setup node/bun bị bỏ qua để tránh cài đặt trùng lặp.
-- **Thứ tự ưu tiên runtime** — `devEngines` khai báo, rồi tập tin phiên bản (`.bun-version` vs `.nvmrc`/`.node-version`), rồi package manager (`bun`), ngược lại Node.js. Tín hiệu mâu thuẫn (ví dụ bun + cấu hình node) không viễn thông gây lỗi thay vì áp dụng giải pháp im lặng.
-- **Thứ tự ưu tiên package manager** — trường `packageManager`, rồi `devEngines.packageManager`, rồi lockfile (`pnpm-lock.yaml`, `package-lock.json`, `bun.lock`), ngược lại `npm`.
-- **Phiên bản package manager** — khi `packageManager` hoặc `devEngines.packageManager` có dạng `name@version` (ví dụ `pnpm@9.1.0`), phiên bản được giữ nguyên xuyên suốt quá trình phân giải và thiết lập, xuất qua output nội bộ `setup-javascript-package-manager-version`.
-- **Fail-closed khi manifest không hợp lệ** — nếu `package.json` tồn tại nhưng không đọc được hoặc phân giải JSON thất bại, resolution dừng ngay (ném lỗi). Không fallback sang lockfile hay npm mặc định. Dự án không được đánh dấu là đã phát hiện thành công khi manifest không hợp lệ. Pages và Autofix phải thất bại rõ ràng trước khi thực hiện thiết lập hoặc cài đặt.
-- **Xung đột lockfile** — khi có nhiều lockfile và **không có** khai báo `packageManager` / `devEngines.packageManager` rõ ràng, resolution ném lỗi thay vì tự chọn theo thứ tự ưu tiên. Khi có khai báo rõ ràng, ưu tiên khai báo đó. Kết quả phân giải luôn deterministic.
-- **Trang bị Pages** — `vite-plus` là toolchain duy nhất được Pages nhận biết để giải quyết build-command mặc định.
-- **Package manager Python** — `pip` mặc định; `uv` khi phát hiện `uv.lock` hợp lệ (kèm `pyproject.toml` hợp lệ chứa `[project]`, `[build-system]`, `[tool.uv.workspace]` hợp lệ, hoặc mảng `[tool.uv]` `dev-dependencies` được nhận diện) cho một dự án Python đã xác định. `uv` cũng được chọn khi bảng `[tool.uv]` có kiểu đối tượng trong `pyproject.toml` được phát hiện cho một dự án Python đã xác định: nếu `requirements.txt` tồn tại, uv chạy `uv pip install -r requirements.txt`; nếu không, uv yêu cầu cấu hình dự án hợp lệ (`[project]`, `[build-system]`, `[tool.uv.workspace]` hợp lệ, hoặc mảng `[tool.uv]` `dev-dependencies` được nhận diện) và chạy `uv sync`. `uv.lock` không kèm `pyproject.toml` hợp lệ (có `[project]`, `[build-system]`, `[tool.uv.workspace]` hợp lệ, hoặc mảng `[tool.uv]` `dev-dependencies` được nhận diện) là lỗi. `uv.toml` không phải manifest dự án nhưng có thể đóng góp vào phát hiện uv sau khi dự án Python đã được xác định.
-- **Kế hoạch thiết lập thuần túy** — `createSetupPlan(env)` là phép biến đổi thuần túy (không truy cập hệ thống tệp, không side effect) suy từ môi trường đã phân giải, đảm bảo tính nhất quán giữa kế hoạch và môi trường.
+- **Delegated version resolution** — `actions/setup-node`, `pnpm/setup`, `oven-sh/setup-bun`, `actions/setup-python`, `astral-sh/setup-uv`, and `astral-sh/ruff-action` own version selection and installation. When `pnpm` is selected, `pnpm/setup` provisions it (and the runtime) directly, so the node/bun setup steps are skipped to avoid duplicate setup.
+- **Runtime precedence** — `devEngines` declarations, then version files (`.bun-version` vs `.nvmrc`/`.node-version`), then package manager (`bun`), else Node.js. Contradictory signals (e.g. bun + node config) fail validation rather than applying a silent tie-breaker.
+- **Package manager precedence** — `packageManager` field, then `devEngines.packageManager`, then lockfiles (`pnpm-lock.yaml`, `package-lock.json`, `bun.lock`), else `npm`.
+- **Package manager version** — when `packageManager` or `devEngines.packageManager` has the form `name@version` (e.g. `pnpm@9.1.0`), the version is preserved throughout resolution and setup, and exposed through the internal output `setup-javascript-package-manager-version`.
+- **Fail-closed when manifest is invalid** — if `package.json` exists but cannot be read or parsed as JSON, resolution stops immediately (throws an error). No fallback to lockfile or the npm default. A project is not marked as successfully detected when the manifest is invalid. Pages and Autofix must fail clearly before performing setup or install.
+- **Lockfile conflicts** — when multiple lockfiles exist and there is no explicit `packageManager` / `devEngines.packageManager` declaration, resolution throws instead of auto-selecting by priority. When an explicit declaration exists, it takes precedence. Resolution results are always deterministic.
+- **Pages toolchain** — `vite-plus` is the only toolchain recognized by the Pages action for default build-command resolution.
+- **Python package manager** — `pip` by default; `uv` when a valid `uv.lock` (with valid `pyproject.toml` containing `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) is detected for an identified Python project. `uv` is also selected when an object-valued `[tool.uv]` table in `pyproject.toml` is detected for an identified Python project: if `requirements.txt` exists, uv runs `uv pip install -r requirements.txt`; otherwise, uv requires a valid project configuration (`[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) and runs `uv sync`. `uv.lock` without a valid `pyproject.toml` (with `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) is an error. `uv.toml` is not a project manifest but may contribute to uv detection once a Python project has been identified.
+- **Pure setup plan** — `createSetupPlan(env)` is a pure transform (no filesystem access, no side effects) derived from the resolved environment, guaranteeing plan/environment consistency.
 
-## Xử lý xung đột
+## Conflict handling
 
-- Cấu hình hợp lệ → đầu ra runtime/package-manager/toolchain rõ ràng.
-- Domain không phát hiện → `detected: false`, không lỗi.
-- Cấu hình mâu thuẫn hoặc vi phạm invariant (ví dụ lockfile không kèm manifest bắt buộc) → `core.setFailed` và dừng.
+- Valid config → explicit runtime/package-manager/toolchain outputs.
+- Undetected domain → `detected: false`, no error.
+- Contradictory config or invariant violation (e.g. lockfile without required manifest) → `core.setFailed` and halt.
 
-## Bảo trì
+## Maintenance
 
-Khi hành vi phân giải thay đổi:
+When resolution behavior changes:
 
-- Cập nhật `src/` và thêm/cập nhật test trong `tests/`.
-- Giữ luồng mermaid và quy tắc trong tài liệu này đồng bộ.
-- Cập nhật tham chiếu trong `README.md` / `pages/README.md` / `autofix/README.md` nếu entrypoint thay đổi.
+- Update `src/` and add or update tests in `tests/`.
+- Keep this document's mermaid flow and rules in sync.
+- Update the `README.md` / `pages/README.md` / `autofix/README.md` references if entrypoints change.
 
-## Vòng đời Python Autofix
+## Python Autofix Lifecycle
 
-(Xem phần Python Autofix Lifecycle dưới đây — giữ nguyên từ bản trước.)
+The Python Autofix provider (`src/autofix/providers/python.ts`) follows a specific lifecycle that separates **Python project detection** from **Python source detection**:
 
-### Phát hiện dự án Python
+### Python project detection
 
-- Xác định xem kho lưu trữ có phải là dự án Python dựa trên cấu hình dependency **hoặc mã nguồn Python**.
-- Nhận biết: `pyproject.toml` với `[project]` hoặc `[build-system]`, `requirements.txt`, `setup.py`, `setup.cfg`, cấu hình `[tool.uv]` trong `pyproject.toml` (khi nó định nghĩa workspace hợp lệ hoặc mảng `dev-dependencies` được nhận diện).
-- Cũng phát hiện dự án Python khi có tệp nguồn `.py`/`.pyi`, ngay cả khi không có manifest dependency.
-- `uv.lock` được nhận là tín hiệu dự án nhưng yêu cầu `pyproject.toml` hợp lệ với `[project]`, `[build-system]`, `[tool.uv.workspace]` hợp lệ, hoặc mảng `[tool.uv]` `dev-dependencies` được nhận diện để chọn package manager uv.
-- `uv.toml` không phải manifest dự án, nhưng có thể đóng góp vào phát hiện package manager uv sau khi dự án Python đã được xác định.
-- Một dự án được phát hiện ngay cả khi không có tệp nguồn `.py`/`.pyi`.
-- Dùng để quyết định xem có cài đặt/synchronize dependencies hay không.
+- Determines whether the repository is a Python project based on dependency configuration **or Python source code**.
+- Recognizes: `pyproject.toml` with `[project]` or `[build-system]`, `requirements.txt`, `setup.py`, `setup.cfg`, `[tool.uv]` configuration in `pyproject.toml` (when it defines a valid workspace or recognized `dev-dependencies` array).
+- Also detects Python projects when `.py`/`.pyi` source files are present, even without dependency manifests.
+- `uv.lock` is recognized as a project signal but requires a valid `pyproject.toml` with `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array for uv package-manager selection.
+- `uv.toml` is not a project manifest, but may contribute to uv package-manager detection once a Python project has been identified.
+- A project is detected even when no `.py`/`.pyi` source files exist.
+- Used to decide whether to install/synchronize dependencies.
 
-### Phát hiện nguồn Python
+### Python source detection
 
-- Xác định xem có mã nguồn Python nào tồn tại (tệp `.py`/`.pyi` bất cứ nơi nào trong kho, bao gồm thư mục test).
-- Dùng để quyết định xem có thực thi các task Ruff lint/format hay không.
+- Determines whether Python source code exists (`.py`/`.pyi` files anywhere in the repo, including test directories).
+- Used to decide whether to run Ruff lint/format tasks.
 
-### Thực thi theo trình tự
+### Execution order
 
-1. **Thiết lập môi trường** — GitHub Actions cung cấp runtime Python và package manager (`actions/setup-python` hoặc `astral-sh/setup-uv`).
-2. **Thiết lập Ruff** — `astral-sh/ruff-action` cung cấp executable Ruff.
-3. **Chạy autofix** — trình chạy autofix thực hiện vòng đời provider Python:
-   - **Cài đặt dependencies** — Chạy các lệnh cài đặt đã chọn trong quá trình phân giải môi trường cho dự án Python đã phát hiện với cấu hình được hỗ trợ. Dự án độc lập (chỉ có nguồn, không có cấu hình dependency) bỏ qua hoàn toàn bước cài đặt.
-     - Dự án uv với `uv.lock`: chạy `uv sync`.
-     - Dự án uv không có `uv.lock`: chạy `uv pip install -r requirements.txt` khi `requirements.txt` có mặt; ngược lại chạy `uv sync` khi cấu hình dự án/workspace hợp lệ có sẵn (`pyproject.toml` với `[project]`, `[build-system]`, `[tool.uv.workspace]` hợp lệ, hoặc mảng `[tool.uv]` `dev-dependencies` được nhận diện).
-     - Dự án pip: cài đặt dependencies từ cấu hình được phát hiện (`requirements.txt`, `pyproject.toml` `[project]`, `setup.py`, `setup.cfg`). Pip không tạo hoặc cập nhật lockfile.
-     - Dự án uv: `uv sync` được dùng không có `--locked`, `--frozen`, hoặc `--upgrade`. Điều này cho phép uv cập nhật `uv.lock` khi đồng bộ hóa yêu cầu.
-   - **Ruff lint autofix** — Chạy `ruff check --fix .` **chỉ khi** đã phát hiện tệp nguồn Python.
-   - **Ruff format** — Chạy `ruff format .` **chỉ khi** đã phát hiện tệp nguồn Python, sau lint autofix.
+The GitHub Actions workflow executes in this order:
 
-Lưu ý: Cài đặt dependencies độc lập so với việc thực thi Ruff. Dự án Python chỉ có `uv.lock` mà không có tệp `.py` vẫn sẽ chạy `uv sync`. Nếu cài đặt dependencies thất bại, Ruff **không** thực thi. Action thất bại với lỗi cài đặt dependencies. Kho chỉ chứa JavaScript không bao giờ kích hoạt thiết lập hoặc cài đặt dependencies Python.
+1. **Environment setup** — GitHub Actions provisions Python runtime and package manager (`actions/setup-python` or `astral-sh/setup-uv`).
+2. **Ruff setup** — `astral-sh/ruff-action` provisions the Ruff executable.
+3. **Run autofix** — the autofix runner executes the Python provider lifecycle:
+   - **Dependency installation** — runs the install commands selected during environment resolution for detected Python projects with a supported dependency configuration. Standalone projects (source-only with no dependency configuration) skip installation entirely.
+     - For uv projects with `uv.lock`, runs `uv sync`.
+     - For uv projects without `uv.lock`, runs `uv pip install -r requirements.txt` when `requirements.txt` is present; otherwise, runs `uv sync` when a valid project or workspace configuration (`pyproject.toml` with `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) is available.
+     - For pip projects, installs dependencies from detected configuration (`requirements.txt`, `pyproject.toml` `[project]`, `setup.py`, `setup.cfg`). Pip does not generate or update lockfiles.
+     - For uv projects: `uv sync` is used without `--locked`, `--frozen`, or `--upgrade`. This allows uv to update `uv.lock` when synchronization requires it.
+   - **Ruff lint autofix** — runs `ruff check --fix .` **only when** Python source files are detected.
+   - **Ruff formatting** — runs `ruff format .` **only when** Python source files are detected, after lint autofix.
 
-### Hành vi khóa uv
+Note: Dependency installation is **independent of Ruff execution**. A Python project with `uv.lock` but no `.py` files will still run `uv sync`. If dependency installation fails, Ruff does **not** execute. The action fails with the dependency installation error. JavaScript-only repositories never trigger Python setup or dependency installation. The `python-detected` output from environment resolution indicates a Python **project or Python source code** was detected. The `python-source-detected` output indicates specifically whether Python source files (`.py`/`.pyi`) were found.
 
-- Dự án uv không có `uv.lock`, `uv pip install -r requirements.txt` được dùng bất cứ khi nào `requirements.txt` có mặt. Ngược lại, `uv sync` được dùng khi cấu hình dự án/workspace hợp lệ có sẵn.
-- `uv sync` tự động cập nhật `uv.lock` khi lockfile bị thiếu hoặc cũ so với `pyproject.toml`.
-- Không chạy lệnh `uv lock` riêng biệt.
-- Không sử dụng cờ `--locked`, `--frozen`, hoặc `--upgrade` theo mặc định.
+### uv lockfile behavior
 
-### Hành vi pip
+- For uv projects without `uv.lock`, `uv pip install -r requirements.txt` is used whenever a `requirements.txt` file is present. Otherwise, `uv sync` is used when a valid project or workspace configuration (`pyproject.toml` with `[project]`, `[build-system]`, valid `[tool.uv.workspace]`, or recognized `[tool.uv]` `dev-dependencies` array) is available.
+- `uv sync` automatically updates `uv.lock` when the lockfile is missing or outdated relative to `pyproject.toml`.
+- No separate `uv lock` command is run.
+- No `--locked`, `--frozen`, or `--upgrade` flags are used by default.
 
-- Cài đặt từ các tập tin cấu hình được phát hiện.
-- Không tạo hoặc cập nhật lockfile.
-- Dự án độc lập (không có cấu hình dependency) bỏ qua hoàn toàn bước cài đặt.
+### pip behavior
 
-### Vòng đời Autofix Rust / Cargo
+- Installs from detected configuration files.
+- Does not generate or update lockfiles.
+- Standalone projects (no dependency configuration) skip installation entirely.
 
-Provider Rust (`src/autofix/providers/rust.ts`) đồng bộ hóa dependencies bằng trình giải quyết gốc của Cargo.
+## Rust / Cargo Autofix Lifecycle
 
-#### Phát hiện dự án Cargo
+The Rust Autofix provider (`src/autofix/providers/rust.ts`) synchronizes dependencies using Cargo's native resolver.
 
-- Xác định xem kho lưu trữ có phải là dự án Rust/Cargo dựa trên sự hiện diện của `Cargo.toml` (hoặc thành viên workspace).
-- Phát hiện các dự án Cargo lồng nhau và Cargo workspace; đối với workspace, đồng bộ hóa chạy một lần từ gốc workspace thay vì một lần trên mỗi thành viên.
-- `Cargo.lock` được nhận biết nhưng không bắt buộc để phát hiện.
+### Cargo project detection
 
-#### Đồng bộ hóa dependencies
+- Determines whether the repository is a Rust/Cargo project based on the presence of a `Cargo.toml` (or workspace membership).
+- Detects nested Cargo projects and Cargo workspaces; for a workspace, synchronization runs once from the workspace root rather than once per member.
+- `Cargo.lock` is recognized but is not required for detection.
 
-- Chạy `cargo fetch` từ gốc dự án/workspace (`workspaceRootDir ?? cargoTomlDir ?? cwd`) để cho trình giải quyết gốc của Cargo điều chỉnh `Cargo.lock` hiện tại với manifest.
-- Chỉ các dự án đã sử dụng `Cargo.lock` mới được đồng bộ hóa. Autofix **không** tự động tạo lockfile bị thiếu (trang trọng các dự án, ví dụ crate thư viện, cố ý không cam kết một lockfile).
-- Các phiên bản đã khóa vẫn thỏa mãn ràng buộc được bảo toàn; không có nâng cấp dependencies được thực hiện sớm.
-- Không chạy `cargo update`, `cargo update -p <package>`, hoặc `cargo generate-lockfile`.
-- Không truyền `--locked`, `--frozen`, hoặc `--offline` theo mặc định, cho phép Cargo cập nhật lockfile và truy cập thông tin registry theo nhu cầu.
-- Không sửa đổi `Cargo.lock` theo cách thủ công và không xóa nó như cơ chế khôi phục tự động.
+### Dependency synchronization
 
-#### Hành vi chính
+- Runs `cargo fetch` from the workspace/project root (`workspaceRootDir ?? cargoTomlDir ?? cwd`) to let Cargo's native resolver reconcile an existing `Cargo.lock` with the manifest.
+- Only projects that already use a `Cargo.lock` are synchronized. Autofix does **not** auto-create a missing lockfile (respecting projects, e.g. library crates, that intentionally do not commit one).
+- Existing locked versions that still satisfy the constraints are preserved; no proactive dependency upgrade is performed.
+- Does not run `cargo update`, `cargo update -p <package>`, or `cargo generate-lockfile`.
+- Does not pass `--locked`, `--frozen`, or `--offline` by default, so Cargo can update the lockfile and access registry information as needed.
+- Does not manually modify `Cargo.lock` and does not delete it as an automatic recovery mechanism.
 
-- Đồng bộ hóa dependencies độc lập so với định dạng/source lint của Rust (không cần các task rustfmt/clippy).
-- Chạy sau các provider JavaScript và Python (thứ tự thực thi: JavaScript → Python → Rust).
-- Thất bại nhanh khi `RUST_SETUP_OUTCOME=failure` (thiết lập toolchain Rust thất bại).
-- Các thất bại trong quá trình phân giải dependencies (`Cargo.toml` không hợp lệ, xung đột phiên bản, dependencies thiếu, thất bại registry/mạng, toolchain không được hỗ trợ) được đưa ra dưới dạng lỗi Autofix.
-- Kho chỉ chứa JavaScript- hoặc Python-only không bao giờ kích hoạt thiết lập Rust hoặc đồng bộ hóa Cargo.
+### Key behaviors
 
-## Bối cảnh phát hiện Autofix
+- Dependency synchronization is independent of Rust source formatting or linting (no rustfmt/clippy tasks are required).
+- Runs after the JavaScript and Python providers (execution order: JavaScript → Python → Rust).
+- Fails fast when `RUST_SETUP_OUTCOME=failure` (Rust toolchain setup failed).
+- Dependency resolution failures (invalid `Cargo.toml`, version conflicts, missing dependencies, registry/network failure, unsupported toolchain) are surfaced as Autofix failures.
+- JavaScript- or Python-only repositories never trigger Rust setup or Cargo synchronization.
 
-Action Autofix (`src/autofix/index.ts`) phân giải môi trường dự án một lần trên mỗi lần gọi `run()` và chuyền ngữ cảnh đã phân giải qua mọi lớp dưới đây, do đó việc kiểm tra môi trường không được lặp lại trong một lần thực thi action:
+## Autofix detection context
 
-1. `buildProjectContexts(cwd)` — kiểm tra dự án JavaScript (`inspectJsProjectEnvironment`), phát hiện nguồn Python (`hasPythonSource`), phân giải ngữ cảnh dự án Python một lần (`findPythonProjectContext`), phát hiện dự án Rust/Cargo (`hasRustProject`), và dẫn cờ dự án Python/Rust (`hasPythonProject`, `hasRustProject`), chuyển qua ngữ cảnh đã tính toán trước để nó không phải đi lại hoặc kiểm tra lại.
-2. **Planner** (`src/autofix/planner/index.ts`) — xây dựng `effectiveContext` từ ngữ cảnh được cung cấp, mang `python.hasSource`, `python.hasProject`, và `rust.hasProject` đi theo. Các cuộc gọi `detect()` của provider và adapter đọc các cờ đã tính toán trước thay vì tự probe filesystem.
-3. **Providers** — `JavaScriptLanguageProvider.detect`, `PythonLanguageProvider.detect`, và `RustLanguageProvider.detect` đọc `context.javascript.env.hasPackageJson` / `context.python.hasProject` / `context.rust.hasProject`; `runPythonProvider` truyền ctx/hasSource/isProject đã tính toán trước đến `detectPythonPackageManager`, do đó `findPythonProjectContext` không được gọi lần thứ hai.
-4. **Trạng thái Vite+** (`src/autofix/adapters/javascript/tools.ts`, `src/autofix/planner/index.ts`) — trạng thái phát hiện Vite+ (`resolveVitePlusState`, bao gồm việc phân giải nhịp `vp`) được giải quyết một lần trên mỗi lần thực thi kế hoạch trong `Planner.plan()` và lưu trên `effectiveContext.javascript.vitePlusState`. `VitePlusAdapter.detect()` và `plan()` đọc nó từ ngữ cảnh thay vì tự phân giải lại khi nó có mặt. Khi người gọi gọi trực tiếp phương thức adapter trên một ngữ cảnh thiếu `vitePlusState`, mỗi phương thức tự fallback đến cuộc gọi riêng `resolveVitePlusState(context)` của nó (detect() và plan() không chia sẻ trạng thái với nhau); không có bộ nhớ cache可变 được giữ trên instance adapter đơnleton, nên trạng thái cũ không bao giờ sızı ra giữa các lần gọi `run()`. Trong luồng `run()` bình thường, Planner luôn pre-resolve trạng thái Vite+ một lần, nên detect() và plan() chia sẻ một trạng thái đã giải quyết duy nhất.
-5. **Package manager JavaScript** (`src/autofix/providers/javascript.ts`) — `runJsProvider` bảo toàn `context.javascript.packageManager` (phân tán `{ ...context.javascript, env: jsEnv }`) thay vì thay thế `javascript` chỉ bằng `env`, do đó `installAndExecuteJsTasks` → `resolveJsPm` trả về sớm và `resolveJsPackageManager` không được gọi lần thứ hai.
+The Autofix action (`src/autofix/index.ts`) resolves the project environment once per `run()` invocation and threads the resolved context through every downstream layer, so environment inspection does not repeat within a single action execution:
 
-### Thời gian sống và làm vô hiệu
+1. **`buildProjectContexts(cwd)`** — inspects the JavaScript project (`inspectJsProjectEnvironment`), detects Python source (`hasPythonSource`), resolves the Python project context once (`findPythonProjectContext`), detects Rust/Cargo projects (`hasRustProject`), and derives the Python and Rust project flags (`hasPythonProject`, `hasRustProject`), passing the precomputed context so it does not re-walk or re-inspect.
+2. **Planner** (`src/autofix/planner/index.ts`) — builds `effectiveContext` from the supplied context, carrying `python.hasSource`, `python.hasProject`, and `rust.hasProject` forward. Provider and adapter `detect()` calls read these precomputed flags instead of re-probing the filesystem.
+3. **Providers** — `JavaScriptLanguageProvider.detect`, `PythonLanguageProvider.detect`, and `RustLanguageProvider.detect` read `context.javascript.env.hasPackageJson` / `context.python.hasProject` / `context.rust.hasProject`; `runPythonProvider` passes the precomputed `ctx`/`hasSource`/`isProject` to `detectPythonPackageManager`, so `findPythonProjectContext` is not invoked a second time.
+4. **Vite+ state** (`src/autofix/adapters/javascript/tools.ts`, `src/autofix/planner/index.ts`) — Vite+ detection state (`resolveVitePlusState`, which includes `vp` binary resolution) is resolved once per plan execution in `Planner.plan()` and stored on `effectiveContext.javascript.vitePlusState`. `VitePlusAdapter.detect()` and `plan()` read it from the context instead of re-resolving when it is present. When a caller invokes an adapter method directly on a context that lacks `vitePlusState`, each method independently falls back to its own `resolveVitePlusState(context)` call (detect() and plan() do not share state with each other); there is no mutable cache kept on the singleton adapter instance, so stale state never leaks across `run()` calls. Within the normal `run()` flow the Planner always pre-resolves Vite+ state once, so detect() and plan() share a single resolved state.
+5. **JavaScript package manager** (`src/autofix/providers/javascript.ts`) — `runJsProvider` preserves `context.javascript.packageManager` (spreading `{ ...context.javascript, env: jsEnv }`) instead of replacing `javascript` with only `env`, so `installAndExecuteJsTasks` → `resolveJsPm` returns early and `resolveJsPackageManager` is not called a second time.
 
-Ngữ cảnh đã phân giải là giá trị ngắn sống, trên mỗi lần gọi `run()`. Nó được xây dựng từ filesystem ở đầu `run()` và bị hủy khi `run()` trả về. Không có bộ nhớ cache global, module-level, hoặc adapter-instance được dùng, do đó không có vấn đề làm vô hiệu hóa: một lần kiểm tra mới được thực hiện trên mỗi lần gọi `run()`, và kết quả phát hiện luôn phản ánh trạng thái dự án hiện tại trên đĩa. Trạng thái Vite+ và phân giải package manager do đó được phạm vi cho một lần gọi `run()` duy nhất qua ngữ cảnh chúng được lưu trên, không phải thông qua trường adapter hoặc module lâu dài.
+### Lifetime and invalidation
 
-### Vite+ Default Fallback và Provisioning
+The resolved context is a short-lived, per-`run()` value. It is constructed from the filesystem at the start of `run()` and discarded when `run()` returns. No global, module-level, or adapter-instance cache is used, so there is no invalidation concern: a fresh inspection is performed on every `run()` call, and detection results always reflect the current on-disk project state. Vite+ state and package-manager resolution are therefore scoped to a single `run()` via the context they are stored on, not via a long-lived adapter or module field.
 
-Công cụ cụ thể giữ ưu tiên theo khả năng (Biome, Oxfmt, Prettier, Oxlint, ESLint, theo thứ tự đó); planner bỏ qua chỉ những khả năng mà công cụ trước đó đã bao quát. Vite+ là default fallback cho bất kỳ khả năng format/lint nào chưa được bao quát: `vitePlusDetect` (`src/autofix/adapters/javascript/tools.ts`) đánh dấu nó đủ điều kiện cho nguồn JavaScript/TypeScript bên trong một package workspace (`hasSource && hasPackageJson`) ngay cả khi chưa có nhịp `vp`. Thực thi (`src/autofix/tool-provisioning.ts`) phân biệt ba trạng thái khả dụng thay vì coi chúng như nhau:
+### Vite+ default fallback and provisioning
 
-- **Khai báo trong dự án** (`vite-plus` hoặc dependency `@voidzero-dev/vite-plus*`): nhịp được dự kiến từ `node_modules/.bin` sau cài đặt dependencies của dự án thông thường.
-- **Trên PATH**: phân giải trực tiếp (nhịp dự án trước, rồi PATH).
-- **Không có cả hai**: gói được cung cấp tạm thời thông qua `npx --yes --package vite-plus@<version> vp <args>` (cú pháp `--package` là bắt buộc vì gói cung cấp nhịp `vp`/`vpr`/`vpx` và không có nhịp nào tên là `vite-plus`). Action Autofix không có bước thiết lập Vite+, do đó không task nào được phépDeclare nguồn `action-setup` cho Vite+.
+Explicit tools keep priority per capability (Biome, Oxfmt, Prettier, Oxlint, ESLint, in that order); the planner skips only the capabilities an earlier tool already covers. Vite+ is the default fallback for any uncovered format/lint capability: `vitePlusDetect` (`src/autofix/adapters/javascript/tools.ts`) marks it eligible for JavaScript/TypeScript source inside a package workspace (`hasSource && hasPackageJson`) even when no `vp` binary exists yet. Execution (`src/autofix/tool-provisioning.ts`) distinguishes the three availability states instead of treating them as equivalent:
 
-Một `package.json` workspace là yêu cầu cho fallback: `vp` được chạy thông qua npx bị lỗi giải quyết workspace (`Package not found in workspace`) trong cây không có workspace, do vậy cây chỉ có nguồn không có `package.json` không lập kế hoạch task Vite+ (một `vp` đã có trên PATH vẫn bao quát chúng).
+- **Declared in the project** (`vite-plus` or a `@voidzero-dev/vite-plus*` dependency): the binary is expected from `node_modules/.bin` after the normal project dependency install.
+- **On `PATH`**: resolved directly (project binary first, then `PATH`).
+- **Neither**: the pinned package is provisioned ephemerally as `npx --yes --package vite-plus@<version> vp <args>` (the `--package` form is required because the package ships `vp`/`vpr`/`vpx` binaries and none is named `vite-plus`). The Autofix action has no Vite+ setup step, so no task may claim an `action-setup` source for Vite+.
 
-### Kết quả
+A `package.json` workspace is required for the fallback: `vp` launched through npx fails workspace resolution (`Package not found in workspace`) in a tree without one, so source-only trees without `package.json` plan no Vite+ tasks (a `vp` already on `PATH` still covers them).
 
-Trong một lần gọi `run()`, mỗi việc sau được thực hiện tối đa một lần:
+### Results
 
-- `hasPythonSource(cwd)` (đi thư mục)
-- `hasPythonProject(cwd)` (phát hiện manifest)
-- `findPythonProjectContext(cwd)` (kiểm tra ngữ cảnh dự án)
-- `inspectJsProjectEnvironment(cwd)` (kiểm tra dự án JavaScript)
-- `resolveVitePlusState(context)` / `resolveProjectBinary(context.cwd, "vp")` (phát hiện Vite+)
-- `resolveJsPackageManager(...)` (phân giải package manager JavaScript)
+Within a single `run()`, each of the following is performed at most once:
 
-Phân giải package manager chạy một lần trên đường thành công (trong `buildProjectContexts()`). Nếu `resolveJsPm()` ném lỗi ở đó, lỗi bị nuốt, `packageManager` được để lại `undefined`, và provider JavaScript có thể cố gắng phân giải lại trong thời gian thực thi để đưa ra lỗi thích hợp. Lập luận "tối đa một lần" do đó bao gồm đường thành công bình thường; một lần phân giải thất bại ban đầu có thể kích hoạt một lần thử lại trong thời gian thực thi.
+- `hasPythonSource(cwd)` (directory walk)
+- `hasPythonProject(cwd)` (manifest discovery)
+- `findPythonProjectContext(cwd)` (project-context inspection)
+- `inspectJsProjectEnvironment(cwd)` (JavaScript project inspection)
+- `resolveVitePlusState(context)` / `resolveProjectBinary(context.cwd, "vp")` (Vite+ detection)
+- `resolveJsPackageManager(...)` (JavaScript package manager resolution)
+
+Package manager resolution runs once on the success path (in `buildProjectContexts()`). If `resolveJsPm()` throws there, the error is swallowed, `packageManager` is left `undefined`, and the JavaScript provider may attempt resolution again during execution to surface a proper error. The "at most once" claim therefore covers the normal success path; a failed initial resolution can trigger one retry at execution time.

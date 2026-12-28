@@ -1,32 +1,32 @@
 # Testing
 
-Kiến trúc test, ranh giới test và yêu cầu regression cho kho AREA44.
+Test architecture, test boundaries, and regression requirements for the AREA44 repository.
 
-## Năm tầng test
+## Five test layers
 
-| Tầng        | Thư mục              | Mục đích                                                                                                                         |
-| ----------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Contract    | `tests/contract/`    | Công khai API trong `action.yml` (inputs/outputs, environment detection, error behavior). Chạy trên `dist/` artifacts đã commit. |
-| Unit        | `tests/unit/`        | Test module riêng lẻ (environment resolvers, classification, planning, execution, providers, pages). Chạy trên `src/`.           |
-| Integration | `tests/integration/` | Test chống dự án consumer sinh ra (JavaScript, Python, Rust, mixed, module integration).                                         |
-| E2E         | `tests/e2e/`         | Gọi thực tế các composite action qua `dist/` (Pages, Autofix).                                                                   |
-| Security    | `tests/security/`    | Manifest bị hỏng, lệnh không an toàn, path traversal, tích khóa, script chưa xác minh, cách ly provider.                         |
+| Layer       | Directory            | Purpose                                                                                                                                                |
+| ----------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Contract    | `tests/contract/`    | Public API contracts declared in `action.yml` files (inputs/outputs, environment detection, error behavior). Runs against committed `dist/` artifacts. |
+| Unit        | `tests/unit/`        | Tests for individual modules (environment resolvers, classification, planning, execution, providers, pages). Runs against `src/`.                      |
+| Integration | `tests/integration/` | Tests against generated consumer projects (JavaScript, Python, Rust, mixed, module integration).                                                       |
+| E2E         | `tests/e2e/`         | End-to-end invocation of real composite actions via `dist/` (Pages, Autofix).                                                                          |
+| Security    | `tests/security/`    | Malformed manifests, unsafe commands, path traversal, lockfile integrity, unverified scripts, provider isolation.                                      |
 
-Shared scenario factory: `tests/support/scenario.ts` bao bọc `tests/support/consumer-project.ts` làm nguồn đơn nhất.
+Shared scenario factory: `tests/support/scenario.ts` wraps `tests/support/consumer-project.ts` as the single source of truth.
 
-## Ranh giới test
+## Test boundaries
 
-- Contract tests chạy trên `dist/` — sau khi `src/` thay đổi, phải `npm run build` trước khi chạy contract/e2e.
-- Unit tests chạy trực tiếp trên `src/` (không cần build dist).
-- Security tests chạy trực tiếp trên `src/` modules.
+- Contract tests run against `dist/` — after `src/` changes, `npm run build` must run before contract/e2e tests.
+- Unit tests run directly against `src/` (no dist build required).
+- Security tests run directly against `src/` modules.
 
-## Yêu cầu regression
+## Regression requirements
 
-Mọi thay đổi behavior công khai đã dokument hóa phải có test couverture:
+Every documented public behavior change must have test coverage:
 
-- Thay đổi environment resolver ⇒ thêm/cập nhật test trong `tests/unit/environment-resolvers/` và `tests/security/manifests/` (nếu liên quan manifest).
-- Thay đổi planner ⇒ thêm/cập nhật test trong `tests/unit/planning/`.
-- Thay đổi public API/action.yml ⇒ cập nhật test trong `tests/contract/inputs-outputs/`.
-- Thay đổi quy xử lý lockfile/manifest ⇒ cập nhật test trong `tests/security/`.
+- Environment resolver change → add/update tests in `tests/unit/environment-resolvers/` and `tests/security/manifests/` (if manifest-related).
+- Planner change → add/update tests in `tests/unit/planning/`.
+- Public API / action.yml change → update tests in `tests/contract/inputs-outputs/`.
+- Lockfile/manifest handling change → update tests in `tests/security/`.
 
-Không khôi phục test cũ đã quyết định loại bỏ; không thêm test matrix Windows/macOS (môi trường chạy chính là Linux).
+Do not restore tests that were deliberately removed; do not add a Windows/macOS test matrix (the primary runtime environment is Linux).

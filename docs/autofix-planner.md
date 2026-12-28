@@ -1,40 +1,40 @@
 # Autofix Planner
 
-Task identity, deduplication, planning và conflict resolution trong `src/autofix/planner/index.ts`.
+Task identity, deduplication, planning, and conflict resolution in `src/autofix/planner/index.ts`.
 
 ## Task identity
 
-Một task được định danh bởi cặp `id@cwd`. Planner **chỉ** loại bỏ task trùng lặp khi chúng thực sự giống nhau về mặt ngữ nghĩa:
+A task is identified by the pair `id@cwd`. The planner removes a duplicate task **only** when the tasks are truly semantically identical:
 
-- Cùng `id`, cùng `cwd`, cùng `executable`, cùng `args`, cùng `capability`, cùng `capabilities`.
+- Same `id`, same `cwd`, same `executable`, same `args`, same `capability`, same `capabilities`.
 
-Bất kỳ sai khác nào trong những trường đó với cùng `id@cwd` là một **xung đột (conflict)** và planner ném lỗi (fail-closed), không bao giờ nhạy bỏ task âm thầm.
+Any difference in those fields for the same `id@cwd` is a genuine **conflict**, and the planner throws (fail-closed) — it never silently drops a task.
 
 ## Deduplication
 
-`deduplicateTasks()` giữ bản đầu tiên của mỗi task ngữ nghĩa giống nhau, loại bỏ các bản trùng lặp hoàn toàn. Nếu phát hiện conflict, ném `Error` với thông điệp mô tả cả hai ngữ nghĩa. Điều này đảm bảo:
+`deduplicateTasks()` keeps the first occurrence of each semantically identical task and drops exact duplicates. If a conflict is detected, it throws an `Error` describing both semantics. This ensures:
 
-- Không làm mất task hoặc capability coverage của từng project member.
-- Không tạo task trùng lặp về mặt ngữ nghĩa.
-- Kết quả resolve luôn deterministic.
+- No task or per-project-member capability coverage is silently lost.
+- No semantically duplicate tasks are created.
+- Resolution results are always deterministic.
 
-## Quy trình lập kế hoạch
+## Planning process
 
-1. Xây dựng `effectiveContext` từ `ProjectContext` (tính toán capabilities cho javascript/python/rust nếu chưa có).
-2. Duyệt providers theo thứ tự đăng ký; mỗi provider đã detected gọi `getAdapters()`.
-3. Mỗi adapter đã detected & eligible gọi `adapter.plan(context)`.
-4. Lọc task theo capability đang bật (`filterTasksByCapability`).
-5. Vite+ fallback chạy theo workspace root và các member độc lập, tracked per scope.
-6. Deduplicate tasks (phát hiện conflict nếu có).
-7. Sinh `PlannedExecution` (tasks, selectedTools, skippedTools, summary).
+1. Build `effectiveContext` from `ProjectContext` (compute javascript/python/rust capabilities if not already present).
+2. Iterate providers in registration order; each detected provider calls `getAdapters()`.
+3. Each detected and eligible adapter calls `adapter.plan(context)`.
+4. Filter tasks by enabled capability (`filterTasksByCapability`).
+5. Vite+ fallback runs for workspace root and members independently, tracked per scope.
+6. Deduplicate tasks (throwing on conflict).
+7. Emit `PlannedExecution` (tasks, selectedTools, skippedTools, summary).
 
 ## Capability coverage
 
-Coverage được lấy từ **task thực sự phát sinh**, không từ khai báo capability của adapter. Adapter declares capability nhưng không sinh task ⇒ không Claim coverage, để adapter khác cùng scope vẫn có thể cung cấp capability đó.
+Coverage comes from **tasks actually emitted**, not from adapter-declared capabilities. An adapter that declares a capability but emits no task claims no coverage, so another adapter in the same scope can still provide that capability.
 
-## Ràng buộc quan trọng
+## Key constraints
 
-- Không âm thầm làm mất task.
-- Không làm mất capability coverage của từng project member.
-- Không tự ý fallback khi fallback có thể che giấu lỗi cấu hình.
-- Mọi thay đổi behavior planner phải có regression test trong `tests/unit/planning/`.
+- Never silently lose a task.
+- Never lose per-project-member capability coverage.
+- Never fall back silently when a fallback could hide a configuration error.
+- Every planner behavior change must have a regression test in `tests/unit/planning/`.

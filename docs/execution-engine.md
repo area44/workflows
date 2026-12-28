@@ -1,20 +1,20 @@
 # Execution Engine
 
-Command execution, error handling và process lifecycle trong `src/autofix/engine.ts` (qua `docs/errors.md` để xem chi tiết mô hình lỗi).
+Command execution, error handling, and process lifecycle in `src/autofix/engine.ts` (see `docs/errors.md` for the error model details).
 
-## Thực thi task
+## Task execution
 
-`ExecutionEngine.executeTasks()` chạy tasks tuần tự với chính sách **continue-on-error** cho lỗi thông thường: một task thất bại ghi lại lỗi nhưng không dừng các task còn lại. Tất cả lỗi được tập hợp (theo thứ tự) và báo cáo cùng nhau qua `core.setFailed` sau khi mọi provider đã chạy, nên thất bại của một ngôn ngữ không che khuất chẩn đoán của ngôn ngữ khác.
+`ExecutionEngine.executeTasks()` runs tasks sequentially with a **continue-on-error** policy for ordinary failures: a failing task records an error but does not stop the remaining tasks. All errors are collected (in order) and reported together via `core.setFailed` after every provider has run, so one language's failure never suppresses another language's diagnostics.
 
-## Vòng đời tiến trình
+## Process lifecycle
 
-- Giải quyết executable trước khi ghi dòng log `Executing:` — executable không có sẵn không bao giờ tạo dòng log误导.
-- Thực thi nhịp tên + mảng tham số (không qua `sh -c` / `bash -c`), nên các ký tự shell được coi như văn bản đối số, không phải toán tử điều khiển.
-- Timeout và cancellation là opt-in, không áp dụng mặc định.
-- Khi không thể kill tiến trình (forced kill thất bại), kết quả là `TaskTerminationError` (không phải clean timeout/cancel) vì tiến trình có thể vẫn chạy.
+- Executable resolution happens before the `Executing:` log line — an unavailable executable never produces a misleading `Executing:` entry.
+- Commands run via binary name + argument array (not `sh -c` / `bash -c`), so shell metacharacters are treated as literal argument text, not control operators.
+- Timeout and cancellation are opt-in and are not applied by default, so existing workflows are unaffected.
+- If a forced kill cannot be delivered, the result is a `TaskTerminationError` (not a clean timeout/cancellation) because the process may still be running.
 
-## Ràng buộc
+## Key constraints
 
-- Không chạy script chưa được xác minh.
-- Không bỏ qua lỗi trong command chain.
-- Mỗi thất bại được gắn id và lệnh của task để dễ chẩn đoán.
+- Do not run unverified scripts.
+- Do not skip errors in a command chain.
+- Every failure is tagged with the failing task's id and command for easy diagnosis.

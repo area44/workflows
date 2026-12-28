@@ -1,40 +1,40 @@
 # Language Providers
 
-Quy tắc detect language, capability và provider contract cho composite action Autofix.
+Language detection rules, capabilities, and the provider contract for the Autofix composite action.
 
 ## Provider contract
 
-Mỗi provider triển khai giao diện `LanguageProvider`:
+Each provider implements the `LanguageProvider` interface:
 
-- `id`: mã domain duy nhất (`javascript`, `python`, `rust`).
-- `name`: tên hiển thị.
-- `executionOrder`: thứ tự thực thi (ascending, mặc định 0), riêng biệt so với thứ tự đăng ký (registration order drives plan/task order).
-- `detect(context)`: trả về `boolean` — provider có xử lý dự án này không.
-- `getAdapters(context)`: trả về danh sách `ToolAdapter` (theo thứ tự ưu tiên).
-- `run?(context, tasks, engine)`: tùy chọn, provider sở hữu vòng đời setup và thực thi (JavaScript provider triển khai để cài dependencies rồi chạy task).
+- `id`: unique domain code (`javascript`, `python`, `rust`).
+- `name`: display name.
+- `executionOrder`: execution order (ascending, defaults to 0), intentionally decoupled from registration order (registration order drives plan/task order).
+- `detect(context)`: returns `boolean` — whether this provider handles the project.
+- `getAdapters(context)`: returns a list of `ToolAdapter`s (in priority order).
+- `run?(context, tasks, engine)`: optional, provider-owned setup and execution lifecycle (the JavaScript provider implements it to install dependencies then run tasks).
 
-## Phát hiện và cung cấp capability
+## Detection and capability provision
 
-Provider phát hiện dự án qua các cờ đã được tính trước trong `ProjectContext` (không 재-probe filesystem nhiều lần):
+Providers detect projects via precomputed flags in `ProjectContext` (they do not re-probe the filesystem repeatedly):
 
 - JavaScript: `context.javascript.env.hasPackageJson` / `hasSource`.
 - Python: `context.python.hasProject` / `hasSource`.
 - Rust: `context.rust.hasProject` / `hasSource`.
 
-Mỗi capability là một trong: `lint`, `format`, `typecheck`, `assist`, `autofix`, `dependency`.
+Each capability is one of: `lint`, `format`, `typecheck`, `assist`, `autofix`, `dependency`.
 
-Trạng thái capability (`LanguageCapabilities`) được tính độc lập theo mỗi phép toán:
+Capability status (`LanguageCapabilities`) is computed independently per operation:
 
-- `dependency`: duy trì dependencies.
-- `format`: định dạng mã.
-- `lint`: kiểm tra mã.
+- `dependency`: maintain dependencies.
+- `format`: format code.
+- `lint`: lint code.
 
-Một dự án hoàn chỉnh **không** ngụ ý mọi capability đã bật; một thư mục chỉ có source **không** ngụ ý mọi capability đã tắt. Việc gating dựa trên bằng chứng thực tế từ adapters.
+A complete project does **not** imply every capability is enabled; a source-only directory does **not** imply every capability is disabled. Gating is based on real evidence from adapters.
 
-## Provider và adapter trong planner
+## Providers and adapters in the planner
 
-Planner duyệt các provider theo thứ tự đăng ký. Mỗi provider đã detected thì gọi `getAdapters()`; mỗi adapter đã detected và eligible thì đưa vào `processCandidateTools`. Các adapter không eligible (detected nhưng không thể chạy, ví dụ thiếu executable) được ghi vào `skippedTools` và **không** được tuyên bố coverage capability — coverage chỉ lấy từ task thực sự được sinh ra.
+The planner iterates providers in registration order. Each detected provider calls `getAdapters()`; each detected and eligible adapter is passed to `processCandidateTools`. Adapters that are detected but not eligible (e.g. missing executable) are recorded in `skippedTools` and **do not** claim capability coverage — coverage derives only from actually-emitted tasks.
 
-Vite+ là default fallback cho format/lint JavaScript/TypeScript khi không có toolchain rõ ràng và dự án có `package.json` workspace (để npx resolve workspace không bị lỗi).
+Vite+ is the default fallback for JavaScript/TypeScript format/lint when no explicit toolchain is detected and the project has a `package.json` workspace (so npx workspace resolution does not fail).
 
-Xem thêm: [docs/autofix-planner.md](docs/autofix-planner.md).
+See `docs/autofix-planner.md` for details.
