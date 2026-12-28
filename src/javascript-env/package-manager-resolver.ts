@@ -1,4 +1,4 @@
-import { validRange as validSemverRange } from "semver";
+import { valid as validSemver, validRange as validSemverRange } from "semver";
 
 const KNOWN_DIST_TAGS = new Set([
   "latest",
@@ -13,12 +13,22 @@ const KNOWN_DIST_TAGS = new Set([
 function isValidVersionSuffix(version: string): boolean {
   if (!version) return false;
   if (KNOWN_DIST_TAGS.has(version.toLowerCase())) return true;
+  return validSemver(version) !== null;
+}
+
+function isValidVersionRange(version: string): boolean {
+  if (!version) return false;
+  if (KNOWN_DIST_TAGS.has(version.toLowerCase())) return true;
   return validSemverRange(version) !== null;
 }
 
 import type { JsPackageManagerInfo, JsPackageManifest, JsProjectEnvironment } from "./types";
 
-function parsePackageManagerName(value: string, source: string): JsPackageManagerInfo {
+function parsePackageManagerName(
+  value: string,
+  source: string,
+  allowRange = false,
+): JsPackageManagerInfo {
   const trimmed = value.trim();
   if (!trimmed) {
     throw new Error(`Invalid package manager in ${source}: expected npm, pnpm, or bun.`);
@@ -33,10 +43,12 @@ function parsePackageManagerName(value: string, source: string): JsPackageManage
   let version: string | undefined;
   if (atIdx !== -1) {
     version = trimmed.slice(atIdx + 1).trim();
-    if (!version || !isValidVersionSuffix(version)) {
-      throw new Error(
-        `Unsupported package manager '${value}' in ${source}. Version suffix must be a valid semver version, range, or dist-tag.`,
-      );
+    const isValid = allowRange ? isValidVersionRange : isValidVersionSuffix;
+    if (!version || !isValid(version)) {
+      const requirement = allowRange
+        ? "Version suffix must be a valid semver version, range, or dist-tag."
+        : "Version suffix must be a valid semver version or dist-tag; ranges are not allowed in packageManager.";
+      throw new Error(`Unsupported package manager '${value}' in ${source}. ${requirement}`);
     }
   }
   return version === undefined ? { name } : { name, version };
@@ -44,13 +56,13 @@ function parsePackageManagerName(value: string, source: string): JsPackageManage
 
 function parseDevEnginePmItem(pm: unknown): JsPackageManagerInfo {
   if (typeof pm === "string") {
-    return parsePackageManagerName(pm, "devEngines.packageManager");
+    return parsePackageManagerName(pm, "devEngines.packageManager", true);
   }
   if (typeof pm === "object" && pm !== null) {
     const obj = pm as Record<string, unknown>;
     if (typeof obj.name === "string" || typeof obj.name === "number") {
       const name = String(obj.name);
-      const parsed = parsePackageManagerName(name, "devEngines.packageManager");
+      const parsed = parsePackageManagerName(name, "devEngines.packageManager", true);
       // Preserve the version constraint from the object form (e.g. {name: "pnpm", version: "^9.0.0"}).
       if (obj.version !== undefined) {
         if (typeof obj.version !== "string") {
@@ -59,7 +71,7 @@ function parseDevEnginePmItem(pm: unknown): JsPackageManagerInfo {
           );
         }
         const version = obj.version.trim();
-        if (!version || !isValidVersionSuffix(version)) {
+        if (!version || !isValidVersionRange(version)) {
           throw new Error(
             `Unsupported package manager version '${version}' in devEngines.packageManager. Version suffix must be a valid semver version, range, or dist-tag.`,
           );

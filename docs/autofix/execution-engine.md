@@ -4,7 +4,7 @@ Command execution, error handling, and process lifecycle in `src/autofix/engine.
 
 ## Task execution
 
-`ExecutionEngine.executeTasks()` runs tasks sequentially with a **continue-on-error** policy for ordinary failures: a failing task records an error but does not stop the remaining tasks. All errors are collected (in order) and reported together via `core.setFailed` after every provider has run, so one language's failure never suppresses another language's diagnostics.
+`ExecutionEngine.executeTasks()` runs tasks sequentially with a **continue-on-error** policy for ordinary failures: a failing task records an error but does not stop the remaining tasks. All errors are collected (in order) and reported together via `core.setFailed` after every provider has run, so any language's failure never suppresses another language's diagnostics.
 
 ## Process lifecycle
 

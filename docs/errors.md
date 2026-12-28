@@ -19,7 +19,7 @@ Each bundled entrypoint wraps its work in a top-level boundary:
 - `dist/environment-resolver.mjs` — catches unparseable manifests and package-manager conflicts.
 - `dist/pages/site-variables.mjs` — warns (does not fail) on missing or inconsistent `GITHUB_REPOSITORY` / `GITHUB_REPOSITORY_OWNER`.
 - `dist/pages/build-command.mjs` — catches non-zero build exit codes and output-directory validation errors.
-- `dist/autofix.mjs` — runs JavaScript and Python independently and aggregates their errors before failing the step.
+- `dist/autofix.mjs` — runs JavaScript, Python, and Rust independently and aggregates their errors before failing the step.
 
 ## Build failure log
 
@@ -28,11 +28,11 @@ Each bundled entrypoint wraps its work in a top-level boundary:
 - `Build command execution failed with exit code <n>.`
 - `Build output validation failed: <reason>` (e.g. `Configured build output directory 'dist' does not exist.`)
 
-`.github/workflows/test-actions.yml` asserts both the exit code and the exact log contents for negative scenarios.
+`The Pages E2E suite (`tests/e2e/pages/pages-e2e.test.ts`) asserts both the exit code and the exact log contents for negative scenarios.
 
 ## Autofix execution failures
 
-`ExecutionEngine.executeTasks()` (`src/autofix/engine.ts`) runs tasks sequentially and applies a **continue-on-error** policy for ordinary failures: a failing task records an error but does not stop the remaining tasks. All task errors are aggregated (in order) and reported together via `core.setFailed` after every provider has run, so one language's failure never suppresses another's diagnostics.
+`ExecutionEngine.executeTasks()` (`src/autofix/engine.ts`) runs tasks sequentially and applies a **continue-on-error** policy for ordinary failures: a failing task records an error but does not stop the remaining tasks. All task errors are aggregated (in order) and reported together via `core.setFailed` after every provider has run, so any language's failure never suppresses another's diagnostics.
 
 ### Non-zero exit formatting
 
@@ -91,7 +91,7 @@ Process termination uses Node's `child_process.spawn` with an `AbortSignal` (the
 ## Invariants
 
 - **No silent failures** — any unhandled error terminates the step non-zero.
-- **Aggregated diagnostics** — in `autofix`, one language's failure does not suppress the other; all errors are logged before `setFailed`.
+- **Aggregated diagnostics** — in `autofix`, any language's failure does not suppress another; all errors are logged before `setFailed`.
 - **Continue-on-error within a provider** — an ordinary failing task does not abort the remaining tasks; every failure is reported with its task id and command.
 - **Explicit cancellation stops the run** — cancellation terminates the active process and prevents subsequent tasks and providers from starting, regardless of continue-on-error.
 - **Deterministic aggregation** — errors are collected in task order; timeout and cancellation are distinct, typed outcomes that are never reported as success.

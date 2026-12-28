@@ -85,7 +85,7 @@ Every documented public behavior change must have test coverage. Do not restore 
 Consumer projects are generated dynamically — there are no static fixture directories.
 
 - `tests/support/consumer-project.ts` — single source of truth for templates, manifests, lockfiles, CLI parsing, directory checks, and overwrite protection.
-- `tests/support/scenario.ts` — shared scenario factory wrapper around `consumer-project.ts`. All test layers must use this factory; no duplicated fixture logic.
+- `tests/support/scenario.ts` — shared scenario factory wrapper around `consumer-project.ts`. Used by the integration and E2E layers for consumer project fixtures; unit, contract, and security tests may create isolated temporary directories or fixtures directly when a consumer project is not needed.
 
 Factory dimensions (options): `action` (`pages`/`autofix`), `runtime` (`node`/`bun`), `pm`/`packageManager` (`npm`/`pnpm`/`bun`/version string), `toolchain` (`vite-plus`/`none`), `type` (`basic`, `minimal`, `vite`, `vite-plus`, `consumer-integration`, `python-uv`, `python-pip`, `python-conflicting`, `python-none`, `mixed`, `mixed-bun`), `hasPythonSource`, `pythonPm`, `pythonVersion`, `ruffVersion`, `markerContent`. Generation refuses to run without an explicit target; `--allow-non-empty` permits a non-empty dir without collisions, `--overwrite` permits overwriting colliding files.
 

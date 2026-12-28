@@ -33,5 +33,5 @@ Entry point for the `area44/workflows` repository documentation. This repository
 1. Start with [`architecture.md`](architecture.md) to understand component boundaries and execution flows.
 2. Read [`guidelines.md`](guidelines.md) before making any code changes.
 3. Read [`testing.md`](testing.md) before adding or modifying tests.
-4. Consult the relevant subsystem document (`docs/autofix/` or `docs/pages/`) for implementation details.
+4. Consult the relevant subsystem document (`docs/autofix/index.md` or `docs/pages.md`) for implementation details.
 5. Check [`ci.md`](ci.md) to understand how CI validates changes.

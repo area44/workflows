@@ -7,7 +7,7 @@ Format and fix JavaScript/TypeScript, Python, and Rust code. Reference: `area44/
 1. **Resolve** — `src/environment-resolver.ts` detects JavaScript, Python, and Rust domains independently. Emits `No JavaScript, Python, or Rust environment detected.` and succeeds when none is present.
 2. **Provision** — sets up uv/Python/ruff for Python and node/bun/pnpm for JavaScript via official setup actions, based on what was detected.
 3. **Plan** — `src/autofix/planner/index.ts` generates, validates, and deduplicates `ExecutionTask`s from language providers.
-4. **Execute** — `src/autofix/engine.ts` executes tasks sequentially with continue-on-error, aggregating diagnostics and failing the step if any task fails.
+4. **Execute** — `src/autofix/engine.ts` executes tasks sequentially with continue-on-error, aggregating diagnostics and failing the step if any task fails. Commands that run are logged as `Executing: <command>` with quoted arguments.
 
 ## Entry points
 
@@ -34,16 +34,10 @@ Format and fix JavaScript/TypeScript, Python, and Rust code. Reference: `area44/
 | [`planner.md`](planner.md)                              | Task generation, normalization, semantic identity, deduplication, conflict handling, ownership and attribution                                       |
 | [`execution-engine.md`](execution-engine.md)            | Task lifecycle, execution, working directory, environment, timeouts, failure propagation, results                                                    |
 
-## Behavior
-
-1. **Resolve** — detects JavaScript, Python, and Rust domains independently (a repo may have one, several, or none). Emits `No JavaScript, Python, or Rust environment detected.` and succeeds when none is present.
-2. **Provision** — sets up uv/Python/ruff for Python and node/bun/pnpm for JavaScript via official setup actions, based on what was detected.
-3. **Execute** — plans and executes fix tasks per detected language, aggregates diagnostics, and fails the step if any task fails. Commands that run are logged as `Executing: <command>` with quoted arguments.
-
 ## JavaScript / TypeScript
 
 - Installs project dependencies only when a planned task requires them and a valid `package.json` exists. Projects with no planned tasks, or whose tools resolve from `PATH`, npx, or a project binary, do not run an install. An invalid `package.json` fails closed without installing.
-- Selects write-capable scripts from `package.json` (`fix`, `format`, `lint`, `fmt`, `check`) in priority order. `check` scripts are never selected.
+- Selects verified write-capable scripts from `package.json` in priority order: fix candidates `fix` then `check:fix`; format candidates `format:write`, `format:fix`, `format`, `fmt`; lint candidates `lint:fix`, `lint:write`. Read-only `check`, `check:format`, and `check:lint` scripts are never selected for autofix.
 - Vite+ is the default fallback for format/lint when no explicit toolchain is detected and the project has a `package.json` workspace.
 
 ## Python

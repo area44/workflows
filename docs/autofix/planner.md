@@ -26,7 +26,7 @@ Any difference in the included fields for the same `id@cwd` is a genuine **confl
 
 ### `providerId`
 
-`providerId` is assigned by the planner during task creation (in `scope-resolver.ts`) and identifies which language provider owns the task. The orchestrator uses `providerId` to group tasks and route them to the correct provider for execution. Two tasks with the same `id@cwd` but different `providerId` are treated as distinct — dropping one would mean the owning provider never receives its task.
+`providerId` is assigned by the planner during task creation (in `scope-resolver.ts`) and identifies which language provider owns the task. The orchestrator uses `providerId` to group tasks and route them to the correct provider for execution. Two tasks with the same `id@cwd` but different `providerId` are a **conflict**: the planner throws and fails closed rather than keeping both as independent tasks.
 
 ### `toolName`
 

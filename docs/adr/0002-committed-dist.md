@@ -7,13 +7,13 @@
 
 Composite actions invoke Node entrypoints. Options for producing `dist/`:
 
-1. **Commit `dist/`** (current): `npm run build` (`vp pack`) bundles `src/` → `dist/`; commit both; CI verifies with `check-dist`
+1. **Commit `dist/`** (current): `npm run build` (`vp pack`) bundles `src/` → `dist/`; commit both; CI verifies with the `Verify dist consistency` step in the `ci` job
 2. **Generate in CI**: Build `dist/` during action execution (e.g., `postinstall` or action step)
 3. **Publish to npm**: Build and publish `@area44/workflows` package; actions fetch from registry
 
 ## Decision
 
-**Commit `dist/`** to the repository. `npm run build` is a mandatory step after any `src/` change. CI fails (`check-dist` job) if `dist/` diverges from `src/`.
+**Commit `dist/`** to the repository. `npm run build` is a mandatory step after any `src/` change. CI fails (the `Verify dist consistency` step in the `ci` job) if `dist/` diverges from `src/`.
 
 ## Consequences
 
@@ -35,12 +35,12 @@ Composite actions invoke Node entrypoints. Options for producing `dist/`:
 
 - **Developer friction**: Must remember `npm run build` + commit `dist/` after every `src/` change
 - **Repo size**: `dist/` adds ~200KB of bundled JS (acceptable for this scale)
-- **Merge conflicts**: `dist/` changes can conflict in PRs (mitigated: `check-dist` fails PRs that forget to rebuild)
+- **Merge conflicts**: `dist/` changes can conflict in PRs (mitigated: the `Verify dist consistency` step fails PRs that forget to rebuild)
 
 ### Neutral
 
 - **`vp pack`**: Uses Vite+ bundler (same toolchain as consumer projects); outputs ESM `.mjs` files
-- **`check-dist`**: Runs `npm run build` then `git status --porcelain dist/` — fails if non-empty
+- **Verify dist consistency** (step in the `ci` job): Runs `npm run build` then `git status --porcelain dist/` — fails if non-empty
 
 ## Alternatives Rejected
 

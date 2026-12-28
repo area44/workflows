@@ -6,15 +6,15 @@ This document is distinct from [`docs/testing.md`](./testing.md), which explains
 
 ## Existing workflows
 
-| Workflow                                  | Trigger                                            | What it runs                                                                             |
-| ----------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `.github/workflows/ci.yml`                | push/PR to `main`                                  | lint, format check, build dist, verify dist consistency                                  |
-| `.github/workflows/contract-tests.yml`    | push/PR to `main`                                  | `npm run test:contract`                                                                  |
-| `.github/workflows/unit-tests.yml`        | push/PR to `main`                                  | `npm run test:unit`                                                                      |
-| `.github/workflows/integration-tests.yml` | push/PR to `main`                                  | build dist, `npm run test:integration`                                                   |
-| `.github/workflows/action-e2e.yml`        | push/PR to `main`                                  | build dist, test Pages + Autofix composite actions via `dist/`                           |
-| `.github/workflows/security-tests.yml`    | push/PR to `main`                                  | build dist, `npm run test:security`                                                      |
-| `.github/workflows/release.yml`           | `workflow_run` after CI succeeds on push to `main` | runs changesets only (build and dist consistency already verified in CI, no test re-run) |
+| Workflow                                  | Trigger                                            | What it runs                                                                                    |
+| ----------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `.github/workflows/ci.yml`                | push/PR to `main`                                  | lint, format check, build dist, verify dist consistency, all 5 test layers (`npm run test:all`) |
+| `.github/workflows/contract-tests.yml`    | push/PR to `main`                                  | `npm run test:contract`                                                                         |
+| `.github/workflows/unit-tests.yml`        | push/PR to `main`                                  | `npm run test:unit`                                                                             |
+| `.github/workflows/integration-tests.yml` | push/PR to `main`                                  | build dist, `npm run test:integration`                                                          |
+| `.github/workflows/action-e2e.yml`        | push/PR to `main`                                  | build dist, test Pages + Autofix composite actions via `dist/`                                  |
+| `.github/workflows/security-tests.yml`    | push/PR to `main`                                  | build dist, `npm run test:security`                                                             |
+| `.github/workflows/release.yml`           | `workflow_run` after CI succeeds on push to `main` | runs changesets only (build and dist consistency already verified in CI, no test re-run)        |
 
 All workflows use pinned action versions, run on push to `main` and pull requests, and fail closed.
 
@@ -34,6 +34,8 @@ The `ci` job in `.github/workflows/ci.yml` is the primary quality gate. It execu
 10. **Test** (`npm run test:all`) — all 5 test layers
 
 This is a single `ci` job with sequential steps, not separate CI jobs. The "Verify dist consistency" step is inside the `ci` job, not a standalone CI job.
+
+The dedicated layer workflows (`contract-tests.yml`, `unit-tests.yml`, `integration-tests.yml`, `action-e2e.yml`, `security-tests.yml`) run individual test layers on the same push/PR events, alongside the combined `ci` job. As a result, some layers execute more than once per event — once in the combined `ci` job and again in their dedicated workflow. The combined job is the aggregate gate; the dedicated workflows provide per-layer visibility and isolation. `action-e2e.yml` builds `dist/` and invokes the real composite actions, while `ci.yml` also builds and runs `npm run test:all`.
 
 ## Quality gates
 

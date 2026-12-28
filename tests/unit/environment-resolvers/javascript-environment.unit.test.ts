@@ -482,6 +482,17 @@ describe("javascript-env", () => {
       expect(pm).toEqual({ name: "pnpm", version: "9.5.0", source: "packageManager" });
     });
 
+    it("should reject semver ranges in the packageManager field", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ packageManager: "pnpm@^9.0.0" }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      expect(() => resolveJsPackageManager(project)).toThrow(
+        /ranges are not allowed in packageManager/,
+      );
+    });
+
     it("should resolve packageManager from devEngines if packageManager field is missing", () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
@@ -553,6 +564,16 @@ describe("javascript-env", () => {
       expect(() => resolveJsPackageManager(project)).toThrow(
         /Unsupported package manager version 'not-a-version'/,
       );
+    });
+
+    it("should allow semver ranges in devEngines.packageManager string form", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ devEngines: { packageManager: "pnpm@^9.0.0" } }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "pnpm", version: "^9.0.0", source: "devEngines" });
     });
 
     it("should fail closed when devEngines.packageManager contains an unsupported manager", () => {
