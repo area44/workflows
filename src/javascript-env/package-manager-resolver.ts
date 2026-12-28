@@ -99,7 +99,7 @@ export function resolvePmFromPackageJson(
   }
 
   const pkg = project.packageJson;
-  if (pkg.packageManager !== undefined && pkg.packageManager !== null) {
+  if (pkg.packageManager !== undefined) {
     if (typeof pkg.packageManager !== "string") {
       throw new Error(
         `Unsupported package manager '${String(pkg.packageManager)}'. Supported package managers are npm, pnpm, and bun.`,
