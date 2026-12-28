@@ -18,8 +18,8 @@ Tests are organized into five layers around verified public behavioral contracts
 
 Consumer projects are generated dynamically — there are no static fixture directories.
 
-- `tests/helpers/consumer-project/generate-consumer-project.ts` — the single source of truth for templates, manifests, lockfiles, CLI parsing, directory checks, and overwrite protection.
-- `tests/helpers/scenario/index.ts` — shared scenario factory wrapper around `generate-consumer-project.ts`. All test layers must use this factory; no duplicated fixture logic.
+- `tests/support/consumer-project.ts` — the single source of truth for templates, manifests, lockfiles, CLI parsing, directory checks, and overwrite protection.
+- `tests/support/scenario.ts` — shared scenario factory wrapper around `consumer-project.ts`. All test layers must use this factory; no duplicated fixture logic.
 
 Factory dimensions (options): `action` (`pages`/`autofix`), `runtime` (`node`/`bun`), `pm`/`packageManager` (`npm`/`pnpm`/`bun`/version string), `toolchain` (`vite-plus`/`none`), `type` (`basic`, `minimal`, `vite`, `vite-plus`, `consumer-integration`, `python-uv`, `python-pip`, `python-conflicting`, `python-none`, `mixed`, `mixed-bun`), `hasPythonSource`, `pythonPm`, `pythonVersion`, `ruffVersion`, `markerContent`. Generation refuses to run without an explicit target; `--allow-non-empty` permits a non-empty dir without collisions, `--overwrite` permits overwriting colliding files.
 
@@ -53,6 +53,6 @@ All workflows use pinned action versions, run on push to `main` and pull request
 ## Adding a scenario
 
 1. Pass options to `createScenario(presets.X())` or `createConsumerProject(targetDir, options)`.
-2. If new templates/dimensions are needed, extend `tests/helpers/consumer-project/generate-consumer-project.ts`.
+2. If new templates/dimensions are needed, extend `tests/support/consumer-project.ts`.
 3. Add assertions in the appropriate test layer directory.
 4. Update CI workflows if new test infrastructure is added.

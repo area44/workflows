@@ -123,6 +123,14 @@ describe("Pages action structure and execution guards", () => {
     expect(buildSiteStep).toBeDefined();
     expect(buildSiteStep.run).toContain('node "$ACTION_PATH/../dist/pages/build-command.mjs"');
     expect(buildSiteStep.if).toContain("steps.resolve_environment.outcome == 'success'");
+
+    // Non-JavaScript projects without a build command must fail closed rather than
+    // silently skipping the build and succeeding without a deployment.
+    const requireBuildStep = steps.find((s: any) => s.id === "require_build_command");
+    expect(requireBuildStep).toBeDefined();
+    expect(requireBuildStep.if).toContain("javascript-detected == 'false'");
+    expect(requireBuildStep.if).toContain("inputs.build-command == ''");
+    expect(requireBuildStep.run).toContain("exit 1");
     expect(buildSiteStep.if).toContain("steps.install_dependencies.outcome == 'success'");
     expect(buildSiteStep.if).toContain("steps.setup_vp.outcome == 'success'");
 

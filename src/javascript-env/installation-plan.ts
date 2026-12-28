@@ -1,21 +1,57 @@
+import { valid as validSemver } from "semver";
+
 import type { SupportedPackageManager } from "./types";
 
-export function sanitizePackageManager(pm: string): string {
-  const clean = pm.trim().toLowerCase();
-  if (/^[a-z0-9_.-]+$/.test(clean)) {
-    return clean;
-  }
-  return "npm";
+import { isSupportedPackageManager } from "./runtime-resolver";
+
+const KNOWN_DIST_TAGS = new Set([
+  "latest",
+  "next",
+  "beta",
+  "alpha",
+  "canary",
+  "rc",
+  "experimental",
+]);
+
+function isValidVersionSuffix(version: string): boolean {
+  if (!version) return false;
+  if (KNOWN_DIST_TAGS.has(version.toLowerCase())) return true;
+  return validSemver(version) !== null;
 }
 
-export function resolveSupportedPackageManager(pm: string): SupportedPackageManager {
-  const clean = sanitizePackageManager(pm);
-  if (clean === "npm" || clean === "pnpm" || clean === "bun") {
-    return clean;
+/**
+ * Parses a package manager identifier and fails closed when it is not one of the supported
+ * managers. A leading `name@version` suffix (e.g. `pnpm@10.0.0`) is accepted; anything else
+ * that is not exactly npm/pnpm/bun is rejected rather than silently defaulting to npm.
+ */
+export function sanitizePackageManager(pm: string): "npm" | "pnpm" | "bun" {
+  const trimmed = pm.trim();
+  if (!trimmed) {
+    throw new Error(
+      "Unsupported package manager ''. Supported package managers are npm, pnpm, and bun.",
+    );
   }
-  throw new Error(
-    `Unsupported package manager '${pm}'. Supported package managers are npm, pnpm, and bun.`,
-  );
+  const atIdx = trimmed.indexOf("@");
+  const name = (atIdx === -1 ? trimmed : trimmed.slice(0, atIdx)).trim().toLowerCase();
+  if (!isSupportedPackageManager(name)) {
+    throw new Error(
+      `Unsupported package manager '${pm}'. Supported package managers are npm, pnpm, and bun.`,
+    );
+  }
+  if (atIdx !== -1) {
+    const version = trimmed.slice(atIdx + 1).trim();
+    if (!version || !isValidVersionSuffix(version)) {
+      throw new Error(
+        `Unsupported package manager '${pm}'. Version suffix must be a valid semver version or dist-tag.`,
+      );
+    }
+  }
+  return name;
+}
+
+export function resolveSupportedPackageManager(pm: string): "npm" | "pnpm" | "bun" {
+  return sanitizePackageManager(pm);
 }
 
 export function getJsInstallationPlan(pmInput: string | { name: string }): {
@@ -23,15 +59,7 @@ export function getJsInstallationPlan(pmInput: string | { name: string }): {
   command: string;
   args: string[];
 } {
-  const pmNameRaw = typeof pmInput === "string" ? sanitizePackageManager(pmInput) : pmInput.name;
-
-  if (pmNameRaw !== "npm" && pmNameRaw !== "pnpm" && pmNameRaw !== "bun") {
-    throw new Error(
-      `Unsupported package manager '${pmNameRaw}'. Supported package managers are npm, pnpm, and bun.`,
-    );
-  }
-
-  const pmName: SupportedPackageManager = pmNameRaw;
+  const pmName = sanitizePackageManager(typeof pmInput === "string" ? pmInput : pmInput.name);
 
   switch (pmName) {
     case "npm": {

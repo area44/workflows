@@ -35,8 +35,34 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install uv
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Install Ruff
+        run: |
+          "$HOME/.local/bin/uv" tool install ruff==0.17.2
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
       - name: Build project
         run: npm run build
+
+      - name: Run quality gates
+        run: npm run verify
+
+      - name: Verify dist consistency
+        shell: bash
+        run: |
+          if [ -n "$(git status --porcelain --untracked-files=all -- dist/)" ]; then
+            echo "dist/ is out of sync with src/ (untracked or modified files present):"
+            git status --short --untracked-files=all -- dist/
+            git diff -- dist/
+            exit 1
+          fi
 
       - name: Validate generated artifacts
         shell: bash

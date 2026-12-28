@@ -102,6 +102,14 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
       run: node "$ACTION_PATH/../dist/pages/site-variables.mjs"
 
+    - name: Require a build command for non-JavaScript projects
+      id: require_build_command
+      if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.javascript-detected == 'false' && inputs.build-command == '' }}
+      shell: bash
+      run: |
+        echo "::error::No build command available: the project is not a JavaScript/TypeScript project and no build-command input was provided. Provide build-command to build the site."
+        exit 1
+
     - name: Build site
       id: build_site
       if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && (steps.setup_vp.outcome == 'success' || steps.install_dependencies.outcome == 'success' || (steps.install_dependencies.outcome == 'skipped' && steps.setup_vp.outcome == 'skipped' && steps.resolve_environment.outputs.javascript-detected == 'false' && inputs.build-command != '')) }}

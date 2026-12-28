@@ -3,7 +3,7 @@ import { createScenario, cleanupScenarios, presets } from "@tests/support/scenar
  * Integration tests for Python consumer projects.
  *
  * Generates real consumer projects via the shared scenario factory
- * (`tests/helpers/scenario`) and executes the real Python environment resolution
+ * (`tests/support/scenario`) and executes the real Python environment resolution
  * against them. Validates:
  * - Detected environment (package manager uv/pip)
  * - Install commands shape

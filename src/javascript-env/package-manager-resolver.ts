@@ -1,43 +1,87 @@
 import * as core from "@actions/core";
+import { valid as validSemver } from "semver";
+
+const KNOWN_DIST_TAGS = new Set([
+  "latest",
+  "next",
+  "beta",
+  "alpha",
+  "canary",
+  "rc",
+  "experimental",
+]);
+
+function isValidVersionSuffix(version: string): boolean {
+  if (!version) return false;
+  if (KNOWN_DIST_TAGS.has(version.toLowerCase())) return true;
+  return validSemver(version) !== null;
+}
 
 import type { JsPackageManagerInfo, JsPackageManifest, JsProjectEnvironment } from "./types";
 
-function parseDevEnginePmItem(pm: unknown): JsPackageManagerInfo | undefined {
-  if (typeof pm === "string") {
-    const trimmed = pm.trim();
-    if (!trimmed) return undefined;
-    const atIdx = trimmed.indexOf("@");
-    const rawName = atIdx !== -1 ? trimmed.slice(0, atIdx) : trimmed;
-    const name = rawName.trim().toLowerCase();
-    if (name === "npm" || name === "pnpm" || name === "bun") {
-      return { name };
-    }
-  } else if (typeof pm === "object" && pm !== null) {
-    const obj = pm as Record<string, unknown>;
-    if (typeof obj.name === "string" || typeof obj.name === "number") {
-      const nameStr = String(obj.name).trim().toLowerCase();
-      if (nameStr === "npm" || nameStr === "pnpm" || nameStr === "bun") {
-        return { name: nameStr };
-      }
+function parsePackageManagerName(value: string, source: string): "npm" | "pnpm" | "bun" {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`Invalid package manager in ${source}: expected npm, pnpm, or bun.`);
+  }
+  const atIdx = trimmed.indexOf("@");
+  const name = (atIdx === -1 ? trimmed : trimmed.slice(0, atIdx)).trim().toLowerCase();
+  if (name !== "npm" && name !== "pnpm" && name !== "bun") {
+    throw new Error(
+      `Unsupported package manager '${value}' in ${source}. Supported package managers are npm, pnpm, and bun.`,
+    );
+  }
+  if (atIdx !== -1) {
+    const version = trimmed.slice(atIdx + 1).trim();
+    if (!version || !isValidVersionSuffix(version)) {
+      throw new Error(
+        `Unsupported package manager '${value}' in ${source}. Version suffix must be a valid semver version or dist-tag.`,
+      );
     }
   }
-  return undefined;
+  return name;
+}
+
+function parseDevEnginePmItem(pm: unknown): JsPackageManagerInfo {
+  if (typeof pm === "string") {
+    return { name: parsePackageManagerName(pm, "devEngines.packageManager") };
+  }
+  if (typeof pm === "object" && pm !== null) {
+    const obj = pm as Record<string, unknown>;
+    if (typeof obj.name === "string" || typeof obj.name === "number") {
+      return {
+        name: parsePackageManagerName(String(obj.name), "devEngines.packageManager"),
+      };
+    }
+  }
+  throw new Error(
+    "Invalid devEngines.packageManager: expected npm, pnpm, or bun (or an object with a name property).",
+  );
 }
 
 function getDevEnginePackageManager(pkg: JsPackageManifest): JsPackageManagerInfo | undefined {
   if (!pkg.devEngines || typeof pkg.devEngines !== "object") return undefined;
   const devEngines = pkg.devEngines as Record<string, unknown>;
-  if (!devEngines.packageManager) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(devEngines, "packageManager")) {
+    return undefined;
+  }
+  if (devEngines.packageManager === null || devEngines.packageManager === undefined) {
+    throw new Error(
+      "Invalid devEngines.packageManager: expected npm, pnpm, or bun (or an object with a name property).",
+    );
+  }
   const pmList = Array.isArray(devEngines.packageManager)
     ? devEngines.packageManager
     : [devEngines.packageManager];
 
-  for (const pm of pmList) {
-    const parsed = parseDevEnginePmItem(pm);
-    if (parsed) return parsed;
+  if (pmList.length === 0) {
+    throw new Error("Invalid devEngines.packageManager: expected at least one entry.");
   }
 
-  return undefined;
+  // Validate every declared entry so an invalid explicit declaration fails closed
+  // instead of falling through to a lockfile or the npm default.
+  const parsed: JsPackageManagerInfo[] = pmList.map((pm) => parseDevEnginePmItem(pm));
+  return parsed[0];
 }
 
 export function resolvePmFromPackageJson(
@@ -55,8 +99,18 @@ export function resolvePmFromPackageJson(
   }
 
   const pkg = project.packageJson;
-  if (pkg.packageManager && typeof pkg.packageManager === "string") {
+  if (pkg.packageManager !== undefined) {
+    if (typeof pkg.packageManager !== "string") {
+      throw new Error(
+        `Unsupported package manager '${String(pkg.packageManager)}'. Supported package managers are npm, pnpm, and bun.`,
+      );
+    }
     const trimmed = pkg.packageManager.trim();
+    if (!trimmed) {
+      throw new Error(
+        `Unsupported package manager ''. Supported package managers are npm, pnpm, and bun.`,
+      );
+    }
     const atIdx = trimmed.indexOf("@");
     const rawName = (atIdx !== -1 ? trimmed.slice(0, atIdx) : trimmed).trim();
     const name = rawName.toLowerCase();
@@ -64,6 +118,14 @@ export function resolvePmFromPackageJson(
       throw new Error(
         `Unsupported package manager '${rawName}'. Supported package managers are npm, pnpm, and bun.`,
       );
+    }
+    if (atIdx !== -1) {
+      const version = trimmed.slice(atIdx + 1).trim();
+      if (!version || !isValidVersionSuffix(version)) {
+        throw new Error(
+          `Unsupported package manager '${pkg.packageManager}'. Version suffix must be a valid semver version or dist-tag.`,
+        );
+      }
     }
     return { name, source: "packageManager" };
   }

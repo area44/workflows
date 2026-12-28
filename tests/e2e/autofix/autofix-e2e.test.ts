@@ -39,6 +39,23 @@ function isToolAvailable(tool: string): boolean {
 /** Tool availability checked at module level so tests can use it.skipIf. */
 const hasUv = isToolAvailable("uv");
 const hasCargo = isToolAvailable("cargo");
+const hasRuff = isToolAvailable("ruff");
+
+// CI must provide the runtimes these E2E contracts exercise. Missing a runtime should
+// fail the job instead of silently skipping core E2E coverage.
+if (process.env.CI === "true") {
+  const missing = [
+    !hasUv ? "uv" : undefined,
+    !hasCargo ? "cargo" : undefined,
+    !hasRuff ? "ruff" : undefined,
+  ].filter((name): name is string => name !== undefined);
+  if (missing.length > 0) {
+    throw new Error(
+      `CI E2E requires the following runtimes on PATH: ${missing.join(", ")}. ` +
+        "Install them explicitly; do not silently skip these contracts.",
+    );
+  }
+}
 
 let createdDirs: string[] = [];
 

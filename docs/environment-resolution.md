@@ -12,7 +12,7 @@ These modules and their tests are the authoritative specification for exact beha
 
 ## Domains
 
-JavaScript/TypeScript and Python resolve independently. A repo may contain either, both, or neither. When neither is detected, resolution logs `No JavaScript or Python environment detected.` and succeeds.
+JavaScript/TypeScript, Python, and Rust resolve independently. A repo may contain any combination. When none is detected, resolution logs `No JavaScript, Python, or Rust environment detected.` and succeeds.
 
 ## Resolution Flow
 
@@ -22,14 +22,19 @@ JavaScript/TypeScript and Python resolve independently. A repo may contain eithe
 flowchart TD
     A[Repo files & config] --> B1[Resolve JS domain]
     A --> B2[Resolve Python domain]
+    A --> B3[Resolve Rust domain]
     B1 --> C1{Validate JS signals}
     B2 --> C2{Validate Python config}
+    B3 --> C3{Validate Rust config}
     C1 -- conflict --> FAIL[core.setFailed]
     C2 -- invalid --> FAIL
+    C3 -- invalid --> FAIL
     C1 -- ok --> D1[Resolved JS env]
     C2 -- ok --> D2[Resolved Python env]
+    C3 -- ok --> D3[Resolved Rust env]
     D1 --> E[Aggregate env]
     D2 --> E
+    D3 --> E
     E --> F{validateEnvironment}
     F -- violation --> FAIL
     F -- ok --> G[createSetupPlan]
@@ -167,16 +172,19 @@ The Autofix action (`src/autofix/index.ts`) resolves the project environment onc
 `run()` invocation and threads the resolved context through every downstream layer, so
 environment inspection does not repeat within a single action execution:
 
-1. **`buildProjectContext(cwd)`** — inspects the JavaScript project (`inspectJsProjectEnvironment`),
+1. **`buildProjectContexts(cwd)`** — inspects the JavaScript project (`inspectJsProjectEnvironment`),
    detects Python source (`hasPythonSource`), resolves the Python project context once
-   (`findPythonProjectContext`), and derives the Python project flag (`hasPythonProject`,
-   passed the precomputed `ctx` and `hasSource` so it does not re-walk or re-inspect).
+   (`findPythonProjectContext`), detects Rust/Cargo projects (`hasRustProject`), and derives
+   the Python and Rust project flags (`hasPythonProject`, `hasRustProject`), passed the
+   precomputed context so it does not re-walk or re-inspect.
 2. **Planner** (`src/autofix/planner/index.ts`) — builds `effectiveContext` from the supplied
-   context, carrying `python.hasSource` and `python.hasProject` forward. Provider and adapter
-   `detect()` calls read these precomputed flags instead of re-probing the filesystem.
-3. **Providers** — `JavaScriptLanguageProvider.detect` and `PythonLanguageProvider.detect` read
-   `context.javascript.env.hasPackageJson` / `context.python.hasProject`; `runPythonProvider`
-   passes the precomputed `ctx`/`hasSource`/`isProject` to `detectPythonPackageManager`, so
+   context, carrying `python.hasSource`, `python.hasProject`, and `rust.hasProject` forward.
+   Provider and adapter `detect()` calls read these precomputed flags instead of re-probing
+   the filesystem.
+3. **Providers** — `JavaScriptLanguageProvider.detect`, `PythonLanguageProvider.detect`, and
+   `RustLanguageProvider.detect` read `context.javascript.env.hasPackageJson` /
+   `context.python.hasProject` / `context.rust.hasProject`; `runPythonProvider` passes the
+   precomputed `ctx`/`hasSource`/`isProject` to `detectPythonPackageManager`, so
    `findPythonProjectContext` is not invoked a second time.
 4. **Vite+ state** (`src/autofix/adapters/javascript/tools.ts`, `src/autofix/planner/index.ts`) —
    Vite+ detection state (`resolveVitePlusState`, which includes the `vp` binary resolution) is
@@ -235,7 +243,7 @@ Within a single `run()`, each of the following is performed at most once:
 - `resolveVitePlusState(context)` / `resolveProjectBinary(context.cwd, "vp")` (Vite+ detection)
 - `resolveJsPackageManager(...)` (JavaScript package manager resolution)
 
-Package manager resolution runs once on the success path (in `buildProjectContext()`). If
+Package manager resolution runs once on the success path (in `buildProjectContexts()`). If
 `resolveJsPm()` throws there, the error is swallowed, `packageManager` is left `undefined`, and
 the JavaScript provider may attempt resolution again during execution to surface a proper error.
 The "at most once" claim therefore covers the normal success path; a failed initial resolution
@@ -243,5 +251,5 @@ can trigger one retry at execution time.
 
 This was verified by manually instrumenting the code paths: before the fix, Vite+ state was
 resolved multiple times per `run()` (once in detect, again in plan, again at execution), and the
-JavaScript package manager was resolved twice per `run()` (once in buildProjectContext, again in
+JavaScript package manager was resolved twice per `run()` (once in buildProjectContexts, again in
 installAndExecuteJsTasks). After the fix, each runs exactly once per `run()` on the success path.

@@ -122,6 +122,7 @@ export class ExecutionEngine {
         readPackageJson(task.provisioningCwd),
         pkgName,
         task.provisioningCwd,
+        task.cwd,
       );
       if (rootAllowed) {
         const rooted = resolveProjectLocalBinary(

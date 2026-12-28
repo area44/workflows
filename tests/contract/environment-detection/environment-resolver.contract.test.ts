@@ -932,7 +932,7 @@ describe("environment-resolver", () => {
       {
         action: "pages",
         runtime: "bun",
-        pm: "bun@1.4",
+        pm: "bun@1.4.0",
         type: "basic",
         expectedPm: { name: "bun" },
         expectedRuntime: "bun",
@@ -1135,7 +1135,7 @@ describe("environment-resolver", () => {
       createConsumerProject(fixturePath, {
         action: "pages",
         runtime: "bun",
-        pm: "bun@1.4",
+        pm: "bun@1.4.0",
         type: "basic",
       });
       process.chdir(fixturePath);

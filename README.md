@@ -4,10 +4,10 @@ Reusable **GitHub Actions composite actions** for the AREA44 ecosystem: static-s
 
 ## Actions
 
-| Action                         | Reference                       | Purpose                                           |
-| ------------------------------ | ------------------------------- | ------------------------------------------------- |
-| [pages](./pages/README.md)     | `area44/workflows/pages@main`   | Build a static site and upload the Pages artifact |
-| [autofix](./autofix/README.md) | `area44/workflows/autofix@main` | Format and fix JavaScript/TypeScript and Python   |
+| Action                         | Reference                       | Purpose                                                |
+| ------------------------------ | ------------------------------- | ------------------------------------------------------ |
+| [pages](./pages/README.md)     | `area44/workflows/pages@main`   | Build a static site and upload the Pages artifact      |
+| [autofix](./autofix/README.md) | `area44/workflows/autofix@main` | Format and fix JavaScript/TypeScript, Python, and Rust |
 
 Each action's `action.yml` is the source of truth for its public inputs and outputs. The per-action READMEs document purpose, behavior, and usage.
 
@@ -102,7 +102,7 @@ Tests are organized into five layers around verified public behavioral contracts
 | E2E         | `tests/e2e/{pages,autofix}`                                                                                     |
 | Security    | `tests/security/{manifests,commands,path-traversal,lockfiles,unverified-scripts,provider-isolation}`            |
 
-Shared scenario factory: `tests/helpers/scenario/index.ts` wraps `tests/helpers/consumer-project/generate-consumer-project.ts` as the single source of truth for consumer project generation.
+Shared scenario factory: `tests/support/scenario.ts` wraps `tests/support/consumer-project.ts` as the single source of truth for consumer project generation.
 
 ## Documentation
 
