@@ -44,9 +44,10 @@ Each action is a root directory with an `action.yml` (inputs, outputs, step guar
 | Verify all gates  | `npm run verify`            |
 | Action CI matrix  | `.github/workflows/`        |
 
-`quality-test` (lint, format, test) runs on every push to `main` and pull request via:
+`CI` runs on every push to `main` and pull request via:
 
 - `.github/workflows/ci.yml` — lint, format check, build dist, verify dist consistency
+- `.github/workflows/contract-tests.yml` — `npm run test:contract`
 - `.github/workflows/unit-tests.yml` — `npm run test:unit`
 - `.github/workflows/integration-tests.yml` — build dist, `npm run test:integration`
 - `.github/workflows/action-e2e.yml` — build dist, test Pages + Autofix composite actions

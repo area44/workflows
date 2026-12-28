@@ -5,7 +5,7 @@ Format and fix JavaScript/TypeScript, Python, and Rust code. Reference: `area44/
 ## Complete lifecycle
 
 1. **Resolve** — `src/environment-resolver.ts` detects JavaScript, Python, and Rust domains independently. Emits `No JavaScript, Python, or Rust environment detected.` and succeeds when none is present.
-2. **Provision** — sets up uv/Python/ruff for Python and node/bun/pnpm for JavaScript via official setup actions, based on what was detected.
+2. **Provision** — sets up uv/Python/ruff for Python, node/bun/pnpm for JavaScript, and the Rust toolchain (rustfmt, clippy) for Rust via official setup actions, based on what was detected.
 3. **Plan** — `src/autofix/planner/index.ts` generates, validates, and deduplicates `ExecutionTask`s from language providers.
 4. **Execute** — `src/autofix/engine.ts` executes tasks sequentially with continue-on-error, aggregating diagnostics and failing the step if any task fails. Commands that run are logged as `Executing: <command>` with quoted arguments.
 

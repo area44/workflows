@@ -121,7 +121,7 @@ Test runner: `node node_modules/vite-plus/bin/vp test <paths>` (PowerShell on th
 
 ## Test isolation and determinism
 
-- Each test creates its own temporary directory and restores `process.cwd()` and `process.env` in `afterEach`.
+- Tests that touch the filesystem, current working directory, or process environment must create their own isolated temporary directory and restore `process.cwd()` and `process.env` in `afterEach`. Pure logic tests that do not touch these resources need no such setup.
 - `createSetupPlan` is a pure function — no filesystem access, no side effects, deterministic output for identical input.
 - Environment resolution is resolved once per `run()` invocation; no global/module-level/adapter-instance cache is used.
 - Vite+ state and package-manager resolution are scoped to a single `run()` via the context they are stored on.

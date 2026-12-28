@@ -19,7 +19,7 @@ Each bundled entrypoint wraps its work in a top-level boundary:
 - `dist/environment-resolver.mjs` — catches unparseable manifests and package-manager conflicts.
 - `dist/pages/site-variables.mjs` — warns (does not fail) on missing or inconsistent `GITHUB_REPOSITORY` / `GITHUB_REPOSITORY_OWNER`.
 - `dist/pages/build-command.mjs` — catches non-zero build exit codes and output-directory validation errors.
-- `dist/autofix.mjs` — runs JavaScript, Python, and Rust independently and aggregates their errors before failing the step.
+- `dist/autofix.mjs` — runs JavaScript, Python, and Rust providers in execution order, independently, and aggregates their errors before failing the step. Ordinary task failures do not stop remaining tasks or providers; cancellation stops the run and prevents subsequent providers from starting.
 
 ## Build failure log
 
@@ -28,11 +28,11 @@ Each bundled entrypoint wraps its work in a top-level boundary:
 - `Build command execution failed with exit code <n>.`
 - `Build output validation failed: <reason>` (e.g. `Configured build output directory 'dist' does not exist.`)
 
-`The Pages E2E suite (`tests/e2e/pages/pages-e2e.test.ts`) asserts both the exit code and the exact log contents for negative scenarios.
+The Pages E2E suite (tests/e2e/pages/pages-e2e.test.ts) asserts both the exit code and the exact log contents for negative scenarios.
 
 ## Autofix execution failures
 
-`ExecutionEngine.executeTasks()` (`src/autofix/engine.ts`) runs tasks sequentially and applies a **continue-on-error** policy for ordinary failures: a failing task records an error but does not stop the remaining tasks. All task errors are aggregated (in order) and reported together via `core.setFailed` after every provider has run, so any language's failure never suppresses another's diagnostics.
+`ExecutionEngine.executeTasks()` (`src/autofix/engine.ts`) runs tasks sequentially and applies a **continue-on-error** policy for ordinary failures: a failing task records an error but does not stop the remaining tasks. All task errors are aggregated (in order) and reported together via `core.setFailed` after every provider has run, so any language's failure never suppresses another's diagnostics. Ordinary task failures do not stop remaining tasks or providers; cancellation stops the run and prevents subsequent providers from starting.
 
 ### Non-zero exit formatting
 
