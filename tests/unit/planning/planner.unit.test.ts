@@ -440,17 +440,13 @@ describe("Planner capability coverage", () => {
   it("deduplicates identical tasks with equivalent env maps despite key order", async () => {
     const registry = new AutofixRegistry();
     registry.registerProvider(
-      provider("js-a", [
+      provider("js", [
         adapter(
           "a",
           "Adapter A",
           ["format"],
           [task("dup", "format", undefined, { env: { B: "2", A: "1" } })],
         ),
-      ]),
-    );
-    registry.registerProvider(
-      provider("js-b", [
         adapter(
           "b",
           "Adapter B",
@@ -468,12 +464,59 @@ describe("Planner capability coverage", () => {
   it("does not treat env key order as a conflict when values match", async () => {
     const registry = new AutofixRegistry();
     registry.registerProvider(
-      provider("js-a", [
+      provider("js", [
         adapter(
           "a",
           "Adapter A",
           ["format"],
           [task("dup", "format", undefined, { env: { A: "1", B: "2" } })],
+        ),
+        adapter(
+          "b",
+          "Adapter B",
+          ["format"],
+          [task("dup", "format", undefined, { env: { B: "2", A: "1" } })],
+        ),
+      ]),
+    );
+
+    const result = await plan(registry, baseContext());
+
+    expect(result.tasks.map((t) => t.id)).toEqual(["dup"]);
+    expect(result.tasks.length).toBe(1);
+  });
+
+  it("fails closed when two tasks share id@cwd but differ in providerId", async () => {
+    const registry = new AutofixRegistry();
+    registry.registerProvider(
+      provider("js-a", [adapter("a", "Adapter A", ["format", "lint"], [task("dup", "format")])]),
+    );
+    registry.registerProvider(
+      provider("js-b", [
+        adapter(
+          "b",
+          "Adapter B",
+          ["format", "lint"],
+          [task("dup", "format", undefined, { providerId: "js-b" })],
+        ),
+      ]),
+    );
+
+    await expect(plan(registry, baseContext())).rejects.toThrow(/Conflicting autofix tasks/);
+  });
+
+  it("fails closed when two tasks share id@cwd but differ in formatFailure reference", async () => {
+    const formatFailureA = (_displayCmd: string, _exitCode: number) => "A failed";
+    const formatFailureB = (_displayCmd: string, _exitCode: number) => "B failed";
+
+    const registry = new AutofixRegistry();
+    registry.registerProvider(
+      provider("js-a", [
+        adapter(
+          "a",
+          "Adapter A",
+          ["format", "lint"],
+          [task("dup", "format", undefined, { formatFailure: formatFailureA })],
         ),
       ]),
     );
@@ -482,8 +525,32 @@ describe("Planner capability coverage", () => {
         adapter(
           "b",
           "Adapter B",
-          ["format"],
-          [task("dup", "format", undefined, { env: { B: "2", A: "1" } })],
+          ["format", "lint"],
+          [task("dup", "format", undefined, { formatFailure: formatFailureB })],
+        ),
+      ]),
+    );
+
+    await expect(plan(registry, baseContext())).rejects.toThrow(/Conflicting autofix tasks/);
+  });
+
+  it("deduplicates tasks that share the same formatFailure reference", async () => {
+    const sharedFormatFailure = (_displayCmd: string, _exitCode: number) => "shared failed";
+
+    const registry = new AutofixRegistry();
+    registry.registerProvider(
+      provider("js", [
+        adapter(
+          "a",
+          "Adapter A",
+          ["format", "lint"],
+          [task("dup", "format", undefined, { formatFailure: sharedFormatFailure })],
+        ),
+        adapter(
+          "b",
+          "Adapter B",
+          ["format", "lint"],
+          [task("dup", "format", undefined, { formatFailure: sharedFormatFailure })],
         ),
       ]),
     );

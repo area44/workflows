@@ -39,7 +39,7 @@ function serializeEnv(env: ExecutionTask["env"]): string {
  * Canonical semantic key for a task. Two tasks are considered duplicates (and one is
  * dropped) only when every field that affects execution behavior is identical:
  *
- * - `id`, `cwd`, `toolId` — task identity and owning tool
+ * - `id`, `cwd`, `toolId`, `providerId` — task identity, owning tool, and owning provider
  * - `executable`, `args`, `capability`, `capabilities` — what runs and what it provides
  * - `env` — environment variables passed to the process
  * - `provisioningCwd` — directory used to resolve the executable
@@ -48,12 +48,9 @@ function serializeEnv(env: ExecutionTask["env"]): string {
  * - `timeoutMs` — per-task timeout
  *
  * Fields intentionally excluded:
- * - `formatFailure` — a function callback; function identity cannot be compared
- *   reliably in JavaScript. Two tasks with different formatFailure functions are
- *   treated as duplicates if all other fields match, since formatFailure only affects
- *   error message formatting, not execution behavior.
- * - `providerId` — attribution assigned by the planner for routing, not part of
- *   the task's semantic identity.
+ * - `formatFailure` — compared by reference identity (`===`) separately because it is a
+ *   function callback and cannot be serialized. Two tasks with different `formatFailure`
+ *   references are a genuine conflict, not duplicates.
  * - `description`, `toolName` — human-readable only, do not affect execution.
  *
  * Any difference in the included fields for the same id@cwd is a genuine conflict
@@ -64,6 +61,7 @@ function taskSemanticKey(task: ExecutionTask): string {
     id: task.id,
     cwd: task.cwd,
     toolId: task.toolId,
+    providerId: task.providerId,
     executable: task.executable,
     args: task.args,
     capability: task.capability,
@@ -78,22 +76,26 @@ function taskSemanticKey(task: ExecutionTask): string {
 
 function deduplicateTasks(tasks: ExecutionTask[]): ExecutionTask[] {
   const deduplicatedTasks: ExecutionTask[] = [];
-  const seenByIdentity = new Map<string, string>();
+  const seenByIdentity = new Map<
+    string,
+    { semantic: string; formatFailure: ExecutionTask["formatFailure"] | undefined }
+  >();
   for (const task of tasks) {
     const identity = taskIdentityKey(task);
     const semantic = taskSemanticKey(task);
     const previous = seenByIdentity.get(identity);
     if (previous === undefined) {
-      seenByIdentity.set(identity, semantic);
+      seenByIdentity.set(identity, { semantic, formatFailure: task.formatFailure });
       deduplicatedTasks.push(task);
       continue;
     }
-    if (previous !== semantic) {
+    if (previous.semantic !== semantic || previous.formatFailure !== task.formatFailure) {
       throw new Error(
         `Conflicting autofix tasks with identity "${identity}": tasks share the same id and cwd but differ in execution-relevant fields. ` +
-          `Previous semantics: ${previous}. Current semantics: ${semantic}. ` +
-          `Task deduplication requires tasks to be semantically identical (same id, cwd, toolId, executable, args, capability, capabilities, env, provisioningCwd, resolution, requiredPackage, and timeoutMs). ` +
-          `formatFailure is excluded from comparison because function identity cannot be compared reliably; providerId, description, and toolName are attribution fields and do not affect execution. ` +
+          `Previous semantics: ${previous.semantic}. Current semantics: ${semantic}. ` +
+          `Task deduplication requires tasks to be semantically identical (same id, cwd, toolId, providerId, executable, args, capability, capabilities, env, provisioningCwd, resolution, requiredPackage, and timeoutMs). ` +
+          `formatFailure is compared by reference identity; a different formatFailure callback is a conflict, not a duplicate. ` +
+          `description and toolName are attribution fields and do not affect execution. ` +
           `Resolve the conflict before planning; tasks are never silently dropped.`,
       );
     }

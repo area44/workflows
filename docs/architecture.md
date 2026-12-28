@@ -12,12 +12,12 @@ Environment Resolver → Language Providers → Planner → Generic Execution En
 
 Each layer has distinct responsibility and communicates through structured data (not shared side effects).
 
-| Layer                        | Responsibility                                                                                                                                                   | Input                                                                            | Output                                                                  |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| **Environment Resolver**     | Determines runtime, package manager (including version), toolchain, and provisioning setup for each ecosystem (JS/Python/Rust).                                  | Repo files (`package.json`, lockfiles, Python/Rust manifests, `toolchain` input) | `ResolvedEnvironment` + `SetupPlan` (written to GitHub Actions outputs) |
-| **Language Providers**       | Detect ecosystem/source and provide capabilities (dependency, format, lint, typecheck, assist, autofix). Each provider owns a domain (javascript, python, rust). | `ProjectContext` (built from the resolved environment)                           | List of `ToolAdapter`s, `detect()` result                               |
-| **Planner**                  | Creates, validates, and deduplicates `ExecutionTask`s from adapters. Handles task conflict (same `id@cwd` but different executable/args/capability ⇒ throw).     | `ProjectContext` + registry providers/adapters                                   | `PlannedExecution` (tasks, selectedTools, skippedTools)                 |
-| **Generic Execution Engine** | Executes tasks sequentially, handles errors (continue-on-error), process lifecycle, timeout, cancellation.                                                       | `ExecutionTask[]`                                                                | Per-task results + aggregated errors                                    |
+| Layer                        | Responsibility                                                                                                                                                                                                                                                                                                 | Input                                                                            | Output                                                                  |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| **Environment Resolver**     | Determines runtime, package manager (including version), toolchain, and provisioning setup for each ecosystem (JS/Python/Rust).                                                                                                                                                                                | Repo files (`package.json`, lockfiles, Python/Rust manifests, `toolchain` input) | `ResolvedEnvironment` + `SetupPlan` (written to GitHub Actions outputs) |
+| **Language Providers**       | Detect ecosystem/source and provide capabilities (dependency, format, lint, typecheck, assist, autofix). Each provider owns a domain (javascript, python, rust). Actively queried by the planner: `detect(context)` and `getAdapters(context)`.                                                                | `ProjectContext` (built from the resolved environment)                           | List of `ToolAdapter`s, `detect()` result                               |
+| **Planner**                  | Creates, validates, and deduplicates `ExecutionTask`s from adapters. Sets `providerId` on each task. Handles task conflict (same `id@cwd` but different execution-relevant fields ⇒ throw). After planning, the orchestrator groups tasks by `providerId` and routes each group to the corresponding provider. | `ProjectContext` + registry providers/adapters                                   | `PlannedExecution` (tasks, selectedTools, skippedTools)                 |
+| **Generic Execution Engine** | Executes tasks sequentially, handles errors (continue-on-error), process lifecycle, timeout, cancellation. Used by providers that delegate execution, or directly by the orchestrator for provider-agnostic tasks.                                                                                             | `ExecutionTask[]`                                                                | Per-task results + aggregated errors                                    |
 
 ## Pages vs Autofix
 
@@ -26,6 +26,18 @@ Each layer has distinct responsibility and communicates through structured data 
 - **Autofix**: uses resolution → language providers → planner → execution engine → runs fix/format/lint tasks for each provider.
 
 Do not put Pages inside the Autofix planner/execution pipeline. Pages is a separate flow.
+
+## Autofix provider lifecycle
+
+The planner does not passively receive tasks — it actively drives provider interaction:
+
+1. **Provider discovery** — the planner calls `provider.detect(context)` for each registered provider.
+2. **Adapter discovery** — for each detected provider, the planner calls `provider.getAdapters(context)` to obtain tool adapters.
+3. **Task generation** — each adapter's `plan(context)` returns `ExecutionTask[]`. The planner sets `providerId` on each task to the owning provider's id.
+4. **Task routing** — after deduplication, the orchestrator groups tasks by `providerId` and routes each group to the corresponding provider.
+5. **Provider-owned execution** — providers may implement `run(context, tasks, engine)` to own provisioning, setup-outcome gating, and execution (e.g. JavaScript provider installs dependencies before running tasks). Providers without `run()` delegate to the generic execution engine.
+
+Not all tasks go directly from Planner to Generic Execution Engine. Provider-owned tasks flow through the provider's `run()` lifecycle, while provider-agnostic tasks go directly to the engine.
 
 ## Module boundaries
 
