@@ -1,14 +1,14 @@
-# Autofix Environment Resolution
+# Environment Resolver
 
-Autofix-specific environment resolution: project discovery, package-manager detection, lockfile handling, version resolution, conflicts, and downstream contracts.
+The environment resolver is shared by both Pages and Autofix. It is implemented in `src/environment-resolver.ts` and determines runtime, package manager (including version), toolchain, and provisioning setup for each ecosystem (JS/Python/Rust).
 
 ## Shared contract
 
-Environment resolution is implemented in `src/environment-resolver.ts` and is shared by both Pages and Autofix. The shared contract (runtime precedence, package manager precedence, fail-closed rules, version preservation) is documented in [`docs/architecture.md`](../architecture.md) and [`docs/guidelines.md`](../guidelines.md). This document covers Autofix-specific aspects.
+The shared contract (runtime precedence, package manager precedence, fail-closed rules, version preservation, lockfile handling) is documented here. Subsystem-specific aspects are covered in the respective subsystem documents (`docs/autofix/index.md`, `docs/pages.md`).
 
 ## Project discovery
 
-The Autofix action (`src/autofix/index.ts`) resolves the project environment once per `run()` invocation and threads the resolved context through every downstream layer, so environment inspection does not repeat within a single action execution:
+Both Pages and Autofix use the shared environment resolver. The Autofix action (`src/autofix/index.ts`) resolves the project environment once per `run()` invocation and threads the resolved context through every downstream layer, so environment inspection does not repeat within a single action execution:
 
 1. **`buildProjectContexts(cwd)`** — inspects the JavaScript project (`inspectJsProjectEnvironment`), detects Python source (`hasPythonSource`), resolves the Python project context once (`findPythonProjectContext`), detects Rust/Cargo projects (`hasRustProject`), and derives the Python and Rust project flags (`hasPythonProject`, `hasRustProject`), passing the precomputed context so it does not re-walk or re-inspect.
 2. **Planner** (`src/autofix/planner/index.ts`) — builds `effectiveContext` from the supplied context, carrying `python.hasSource`, `python.hasProject`, and `rust.hasProject` forward. Provider and adapter `detect()` calls read these precomputed flags instead of re-probing the filesystem.
@@ -35,7 +35,11 @@ When multiple lockfiles exist and there is no explicit `packageManager` / `devEn
 
 When `packageManager` or `devEngines.packageManager` has the form `name@version` (e.g. `pnpm@9.1.0`), the version is preserved throughout resolution and setup, and exposed through the internal output `setup-javascript-package-manager-version`.
 
-This output is consumed by `pages/action.yml` and `autofix/action.yml` to pin the package manager version in setup steps (pnpm/setup, oven-sh/setup-bun, actions/setup-node).
+This output is consumed by `pages/action.yml` and `autofix/action.yml` to pin the package manager version in setup steps:
+
+- **pnpm**: via `pnpm/setup` `version` input.
+- **bun**: via `oven-sh/setup-bun` `bun-version` input.
+- **npm**: `actions/setup-node` does not support pinning npm version via its `version` input (which controls Node.js version, not npm). npm version pinning is not supported by the current setup implementation. The `setup-javascript-package-manager-version` output is still emitted for npm but is not consumed by a setup action.
 
 ## Conflicts
 
@@ -45,6 +49,6 @@ This output is consumed by `pages/action.yml` and `autofix/action.yml` to pin th
 
 ## Links
 
-- [`docs/architecture.md`](../architecture.md) — overall architecture and component responsibilities
-- [`docs/planner.md`](planner.md) — task generation and deduplication
-- [`docs/testing.md`](../testing.md) — testing strategy and regression requirements
+- [`docs/architecture.md`](architecture.md) — overall architecture and component responsibilities
+- [`docs/autofix/planner.md`](autofix/planner.md) — task generation and deduplication
+- [`docs/testing.md`](testing.md) — testing strategy and regression requirements

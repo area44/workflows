@@ -110,11 +110,11 @@ Shared scenario factory: `tests/support/scenario.ts` wraps `tests/support/consum
 - [pages/README.md](./pages/README.md) — pages action behavior and API.
 - [autofix/README.md](./autofix/README.md) — autofix architecture and behavior.
 - [docs/architecture.md](./docs/architecture.md) — repository architecture, component responsibilities, execution flows.
-- [docs/autofix/environment-resolution.md](./docs/autofix/environment-resolution.md) — how runtimes, package managers, lockfiles, versions, and toolchains are detected.
+- [docs/environment-resolver.md](./docs/environment-resolver.md) — how runtimes, package managers, lockfiles, versions, and toolchains are detected.
 - [docs/maintenance.md](./docs/maintenance.md) — sources of truth, build pipeline, quality gates, release process.
 - [docs/testing.md](./docs/testing.md) — test architecture, layers, scenario factories, regression requirements.
 - [docs/guidelines.md](./docs/guidelines.md) — contributor and AI coding agent rules.
-- [docs/ci/index.md](./docs/ci/index.md) — CI workflows, job dependencies, quality gates.
+- [docs/ci.md](./docs/ci.md) — CI workflows, job dependencies, quality gates.
 - [docs/errors.md](./docs/errors.md) — error handling and failure reporting.
 - [docs/security.md](./docs/security.md) — trust boundaries and command execution safety.
 - [AGENTS.md](./AGENTS.md) — repository-level instructions for coding agents.

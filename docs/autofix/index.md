@@ -27,12 +27,12 @@ Format and fix JavaScript/TypeScript, Python, and Rust code. Reference: `area44/
 
 ## Detailed documents
 
-| Document                                                 | Purpose                                                                                                                                 |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| [`environment-resolution.md`](environment-resolution.md) | Autofix-specific environment resolution: project discovery, package-manager detection, lockfile handling, version resolution, conflicts |
-| [`language-providers.md`](language-providers.md)         | Provider responsibilities, supported languages and capabilities, discovery, workspace handling, provider selection                      |
-| [`planner.md`](planner.md)                               | Task generation, normalization, semantic identity, deduplication, conflict handling, ownership and attribution                          |
-| [`execution-engine.md`](execution-engine.md)             | Task lifecycle, execution, working directory, environment, timeouts, failure propagation, results                                       |
+| Document                                                | Purpose                                                                                                                                              |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`environment-resolver.md`](../environment-resolver.md) | Environment resolution (shared by Autofix and Pages): project discovery, package-manager detection, lockfile handling, version resolution, conflicts |
+| [`language-providers.md`](language-providers.md)        | Provider responsibilities, supported languages and capabilities, discovery, workspace handling, provider selection                                   |
+| [`planner.md`](planner.md)                              | Task generation, normalization, semantic identity, deduplication, conflict handling, ownership and attribution                                       |
+| [`execution-engine.md`](execution-engine.md)            | Task lifecycle, execution, working directory, environment, timeouts, failure propagation, results                                                    |
 
 ## Behavior
 

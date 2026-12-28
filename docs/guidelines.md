@@ -22,10 +22,10 @@ Documentation is not an after-the-fact reference — it is the contract the code
 | ----------------------------------------------------------- | ----------------------------------------------------- |
 | Architecture, dependencies, overall data flow               | `docs/architecture.md`                                |
 | Language detection rules, capability, provider contract     | `docs/autofix/language-providers.md`                  |
-| Runtime, package manager, lockfile, version, fail-closed    | `docs/autofix/environment-resolution.md`              |
+| Runtime, package manager, lockfile, version, fail-closed    | `docs/environment-resolver.md`                        |
 | Task identity, deduplication, planning, conflict            | `docs/autofix/planner.md`                             |
 | Command execution, error handling, process lifecycle        | `docs/errors.md` + `docs/autofix/execution-engine.md` |
-| Build command, environment, site variables (Pages)          | `docs/pages/index.md`                                 |
+| Build command, environment, site variables (Pages)          | `docs/pages.md`                                       |
 | Test architecture, test boundaries, regression requirements | `docs/testing.md`                                     |
 | Scripts, workflows, build, distribution (src ↔ dist)        | `docs/maintenance.md`                                 |
 | Handling of invalid manifests / package-manager identifiers | `docs/security.md`                                    |
