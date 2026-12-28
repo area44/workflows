@@ -39,7 +39,7 @@ function serializeEnv(env: ExecutionTask["env"]): string {
  * Canonical semantic key for a task. Two tasks are considered duplicates (and one is
  * dropped) only when every field that affects execution behavior is identical:
  *
- * - `id`, `cwd`, `toolId`, `providerId` — task identity, owning tool, and owning provider
+ * - `id`, `cwd`, `toolId`, `toolName`, `providerId` — task identity, owning tool, tool display name, and owning provider
  * - `executable`, `args`, `capability`, `capabilities` — what runs and what it provides
  * - `env` — environment variables passed to the process
  * - `provisioningCwd` — directory used to resolve the executable
@@ -51,7 +51,7 @@ function serializeEnv(env: ExecutionTask["env"]): string {
  * - `formatFailure` — compared by reference identity (`===`) separately because it is a
  *   function callback and cannot be serialized. Two tasks with different `formatFailure`
  *   references are a genuine conflict, not duplicates.
- * - `description`, `toolName` — human-readable only, do not affect execution.
+ * - `description` — human-readable only, does not affect execution.
  *
  * Any difference in the included fields for the same id@cwd is a genuine conflict
  * that must not be silently dropped.
@@ -61,6 +61,7 @@ function taskSemanticKey(task: ExecutionTask): string {
     id: task.id,
     cwd: task.cwd,
     toolId: task.toolId,
+    toolName: task.toolName,
     providerId: task.providerId,
     executable: task.executable,
     args: task.args,
@@ -93,9 +94,9 @@ function deduplicateTasks(tasks: ExecutionTask[]): ExecutionTask[] {
       throw new Error(
         `Conflicting autofix tasks with identity "${identity}": tasks share the same id and cwd but differ in execution-relevant fields. ` +
           `Previous semantics: ${previous.semantic}. Current semantics: ${semantic}. ` +
-          `Task deduplication requires tasks to be semantically identical (same id, cwd, toolId, providerId, executable, args, capability, capabilities, env, provisioningCwd, resolution, requiredPackage, and timeoutMs). ` +
+          `Task deduplication requires tasks to be semantically identical (same id, cwd, toolId, toolName, providerId, executable, args, capability, capabilities, env, provisioningCwd, resolution, requiredPackage, and timeoutMs). ` +
           `formatFailure is compared by reference identity; a different formatFailure callback is a conflict, not a duplicate. ` +
-          `description and toolName are attribution fields and do not affect execution. ` +
+          `description is an attribution field and does not affect execution. ` +
           `Resolve the conflict before planning; tasks are never silently dropped.`,
       );
     }

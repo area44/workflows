@@ -23,7 +23,7 @@ import type {
   ToolAdapter,
 } from "@/autofix/types";
 
-import { createPlanner } from "@/autofix/planner/index";
+import { createPlanner, deduplicateTasks } from "@/autofix/planner/index";
 import { AutofixRegistry } from "@/autofix/registry";
 
 function enabledCapabilities() {
@@ -244,6 +244,40 @@ describe("Planner capability coverage", () => {
           ["format", "lint"],
           [{ ...task("dup", "lint"), executable: "other" }],
         ),
+      ]),
+    );
+
+    await expect(plan(registry, baseContext())).rejects.toThrow(/Conflicting autofix tasks/);
+  });
+
+  it("deduplicateTasks treats a different toolName as a conflict", () => {
+    const tasks = [task("dup", "format"), { ...task("dup", "format"), toolName: "Other Tool" }];
+
+    expect(() => deduplicateTasks(tasks)).toThrow(/Conflicting autofix tasks/);
+  });
+
+  it("deduplicateTasks drops tasks identical including toolName", () => {
+    const tasks = [
+      { ...task("dup", "format"), toolName: "Same Tool" },
+      { ...task("dup", "format"), toolName: "Same Tool" },
+    ];
+
+    expect(deduplicateTasks(tasks)).toHaveLength(1);
+  });
+
+  it("fails closed when two tasks share id@cwd but differ in toolName (planner)", async () => {
+    const registry = registryWith(
+      provider("js", [
+        adapter("a", "Adapter A", ["format", "lint"], [task("dup", "format")]),
+        {
+          ...adapter(
+            "b",
+            "Adapter B",
+            ["format", "lint"],
+            [{ ...task("dup", "format"), toolName: "Other Tool" }],
+          ),
+          scope: "/member",
+        },
       ]),
     );
 

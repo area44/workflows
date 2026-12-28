@@ -1,15 +1,19 @@
 name: Release
 
 on:
-  push:
-    branches:
-      - main
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
-concurrency: release-${{ github.ref }}
+concurrency: release-${{ github.event.workflow_run.head_sha || github.ref }}
 
 jobs:
   release:
     name: Release / Version PR
+    if: >
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -18,12 +22,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
-
-      - name: Resolve environment
-        shell: bash
-        id: resolve_environment
-        run: node "dist/environment-resolver.mjs"
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -35,24 +35,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install uv
-        run: |
-          curl -LsSf https://astral.sh/uv/install.sh | sh
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
-
-      - name: Install Ruff
-        run: |
-          "$HOME/.local/bin/uv" tool install ruff==0.17.2
-          echo "$HOME/.local/bin" >> $GITHUB_PATH
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-
-      - name: Build project
+      - name: Build dist
         run: npm run build
-
-      - name: Run quality gates
-        run: npm run verify
 
       - name: Verify dist consistency
         shell: bash

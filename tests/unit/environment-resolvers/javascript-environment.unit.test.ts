@@ -502,6 +502,59 @@ describe("javascript-env", () => {
       expect(pm).toEqual({ name: "pnpm", version: "9.1.0", source: "devEngines" });
     });
 
+    it("should preserve version constraint from devEngines.packageManager object form", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ devEngines: { packageManager: { name: "pnpm", version: "^9.0.0" } } }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "pnpm", version: "^9.0.0", source: "devEngines" });
+    });
+
+    it("should accept semver ranges and dist-tags in devEngines.packageManager object form", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({
+          devEngines: { packageManager: { name: "pnpm", version: ">=9.0.0 <10.0.0" } },
+        }),
+      );
+      let project = inspectJsProjectEnvironment(tempDir);
+      let pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "pnpm", version: ">=9.0.0 <10.0.0", source: "devEngines" });
+
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ devEngines: { packageManager: { name: "bun", version: "latest" } } }),
+      );
+      project = inspectJsProjectEnvironment(tempDir);
+      pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "bun", version: "latest", source: "devEngines" });
+    });
+
+    it("should accept devEngines.packageManager object without a version", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ devEngines: { packageManager: { name: "bun" } } }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "bun", source: "devEngines" });
+    });
+
+    it("should fail closed when devEngines.packageManager object has an invalid version", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({
+          devEngines: { packageManager: { name: "pnpm", version: "not-a-version" } },
+        }),
+      );
+      const project = inspectJsProjectEnvironment(tempDir);
+      expect(() => resolveJsPackageManager(project)).toThrow(
+        /Unsupported package manager version 'not-a-version'/,
+      );
+    });
+
     it("should fail closed when devEngines.packageManager contains an unsupported manager", () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),

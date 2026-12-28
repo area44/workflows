@@ -1,4 +1,4 @@
-import { valid as validSemver } from "semver";
+import { validRange as validSemverRange } from "semver";
 
 const KNOWN_DIST_TAGS = new Set([
   "latest",
@@ -13,7 +13,7 @@ const KNOWN_DIST_TAGS = new Set([
 function isValidVersionSuffix(version: string): boolean {
   if (!version) return false;
   if (KNOWN_DIST_TAGS.has(version.toLowerCase())) return true;
-  return validSemver(version) !== null;
+  return validSemverRange(version) !== null;
 }
 
 import type { JsPackageManagerInfo, JsPackageManifest, JsProjectEnvironment } from "./types";
@@ -35,7 +35,7 @@ function parsePackageManagerName(value: string, source: string): JsPackageManage
     version = trimmed.slice(atIdx + 1).trim();
     if (!version || !isValidVersionSuffix(version)) {
       throw new Error(
-        `Unsupported package manager '${value}' in ${source}. Version suffix must be a valid semver version or dist-tag.`,
+        `Unsupported package manager '${value}' in ${source}. Version suffix must be a valid semver version, range, or dist-tag.`,
       );
     }
   }
@@ -49,7 +49,24 @@ function parseDevEnginePmItem(pm: unknown): JsPackageManagerInfo {
   if (typeof pm === "object" && pm !== null) {
     const obj = pm as Record<string, unknown>;
     if (typeof obj.name === "string" || typeof obj.name === "number") {
-      return parsePackageManagerName(String(obj.name), "devEngines.packageManager");
+      const name = String(obj.name);
+      const parsed = parsePackageManagerName(name, "devEngines.packageManager");
+      // Preserve the version constraint from the object form (e.g. {name: "pnpm", version: "^9.0.0"}).
+      if (obj.version !== undefined) {
+        if (typeof obj.version !== "string") {
+          throw new Error(
+            `Invalid devEngines.packageManager: version must be a string, got ${typeof obj.version}.`,
+          );
+        }
+        const version = obj.version.trim();
+        if (!version || !isValidVersionSuffix(version)) {
+          throw new Error(
+            `Unsupported package manager version '${version}' in devEngines.packageManager. Version suffix must be a valid semver version, range, or dist-tag.`,
+          );
+        }
+        return { ...parsed, version };
+      }
+      return parsed;
     }
   }
   throw new Error(

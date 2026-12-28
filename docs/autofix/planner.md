@@ -8,6 +8,7 @@ A task is identified by the pair `id@cwd`. The planner removes a duplicate task 
 
 - `id`, `cwd` — task identity pair
 - `toolId` — owning tool
+- `toolName` — owning tool display name (used by the execution engine in "executable not found" diagnostics)
 - `providerId` — owning provider (used by the orchestrator to route tasks to the correct provider)
 - `executable`, `args`, `capability`, `capabilities` — what runs and what it provides
 - `env` — environment variables passed to the process (serialized deterministically with sorted keys)
@@ -19,13 +20,17 @@ A task is identified by the pair `id@cwd`. The planner removes a duplicate task 
 
 Fields intentionally excluded:
 
-- `description`, `toolName` — human-readable only, do not affect execution.
+- `description` — human-readable only, does not affect execution.
 
 Any difference in the included fields for the same `id@cwd` is a genuine **conflict**, and the planner throws (fail-closed) — it never silently drops a task.
 
 ### `providerId`
 
 `providerId` is assigned by the planner during task creation (in `scope-resolver.ts`) and identifies which language provider owns the task. The orchestrator uses `providerId` to group tasks and route them to the correct provider for execution. Two tasks with the same `id@cwd` but different `providerId` are treated as distinct — dropping one would mean the owning provider never receives its task.
+
+### `toolName`
+
+`toolName` is the display name recorded on the task and is used by the execution engine when an executable cannot be found (`task.toolName || task.toolId`). It is part of the semantic key so two tasks with the same `id@cwd` and executable but different tool names fail closed instead of silently dropping the second task and losing its diagnostic name.
 
 ### `formatFailure`
 

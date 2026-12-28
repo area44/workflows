@@ -7,10 +7,17 @@ Overview of repository architecture, dependencies, and data flow for the AREA44 
 The Autofix composite action executes in this order:
 
 ```
-Environment Resolver → Language Providers → Planner → Generic Execution Engine
+Environment Resolver
+  → Language Providers (detect + getAdapters)
+    → Planner (plan tasks, set providerId, deduplicate)
+      → Orchestrator (group tasks by providerId)
+        → Provider.run() (provider-owned: provisioning + execution)
+        → Generic Execution Engine (provider-agnostic tasks)
 ```
 
 Each layer has distinct responsibility and communicates through structured data (not shared side effects).
+
+The planner actively drives provider interaction — it calls `provider.detect()` and `provider.getAdapters()` rather than passively receiving tasks. After planning, the orchestrator routes each task group to the owning provider. Providers may implement `run()` for provider-owned lifecycle (provisioning, setup-outcome gating, execution); providers without `run()` delegate to the generic execution engine. Not all tasks go directly from Planner to Generic Execution Engine.
 
 | Layer                        | Responsibility                                                                                                                                                                                                                                                                                                 | Input                                                                            | Output                                                                  |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |

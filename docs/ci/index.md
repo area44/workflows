@@ -6,14 +6,15 @@ This document is distinct from [`docs/testing.md`](../testing.md), which explain
 
 ## Existing workflows
 
-| Workflow                                  | Trigger           | What it runs                                                   |
-| ----------------------------------------- | ----------------- | -------------------------------------------------------------- |
-| `.github/workflows/ci.yml`                | push/PR to `main` | lint, format check, build dist, verify dist consistency        |
-| `.github/workflows/contract-tests.yml`    | push/PR to `main` | `npm run test:contract`                                        |
-| `.github/workflows/unit-tests.yml`        | push/PR to `main` | `npm run test:unit`                                            |
-| `.github/workflows/integration-tests.yml` | push/PR to `main` | build dist, `npm run test:integration`                         |
-| `.github/workflows/action-e2e.yml`        | push/PR to `main` | build dist, test Pages + Autofix composite actions via `dist/` |
-| `.github/workflows/security-tests.yml`    | push/PR to `main` | build dist, `npm run test:security`                            |
+| Workflow                                  | Trigger                                            | What it runs                                                                     |
+| ----------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `.github/workflows/ci.yml`                | push/PR to `main`                                  | lint, format check, build dist, verify dist consistency                          |
+| `.github/workflows/contract-tests.yml`    | push/PR to `main`                                  | `npm run test:contract`                                                          |
+| `.github/workflows/unit-tests.yml`        | push/PR to `main`                                  | `npm run test:unit`                                                              |
+| `.github/workflows/integration-tests.yml` | push/PR to `main`                                  | build dist, `npm run test:integration`                                           |
+| `.github/workflows/action-e2e.yml`        | push/PR to `main`                                  | build dist, test Pages + Autofix composite actions via `dist/`                   |
+| `.github/workflows/security-tests.yml`    | push/PR to `main`                                  | build dist, `npm run test:security`                                              |
+| `.github/workflows/release.yml`           | `workflow_run` after CI succeeds on push to `main` | rebuilds/verifies `dist/`, validates artifacts, runs changesets (no test re-run) |
 
 All workflows use pinned action versions, run on push to `main` and pull requests, and fail closed.
 
@@ -57,6 +58,10 @@ A PR must pass all CI checks before merging:
 - `npm run test:all` passes (all 5 test layers)
 - If `src/` changed: `npm run build` was run and `dist/` changes are staged
 - Docs updated for any behavior change (see [`docs/guidelines.md`](../guidelines.md))
+
+## Release
+
+`.github/workflows/release.yml` is triggered by `workflow_run` when the CI workflow completes successfully on a push to `main`. It checks out the exact commit that passed CI, rebuilds and verifies `dist/` consistency, validates the generated artifacts, and runs the Changesets action. It intentionally does not re-run lint/tests; those gates are enforced by CI. If CI fails, no release is created.
 
 ## Failure diagnosis
 
