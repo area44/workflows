@@ -221,6 +221,54 @@ describe("Planner capability coverage", () => {
     expect(result.tasks.map((t) => t.id)).toEqual(["dup"]);
   });
 
+  it("fails closed when two tasks share id@cwd but differ in executable", async () => {
+    const registry = registryWith(
+      provider("js", [
+        adapter("a", "Adapter A", ["format", "lint"], [task("dup", "format")]),
+        adapter(
+          "b",
+          "Adapter B",
+          ["format", "lint"],
+          [{ ...task("dup", "lint"), executable: "other" }],
+        ),
+      ]),
+    );
+
+    await expect(plan(registry, baseContext())).rejects.toThrow(/Conflicting autofix tasks/);
+  });
+
+  it("fails closed when two tasks share id@cwd but differ in args", async () => {
+    const registry = registryWith(
+      provider("js", [
+        adapter("a", "Adapter A", ["format", "lint"], [task("dup", "format")]),
+        adapter(
+          "b",
+          "Adapter B",
+          ["format", "lint"],
+          [{ ...task("dup", "lint"), args: ["--fix"] }],
+        ),
+      ]),
+    );
+
+    await expect(plan(registry, baseContext())).rejects.toThrow(/Conflicting autofix tasks/);
+  });
+
+  it("fails closed when two tasks share id@cwd but differ in capability", async () => {
+    const registry = registryWith(
+      provider("js", [
+        adapter("a", "Adapter A", ["format", "lint"], [task("dup", "format")]),
+        adapter(
+          "b",
+          "Adapter B",
+          ["format", "lint"],
+          [{ ...task("dup", "format"), capability: "lint" }],
+        ),
+      ]),
+    );
+
+    await expect(plan(registry, baseContext())).rejects.toThrow(/Conflicting autofix tasks/);
+  });
+
   it("filters tasks for a capability disabled by language configuration", async () => {
     const ctx = baseContext();
     ctx.javascript!.capabilities = {

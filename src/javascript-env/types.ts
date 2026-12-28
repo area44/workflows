@@ -4,6 +4,7 @@ export type SupportedPackageManager = "npm" | "pnpm" | "bun";
 
 export interface PackageManager {
   name: string;
+  version?: string;
   source?: "packageManager" | "devEngines" | "lockfile" | "default";
 }
 
@@ -36,6 +37,7 @@ export interface JsProjectEnvironment {
 
 export interface JsPackageManagerInfo {
   name: SupportedPackageManager;
+  version?: string;
   source?: "packageManager" | "devEngines" | "lockfile" | "default";
 }
 
@@ -56,6 +58,7 @@ export interface ResolvedJavaScriptEnvironment {
   };
   packageManager: {
     name: "npm" | "pnpm" | "bun";
+    version?: string;
   };
   toolchain?: "vite-plus";
 }

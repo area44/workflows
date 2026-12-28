@@ -4,12 +4,12 @@ Sources of truth, build pipeline, quality gates, and release process for this re
 
 ## Sources of truth
 
-| Domain               | Authoritative source                             |
-| -------------------- | ------------------------------------------------ |
-| Package version      | `package.json` `version`                         |
-| Public action APIs   | `pages/action.yml`, `autofix/action.yml`         |
-| Build entrypoints    | `vite.config.ts` `pack` array (`src/` → `dist/`) |
-| Environment behavior | `src/environment-resolver.ts` + `tests/`         |
+| Domain               | Authoritative source                                             |
+| -------------------- | ---------------------------------------------------------------- |
+| Package version      | `package.json` `version`                                         |
+| Public action APIs   | `pages/action.yml`, `autofix/action.yml`                         |
+| Build entrypoints    | `vite.config.ts` `pack` array (`src/` → `dist/`)                 |
+| Environment behavior | `src/environment-resolver.ts` + `src/javascript-env/` + `tests/` |
 
 Metadata, API contracts, and version declarations each have exactly one authoritative source; other files reference rather than duplicate them.
 
@@ -26,7 +26,7 @@ Each action is a root directory with an `action.yml` (inputs, outputs, step guar
 - `src/pages/site-variables.ts` → `dist/pages/site-variables.mjs`
 - `src/pages/build-command.ts` → `dist/pages/build-command.mjs`
 
-`dist/` is committed and must match `src/`. The `check-dist` job in `.github/workflows/ci.yml` runs `npm run build` and fails if `git status --porcelain dist/` is non-empty.
+`dist/` is committed and must match `src/`. The "Verify dist consistency" step in the `ci` job of `.github/workflows/ci.yml` runs `npm run build` and fails if `git status --porcelain dist/` is non-empty. It is a step inside the CI job, not a standalone CI job.
 
 ## Quality gates
 

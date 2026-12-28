@@ -15,6 +15,7 @@ import {
   resolveToolchain,
   sanitizePackageManager,
   selectAutofixScripts,
+  type JsProjectEnvironment,
   validateRuntimePackageManagerCompatibility,
 } from "@/javascript-env";
 
@@ -46,7 +47,7 @@ describe("javascript-env", () => {
 
       const res = resolveJsEnvironment("auto", tempDir);
       expect(res.detected).toBe(true);
-      expect(res.packageManager).toEqual({ name: "pnpm" });
+      expect(res.packageManager).toEqual({ name: "pnpm", version: "9.1.0" });
       expect(res.runtime).toEqual({ name: "node" });
       expect(res.toolchain).toBeUndefined();
     });
@@ -60,7 +61,7 @@ describe("javascript-env", () => {
 
       const res = resolveJsEnvironment("auto", tempDir);
       expect(res.detected).toBe(true);
-      expect(res.packageManager).toEqual({ name: "pnpm" });
+      expect(res.packageManager).toEqual({ name: "pnpm", version: "9.1.0" });
       expect(res.runtime).toEqual({ name: "bun" });
     });
 
@@ -80,6 +81,35 @@ describe("javascript-env", () => {
       expect(res.detected).toBe(false);
       expect(core.info).not.toHaveBeenCalledWith("Detected JavaScript/TypeScript project.");
       expect(core.warning).not.toHaveBeenCalled();
+    });
+
+    it("should fail closed when package.json exists but cannot be read", () => {
+      fs.writeFileSync(path.join(tempDir, "package.json"), "{}");
+      vi.spyOn(fs, "readFileSync").mockImplementation(() => {
+        throw new Error("EACCES: permission denied");
+      });
+
+      expect(() => resolveJsEnvironment("auto", tempDir)).toThrow(
+        /Failed to detect package manager/,
+      );
+    });
+
+    it("should fail closed when package.json exists but cannot be parsed", () => {
+      fs.writeFileSync(path.join(tempDir, "package.json"), "{ invalid json ");
+
+      expect(() => resolveJsEnvironment("auto", tempDir)).toThrow(
+        /Failed to detect package manager/,
+      );
+    });
+
+    it("should preserve declared package manager version in resolved environment", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ name: "app", packageManager: "pnpm@9.1.0" }),
+      );
+
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.packageManager).toEqual({ name: "pnpm", version: "9.1.0" });
     });
   });
 
@@ -421,7 +451,7 @@ describe("javascript-env", () => {
       );
       const project = inspectJsProjectEnvironment(tempDir);
       const pm = resolveJsPackageManager(project);
-      expect(pm).toEqual({ name: "pnpm", source: "packageManager" });
+      expect(pm).toEqual({ name: "pnpm", version: "9.5.0", source: "packageManager" });
     });
 
     it("should preserve name in packageManager field for pnpm and npm", () => {
@@ -431,7 +461,7 @@ describe("javascript-env", () => {
       );
       const project = inspectJsProjectEnvironment(tempDir);
       const pm = resolveJsPackageManager(project);
-      expect(pm).toEqual({ name: "pnpm", source: "packageManager" });
+      expect(pm).toEqual({ name: "pnpm", version: "latest", source: "packageManager" });
 
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
@@ -439,7 +469,7 @@ describe("javascript-env", () => {
       );
       const projectNpm = inspectJsProjectEnvironment(tempDir);
       const pmNpm = resolveJsPackageManager(projectNpm);
-      expect(pmNpm).toEqual({ name: "npm", source: "packageManager" });
+      expect(pmNpm).toEqual({ name: "npm", version: "latest", source: "packageManager" });
     });
 
     it("should trim whitespace and normalize uppercase in packageManager field", () => {
@@ -449,7 +479,7 @@ describe("javascript-env", () => {
       );
       const project = inspectJsProjectEnvironment(tempDir);
       const pm = resolveJsPackageManager(project);
-      expect(pm).toEqual({ name: "pnpm", source: "packageManager" });
+      expect(pm).toEqual({ name: "pnpm", version: "9.5.0", source: "packageManager" });
     });
 
     it("should resolve packageManager from devEngines if packageManager field is missing", () => {
@@ -459,7 +489,7 @@ describe("javascript-env", () => {
       );
       const project = inspectJsProjectEnvironment(tempDir);
       const pm = resolveJsPackageManager(project);
-      expect(pm).toEqual({ name: "bun", source: "devEngines" });
+      expect(pm).toEqual({ name: "bun", version: "1.2.0", source: "devEngines" });
     });
 
     it("should trim whitespace and normalize uppercase in devEngines.packageManager", () => {
@@ -469,7 +499,7 @@ describe("javascript-env", () => {
       );
       const project = inspectJsProjectEnvironment(tempDir);
       const pm = resolveJsPackageManager(project);
-      expect(pm).toEqual({ name: "pnpm", source: "devEngines" });
+      expect(pm).toEqual({ name: "pnpm", version: "9.1.0", source: "devEngines" });
     });
 
     it("should fail closed when devEngines.packageManager contains an unsupported manager", () => {
@@ -499,18 +529,15 @@ describe("javascript-env", () => {
       expect(pm).toEqual({ name: "pnpm", source: "lockfile" });
     });
 
-    it("should log a core warning when multiple conflicting lockfiles exist in workspace while using deterministic precedence", () => {
+    it("should fail closed when multiple conflicting lockfiles exist with no explicit package manager", () => {
       fs.writeFileSync(path.join(tempDir, "package.json"), "{}");
       fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "");
       fs.writeFileSync(path.join(tempDir, "package-lock.json"), "{}");
       fs.writeFileSync(path.join(tempDir, "bun.lock"), "");
 
       const project = inspectJsProjectEnvironment(tempDir);
-      const pm = resolveJsPackageManager(project);
-
-      expect(pm).toEqual({ name: "pnpm", source: "lockfile" });
-      expect(core.warning).toHaveBeenCalledWith(
-        "Multiple conflicting lockfiles found (pnpm-lock.yaml, package-lock.json, bun lockfile). Selecting 'pnpm-lock.yaml' (pnpm) based on priority precedence.",
+      expect(() => resolveJsPackageManager(project)).toThrow(
+        /Multiple conflicting lockfiles found/,
       );
     });
 
@@ -546,7 +573,7 @@ describe("javascript-env", () => {
       const pm = resolveJsPackageManager(project);
 
       // Should pick explicit packageManager field, not lockfile or devEngines
-      expect(pm).toEqual({ name: "npm", source: "packageManager" });
+      expect(pm).toEqual({ name: "npm", version: "11.0.0", source: "packageManager" });
     });
 
     it("should enforce devEngines.packageManager precedence over lockfiles when packageManager field is absent", () => {
@@ -562,7 +589,7 @@ describe("javascript-env", () => {
       const pm = resolveJsPackageManager(project);
 
       // Should pick devEngines.packageManager over lockfile
-      expect(pm).toEqual({ name: "bun", source: "devEngines" });
+      expect(pm).toEqual({ name: "bun", version: "1.4.0", source: "devEngines" });
     });
 
     it("should default to npm if no packageManager or lockfile is found", () => {
@@ -578,7 +605,50 @@ describe("javascript-env", () => {
       );
       const project = inspectJsProjectEnvironment(tempDir);
       expect(() => resolveJsPackageManager(project)).toThrow(Error);
-      expect(() => resolveJsPackageManager(project)).toThrow(/Unsupported package manager 'yarn'/);
+      expect(() => resolveJsPackageManager(project)).toThrow(
+        /Unsupported package manager 'yarn@3.0.0'/,
+      );
+    });
+
+    it("should fail closed when package.json has a read error", () => {
+      const project: JsProjectEnvironment = {
+        hasPackageJson: true,
+        packageJson: undefined,
+        packageJsonError: "Failed to read package.json: EACCES: permission denied",
+        packageJsonErrorType: "read",
+        packageJsonErrorCause: new Error("EACCES: permission denied"),
+        hasBunVersionFile: false,
+        hasNodeVersionFile: false,
+        nodeFileVersionFile: undefined,
+        hasPnpmLock: false,
+        hasPackageLock: false,
+        hasBunLock: false,
+      };
+      expect(() => resolveJsPackageManager(project)).toThrow(/Failed to detect package manager/);
+    });
+
+    it("should fail closed when package.json has a parse error", () => {
+      const project: JsProjectEnvironment = {
+        hasPackageJson: true,
+        packageJson: undefined,
+        packageJsonError: "Failed to parse package.json: Unexpected token",
+        packageJsonErrorType: "parse",
+        packageJsonErrorCause: new SyntaxError("Unexpected token"),
+        hasBunVersionFile: false,
+        hasNodeVersionFile: false,
+        nodeFileVersionFile: undefined,
+        hasPnpmLock: false,
+        hasPackageLock: false,
+        hasBunLock: false,
+      };
+      expect(() => resolveJsPackageManager(project)).toThrow(/Failed to detect package manager/);
+    });
+
+    it("should still fall through to lockfile when package.json is absent (no read/parse error)", () => {
+      fs.writeFileSync(path.join(tempDir, "pnpm-lock.yaml"), "");
+      const project = inspectJsProjectEnvironment(tempDir);
+      const pm = resolveJsPackageManager(project);
+      expect(pm).toEqual({ name: "pnpm", source: "lockfile" });
     });
   });
 

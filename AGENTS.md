@@ -56,6 +56,14 @@ A change is done only when:
 - If `src/` changed: `npm run build` was run and `dist/` changes are staged.
 - CI workflows (`.github/workflows/ci.yml`, `unit-tests.yml`, `integration-tests.yml`, `action-e2e.yml`, `security-tests.yml`) are updated if test infrastructure changed.
 
+## Documentation policy
+
+Before changing any logic, the agent must read the relevant subsystem document and confirm which contracts and invariants are affected. Any behavior change must be reflected in the corresponding documentation in the same PR, together with regression tests for public behavior.
+
+- Mandatory policy: [docs/agent-guidelines.md](docs/agent-guidelines.md)
+- Subsystem documents: `docs/architecture.md`, `docs/language-providers.md`, `docs/environment-resolution.md`, `docs/autofix-planner.md`, `docs/execution-engine.md`, `docs/pages.md`, `docs/testing.md`
+- Distribution / build sync: [docs/maintenance.md](docs/maintenance.md)
+
 ## Where to look
 
 - Public action API (inputs/outputs/steps): `pages/action.yml`, `autofix/action.yml`.

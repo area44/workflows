@@ -15,12 +15,13 @@ export function resolveJsEnvironment(
   const toolchain = resolveToolchain(toolchainInput, project);
 
   return {
-    detected: project.hasPackageJson,
+    detected: project.hasPackageJson && !project.packageJsonError,
     runtime: {
       name: runtimeName,
     },
     packageManager: {
       name: pm.name as "npm" | "pnpm" | "bun",
+      version: pm.version,
     },
     toolchain,
   };

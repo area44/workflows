@@ -19,15 +19,48 @@ import { processCandidateTools, processStandaloneAdapters } from "./scope-resolv
 
 type ToolRecord = { id: string; name: string; reason?: string; providerId?: string };
 
+function taskIdentityKey(task: ExecutionTask): string {
+  return `${task.id}@${task.cwd}`;
+}
+
+/**
+ * Canonical semantic key for a task. Two tasks are considered duplicates (and one is
+ * dropped) only when every field that affects execution is identical: id, cwd, executable,
+ * args, capability, and capabilities. Any difference in these fields for the same id@cwd is
+ * a genuine conflict that must not be silently dropped.
+ */
+function taskSemanticKey(task: ExecutionTask): string {
+  return JSON.stringify({
+    id: task.id,
+    cwd: task.cwd,
+    executable: task.executable,
+    args: task.args,
+    capability: task.capability,
+    capabilities: task.capabilities ?? [],
+  });
+}
+
 function deduplicateTasks(tasks: ExecutionTask[]): ExecutionTask[] {
   const deduplicatedTasks: ExecutionTask[] = [];
-  const seenTaskIds = new Set<string>();
+  const seenByIdentity = new Map<string, string>();
   for (const task of tasks) {
-    const key = `${task.id}@${task.cwd}`;
-    if (!seenTaskIds.has(key)) {
-      seenTaskIds.add(key);
+    const identity = taskIdentityKey(task);
+    const semantic = taskSemanticKey(task);
+    const previous = seenByIdentity.get(identity);
+    if (previous === undefined) {
+      seenByIdentity.set(identity, semantic);
       deduplicatedTasks.push(task);
+      continue;
     }
+    if (previous !== semantic) {
+      throw new Error(
+        `Conflicting autofix tasks with identity "${identity}": tasks share the same id and cwd but differ in executable, arguments, or capability. ` +
+          `Previous semantics: ${previous}. Current semantics: ${semantic}. ` +
+          `Task deduplication requires tasks to be semantically identical (same id, cwd, executable, args, and capability). ` +
+          `Resolve the conflict before planning; tasks are never silently dropped.`,
+      );
+    }
+    // Semantically identical: drop the duplicate, keeping the first occurrence.
   }
   return deduplicatedTasks;
 }
