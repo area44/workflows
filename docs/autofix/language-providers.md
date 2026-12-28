@@ -37,4 +37,4 @@ The planner iterates providers in registration order. Each detected provider cal
 
 Vite+ is the default fallback for JavaScript/TypeScript format/lint when no explicit toolchain is detected and the project has a `package.json` workspace (so npx workspace resolution does not fail).
 
-See `docs/autofix-planner.md` for details.
+See `docs/autofix/planner.md` for details.

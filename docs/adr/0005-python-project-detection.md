@@ -58,5 +58,5 @@ Current behavior: A repo with only `main.py` and no `pyproject.toml`/`requiremen
 ## Related
 
 - ADR 0006: uv over pip when both available
-- `docs/environment-resolution.md` — Python Autofix Lifecycle (project vs source detection)
+- `docs/autofix/environment-resolution.md` — Python Autofix Lifecycle (project vs source detection)
 - `src/python-env/project-inspector.ts` — `hasPythonProject` implementation

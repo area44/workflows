@@ -48,6 +48,33 @@ describe("setup-plan", () => {
       });
     });
 
+    it("should preserve package manager version when declared", () => {
+      const env = createSampleEnvironment({
+        javascript: {
+          detected: true,
+          runtime: { name: "node" },
+          packageManager: { name: "pnpm", version: "9.1.0" },
+        },
+      });
+      expect(planJavaScriptSetup(env.javascript).packageManager).toEqual({
+        shouldSetup: true,
+        name: "pnpm",
+        cache: "pnpm",
+        version: "9.1.0",
+      });
+    });
+
+    it("should leave version undefined when not declared", () => {
+      const env = createSampleEnvironment({
+        javascript: {
+          detected: true,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+        },
+      });
+      expect(planJavaScriptSetup(env.javascript).packageManager.version).toBeUndefined();
+    });
+
     it("should enable Node runtime and pnpm package manager for Node+pnpm project", () => {
       const env = createSampleEnvironment({
         javascript: {

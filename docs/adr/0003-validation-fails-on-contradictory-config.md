@@ -45,5 +45,5 @@ Examples:
 ## Related
 
 - ADR 0004: Runtime precedence order (devEngines > version files > packageManager > default)
-- `docs/environment-resolution.md` — Conflict handling rules
+- `docs/autofix/environment-resolution.md` — Conflict handling rules
 - `src/javascript-env/runtime-resolver.ts` — `validateRuntimeConflicts` implementation

@@ -1,11 +1,13 @@
 # Architecture
 
-Overview of architecture, dependencies, and data flow for the AREA44 composite actions (Pages and Autofix).
+Overview of repository architecture, dependencies, and data flow for the AREA44 composite actions (Pages and Autofix).
 
-## Main processing flow
+## Execution flow
+
+The Autofix composite action executes in this order:
 
 ```
-Language Providers → Planner → Generic Execution Engine → Environment Resolver
+Environment Resolver → Language Providers → Planner → Generic Execution Engine
 ```
 
 Each layer has distinct responsibility and communicates through structured data (not shared side effects).
@@ -21,7 +23,30 @@ Each layer has distinct responsibility and communicates through structured data 
 
 - **Shared**: both use `src/environment-resolver.ts` (environment resolution), both use `dist/` (bundled entrypoints generated from `src/` via `npm run build`), both follow the fail-closed principle.
 - **Pages**: uses only resolution → setup (Node/pnpm/bun/Vite+) → runs `build-command` → uploads the Pages artifact. No planner/execution engine.
-- **Autofix**: uses resolution → planner → execution engine → runs fix/format/lint tasks for each provider.
+- **Autofix**: uses resolution → language providers → planner → execution engine → runs fix/format/lint tasks for each provider.
+
+Do not put Pages inside the Autofix planner/execution pipeline. Pages is a separate flow.
+
+## Module boundaries
+
+```
+src/
+├── environment-resolver.ts     # Environment resolution (shared by Pages and Autofix)
+├── javascript-env/             # JavaScript environment resolution
+├── python-env/                 # Python environment resolution
+├── rust-env/                   # Rust environment resolution
+├── setup-plan.ts               # Setup plan generation (pure transform)
+├── autofix/
+│   ├── index.ts                # Autofix entry point
+│   ├── planner/                # Task generation, deduplication, conflict detection
+│   ├── engine.ts               # Generic execution engine
+│   ├── providers/              # Language providers (javascript, python, rust)
+│   ├── adapters/               # Tool adapters
+│   └── types.ts                # Shared Autofix types
+└── pages/
+    ├── site-variables.ts       # Pages site variables
+    └── build-command.ts        # Pages build command
+```
 
 ## src ↔ dist relationship
 
@@ -29,4 +54,13 @@ Each layer has distinct responsibility and communicates through structured data 
 
 ## Fail-closed principle
 
-When data or configuration is invalid (unreadable/unparseable manifest, multiple conflicting lockfiles with no explicit `packageManager`, unsupported runtime/package manager, incompatible runtime-package-manager combination), the resolver **throws an error and stops** — it does not silently fall back to a lockfile or the npm default. See `docs/environment-resolution.md` for details.
+When data or configuration is invalid (unreadable/unparseable manifest, multiple conflicting lockfiles with no explicit `packageManager`, unsupported runtime/package manager, incompatible runtime-package-manager combination), the resolver throws an error and stops. It does not silently fall back to a lockfile or the npm default.
+
+## Critical invariants
+
+- Environment is resolved once per `run()` invocation and threaded through all downstream layers.
+- Semantic deduplication must not discard behaviorally distinct tasks (different `env`, `provisioningCwd`, `resolution`, `requiredPackage`, `timeoutMs`, etc. for the same `id@cwd` is a conflict).
+- Package-manager configuration conflicts must be handled deterministically.
+- Resolved environment information must reach downstream setup steps via GitHub Actions outputs.
+- Pages and Autofix must maintain their subsystem boundaries.
+- Behaviorally distinct execution tasks cannot be silently discarded.

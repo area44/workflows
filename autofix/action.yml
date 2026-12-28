@@ -48,6 +48,7 @@ runs:
       uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3
       with:
         runtime: ${{ steps.resolve_environment.outputs.javascript-runtime }}
+        version: ${{ steps.resolve_environment.outputs.setup-javascript-package-manager-version }}
         install: false
         cache: true
 
@@ -55,6 +56,8 @@ runs:
       id: setup_bun
       if: ${{ !cancelled() && steps.resolve_environment.outcome == 'success' && steps.resolve_environment.outputs.setup-javascript-runtime == 'true' && steps.resolve_environment.outputs.setup-javascript-runtime-name == 'bun' }}
       uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      with:
+        version: ${{ steps.resolve_environment.outputs.setup-javascript-package-manager-version }}
 
     - name: Setup Node.js
       id: setup_node
@@ -64,6 +67,7 @@ runs:
         cache: ${{ steps.resolve_environment.outputs.setup-javascript-cache }}
         cache-dependency-path: |
           **/package-lock.json
+        version: ${{ steps.resolve_environment.outputs.setup-javascript-package-manager-version }}
 
     - name: Setup Rust
       id: setup_rust

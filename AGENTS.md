@@ -6,7 +6,7 @@ Reusable GitHub Actions composite actions for the AREA44 ecosystem. Source lives
 
 1. Install: `npm ci`
 2. Make changes in `src/`.
-3. If `src/` changed: rebuild with `npm run build` and commit `dist/` — `check-dist` in CI fails otherwise.
+3. If `src/` changed: rebuild with `npm run build` and commit `dist/` — dist consistency check in CI fails otherwise.
 4. Format/lint/typecheck: `npm run lint` and `npm run format -- --check`. Auto-fix with `npm run format` or `npm run lint -- --fix`.
 5. Test: `npm run test:all` (contract + unit + integration + security). `npm test` runs all tests.
 
@@ -60,14 +60,15 @@ A change is done only when:
 
 Before changing any logic, the agent must read the relevant subsystem document and confirm which contracts and invariants are affected. Any behavior change must be reflected in the corresponding documentation in the same PR, together with regression tests for public behavior.
 
-- Mandatory policy: [docs/agent-guidelines.md](docs/agent-guidelines.md)
-- Subsystem documents: `docs/architecture.md`, `docs/language-providers.md`, `docs/environment-resolution.md`, `docs/autofix-planner.md`, `docs/execution-engine.md`, `docs/pages.md`, `docs/testing.md`
+- Mandatory policy: [docs/guidelines.md](docs/guidelines.md)
+- Subsystem documents: `docs/architecture.md`, `docs/autofix/language-providers.md`, `docs/autofix/environment-resolution.md`, `docs/autofix/planner.md`, `docs/autofix/execution-engine.md`, `docs/pages/index.md`, `docs/testing.md`
 - Distribution / build sync: [docs/maintenance.md](docs/maintenance.md)
+- CI documentation: [docs/ci/index.md](docs/ci/index.md)
 
 ## Where to look
 
 - Public action API (inputs/outputs/steps): `pages/action.yml`, `autofix/action.yml`.
 - Behavior details: [pages/README.md](pages/README.md), [autofix/README.md](autofix/README.md).
-- Environment resolution: [docs/environment-resolution.md](docs/environment-resolution.md).
-- Build/release/test architecture: [docs/maintenance.md](docs/maintenance.md), [docs/integration-testing.md](docs/integration-testing.md).
+- Environment resolution: [docs/autofix/environment-resolution.md](docs/autofix/environment-resolution.md).
+- Build/release/test architecture: [docs/maintenance.md](docs/maintenance.md), [docs/testing.md](docs/testing.md).
 - CI workflows: `.github/workflows/` (ci.yml, unit-tests.yml, integration-tests.yml, action-e2e.yml, security-tests.yml).
