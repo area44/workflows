@@ -61,9 +61,9 @@ A change is done only when:
 Before changing any logic, the agent must read the relevant subsystem document and confirm which contracts and invariants are affected. Any behavior change must be reflected in the corresponding documentation in the same PR, together with regression tests for public behavior.
 
 - Mandatory policy: [docs/guidelines.md](docs/guidelines.md)
-- Subsystem documents: `docs/architecture.md`, `docs/autofix/language-providers.md`, `docs/environment-resolver.md`, `docs/autofix/planner.md`, `docs/autofix/execution-engine.md`, `docs/pages/index.md`, `docs/testing.md`
+- Subsystem documents: `docs/architecture.md`, `docs/autofix/language-providers.md`, `docs/environment-resolver.md`, `docs/autofix/planner.md`, `docs/autofix/execution-engine.md`, `docs/pages.md`, `docs/testing.md`
 - Distribution / build sync: [docs/maintenance.md](docs/maintenance.md)
-- CI documentation: [docs/ci/index.md](docs/ci/index.md)
+- CI documentation: [docs/ci.md](docs/ci.md)
 
 ## Where to look
 

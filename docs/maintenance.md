@@ -61,7 +61,7 @@ Uses `@changesets/cli`. The package is `"private": true`, so it is tagged and re
 3. The action creates or updates a Version PR by running `npm run version`.
 4. Merging the Version PR pushes to `main`; after CI passes, the release workflow runs the Changesets publish script (`npm run release`), creating git tags and GitHub Releases.
 
-Release runs in a separate workflow (`.github/workflows/release.yml`) triggered by `workflow_run` when the CI workflow completes successfully on a push to `main`. It does not re-run the test suite; it rebuilds and re-verifies `dist/` consistency, validates generated artifacts, and then runs the Changesets action. If CI fails, no release is created.
+Release runs in a separate workflow (`.github/workflows/release.yml`) triggered by `workflow_run` when the CI workflow completes successfully on a push to `main`. It does not re-run build or tests (build and dist consistency are already verified in CI); it only runs the Changesets action to create/update the Version PR and publish the release. If CI fails, no release is created.
 
 ## Public API Compatibility
 

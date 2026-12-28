@@ -114,7 +114,7 @@ Shared scenario factory: `tests/support/scenario.ts` wraps `tests/support/consum
 - [docs/maintenance.md](./docs/maintenance.md) — sources of truth, build pipeline, quality gates, release process.
 - [docs/testing.md](./docs/testing.md) — test architecture, layers, scenario factories, regression requirements.
 - [docs/guidelines.md](./docs/guidelines.md) — contributor and AI coding agent rules.
-- [docs/ci/index.md](./docs/ci/index.md) — CI workflows, job dependencies, quality gates.
+- [docs/ci.md](./docs/ci.md) — CI workflows, job dependencies, quality gates.
 - [docs/errors.md](./docs/errors.md) — error handling and failure reporting.
 - [docs/security.md](./docs/security.md) — trust boundaries and command execution safety.
 - [AGENTS.md](./AGENTS.md) — repository-level instructions for coding agents.

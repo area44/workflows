@@ -4,7 +4,7 @@ The environment resolver is shared by both Pages and Autofix. It is implemented 
 
 ## Shared contract
 
-The shared contract (runtime precedence, package manager precedence, fail-closed rules, version preservation, lockfile handling) is documented here. Subsystem-specific aspects are covered in the respective subsystem documents (`docs/autofix/index.md`, `docs/pages/index.md`).
+The shared contract (runtime precedence, package manager precedence, fail-closed rules, version preservation, lockfile handling) is documented here. Subsystem-specific aspects are covered in the respective subsystem documents (`docs/autofix/index.md`, `docs/pages.md`).
 
 ## Project discovery
 

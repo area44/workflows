@@ -25,43 +25,6 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
 
-      - name: Setup Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.15.1"
-          cache: "npm"
-          cache-dependency-path: "package-lock.json"
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build dist
-        run: npm run build
-
-      - name: Verify dist consistency
-        shell: bash
-        run: |
-          if [ -n "$(git status --porcelain --untracked-files=all -- dist/)" ]; then
-            echo "dist/ is out of sync with src/ (untracked or modified files present):"
-            git status --short --untracked-files=all -- dist/
-            git diff -- dist/
-            exit 1
-          fi
-
-      - name: Validate generated artifacts
-        shell: bash
-        run: |
-          for artifact in \
-            dist/autofix.mjs \
-            dist/environment-resolver.mjs \
-            dist/pages/build-command.mjs \
-            dist/pages/site-variables.mjs; do
-            if [ ! -f "$artifact" ]; then
-              echo "Error: Expected generated artifact '$artifact' is missing." >&2
-              exit 1
-            fi
-          done
-
       - name: Create Version PR or Tag Release
         id: changesets
         uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
