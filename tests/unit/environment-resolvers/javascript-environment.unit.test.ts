@@ -62,7 +62,51 @@ describe("javascript-env", () => {
       const res = resolveJsEnvironment("auto", tempDir);
       expect(res.detected).toBe(true);
       expect(res.packageManager).toEqual({ name: "pnpm", version: "9.1.0" });
-      expect(res.runtime).toEqual({ name: "bun" });
+      expect(res.runtime).toEqual({ name: "bun", version: "1.2.0" });
+    });
+
+    it("should resolve Bun version from devEngines.bun string form (bun@1.4.0)", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ name: "bun-app", devEngines: { bun: "bun@1.4.0" } }),
+      );
+
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(true);
+      expect(res.runtime).toEqual({ name: "bun", version: "1.4.0" });
+    });
+
+    it("should resolve Bun version from devEngines.bun object form", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ name: "bun-app", devEngines: { bun: { name: "bun", version: "1.4.0" } } }),
+      );
+
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(true);
+      expect(res.runtime).toEqual({ name: "bun", version: "1.4.0" });
+    });
+
+    it("should not set Bun version when only packageManager is Bun with no version file", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ name: "bun-app", packageManager: "bun@latest" }),
+      );
+
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(true);
+      expect(res.runtime).toEqual({ name: "bun", version: undefined });
+    });
+
+    it("should not set runtime version for Node.js runtime", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ name: "app", packageManager: "npm@10.0.0" }),
+      );
+
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(true);
+      expect(res.runtime).toEqual({ name: "node", version: undefined });
     });
 
     it("should suppress JS detection logs when package.json is absent", () => {

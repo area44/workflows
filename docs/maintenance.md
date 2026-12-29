@@ -28,23 +28,7 @@ Each action is a root directory with an `action.yml` (inputs, outputs, step guar
 
 `dist/` is committed and must match `src/`. The "Verify dist consistency" step in the `ci` job of `.github/workflows/ci.yml` runs `npm run build` and fails if `git status --porcelain dist/` is non-empty. It is a step inside the CI job, not a standalone CI job.
 
-## Quality gates
-
-| Gate              | Command / step              |
-| ----------------- | --------------------------- |
-| Install           | `npm ci`                    |
-| Lint + typecheck  | `npm run lint` (`vp lint`)  |
-| Format check      | `npm run format -- --check` |
-| Build             | `npm run build` (`vp pack`) |
-| Contract tests    | `npm run test:contract`     |
-| Unit tests        | `npm run test:unit`         |
-| Integration tests | `npm run test:integration`  |
-| Security tests    | `npm run test:security`     |
-| All test layers   | `npm run test:all`          |
-| Verify all gates  | `npm run verify`            |
-| Action CI matrix  | `.github/workflows/`        |
-
-See [`docs/ci.md`](ci.md) for the full CI workflow inventory and trigger details.
+See [`docs/ci.md`](ci.md) for the full CI workflow inventory, quality gates, and trigger details.
 
 ## Release
 

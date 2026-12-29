@@ -55,6 +55,7 @@ export interface ResolvedJavaScriptEnvironment {
   detected: boolean;
   runtime: {
     name: "node" | "bun";
+    version?: string;
   };
   packageManager: {
     name: "npm" | "pnpm" | "bun";

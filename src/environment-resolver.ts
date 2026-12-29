@@ -277,6 +277,10 @@ export function writeOutput(env: ResolvedEnvironment): void {
   // package manager version (e.g. pnpm/setup `version`).
   core.setOutput("setup-javascript-package-manager-version", js.packageManager.version ?? "");
 
+  // Bun runtime version (when Bun is the resolved runtime). Used by setup-bun
+  // `bun-version` input. Distinct from the package manager version.
+  core.setOutput("setup-javascript-runtime-version", js.runtime.version ?? "");
+
   // Public ecosystem outputs
   core.setOutput("javascript-detected", String(js.detected));
   core.setOutput("javascript-runtime", js.runtime.name);
