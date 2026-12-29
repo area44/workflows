@@ -16,7 +16,7 @@ This document is distinct from [`docs/testing.md`](./testing.md), which explains
 | `.github/workflows/security-tests.yml`    | push/PR to `main`                                  | build dist, `npm run test:security`                                                             |
 | `.github/workflows/release.yml`           | `workflow_run` after CI succeeds on push to `main` | runs changesets only (build and dist consistency already verified in CI, no test re-run)        |
 
-All workflows use pinned action versions, run on push to `main` and pull requests, and fail closed.
+All workflows use pinned action versions and fail closed. Workflows other than `release.yml` run on push to `main` and pull requests; `release.yml` runs via `workflow_run` after CI succeeds on a push to `main`.
 
 ## Job dependencies and execution order
 

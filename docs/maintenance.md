@@ -44,14 +44,7 @@ Each action is a root directory with an `action.yml` (inputs, outputs, step guar
 | Verify all gates  | `npm run verify`            |
 | Action CI matrix  | `.github/workflows/`        |
 
-`CI` runs on every push to `main` and pull request via:
-
-- `.github/workflows/ci.yml` — lint, format check, build dist, verify dist consistency
-- `.github/workflows/contract-tests.yml` — `npm run test:contract`
-- `.github/workflows/unit-tests.yml` — `npm run test:unit`
-- `.github/workflows/integration-tests.yml` — build dist, `npm run test:integration`
-- `.github/workflows/action-e2e.yml` — build dist, test Pages + Autofix composite actions
-- `.github/workflows/security-tests.yml` — build dist, `npm run test:security`
+See [`docs/ci.md`](ci.md) for the full CI workflow inventory and trigger details.
 
 ## Release
 
@@ -62,7 +55,7 @@ Uses `@changesets/cli`. The package is `"private": true`, so it is tagged and re
 3. The action creates or updates a Version PR by running `npm run version`.
 4. Merging the Version PR pushes to `main`; after CI passes, the release workflow runs the Changesets publish script (`npm run release`), creating git tags and GitHub Releases.
 
-Release runs in a separate workflow (`.github/workflows/release.yml`) triggered by `workflow_run` when the CI workflow completes successfully on a push to `main`. It does not re-run build or tests (build and dist consistency are already verified in CI); it only runs the Changesets action to create/update the Version PR and publish the release. If CI fails, no release is created.
+See [`docs/ci.md`](ci.md) for the full CI workflow inventory, release trigger details, and gating.
 
 ## Public API Compatibility
 

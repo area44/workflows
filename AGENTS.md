@@ -54,7 +54,7 @@ A change is done only when:
 - `npm run format -- --check` passes.
 - `npm run test:all` passes (all 5 test layers: contract, unit, integration, e2e, security).
 - If `src/` changed: `npm run build` was run and `dist/` changes are staged.
-- CI workflows (`.github/workflows/ci.yml`, `unit-tests.yml`, `integration-tests.yml`, `action-e2e.yml`, `security-tests.yml`) are updated if test infrastructure changed.
+- CI workflows (`.github/workflows/ci.yml`, `contract-tests.yml`, `unit-tests.yml`, `integration-tests.yml`, `action-e2e.yml`, `security-tests.yml`) are updated if test infrastructure changed.
 
 ## Documentation policy
 
@@ -71,4 +71,4 @@ Before changing any logic, the agent must read the relevant subsystem document a
 - Behavior details: [pages/README.md](pages/README.md), [autofix/README.md](autofix/README.md).
 - Environment resolution: [docs/environment-resolver.md](docs/environment-resolver.md).
 - Build/release/test architecture: [docs/maintenance.md](docs/maintenance.md), [docs/testing.md](docs/testing.md).
-- CI workflows: `.github/workflows/` (ci.yml, unit-tests.yml, integration-tests.yml, action-e2e.yml, security-tests.yml).
+- CI workflows: `.github/workflows/` (ci.yml, contract-tests.yml, unit-tests.yml, integration-tests.yml, action-e2e.yml, security-tests.yml).
