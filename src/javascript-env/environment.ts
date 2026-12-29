@@ -8,6 +8,42 @@ import { inspectJsProjectEnvironment } from "./project-inspector";
 import { resolveRuntime } from "./runtime-resolver";
 import { resolveToolchain } from "./toolchain-resolver";
 
+function extractVersionFromRuntimeEntry(entry: unknown): string | undefined {
+  if (typeof entry === "string") {
+    const trimmed = entry.trim();
+    const atIdx = trimmed.indexOf("@");
+    if (atIdx !== -1 && atIdx < trimmed.length - 1) {
+      return trimmed.slice(atIdx + 1).trim();
+    }
+    return undefined;
+  }
+  if (typeof entry === "object" && entry !== null) {
+    const obj = entry as Record<string, unknown>;
+    if (typeof obj.version === "string" && obj.version.trim() !== "") {
+      return obj.version.trim();
+    }
+    return undefined;
+  }
+  return undefined;
+}
+
+function isBunRuntimeEntry(entry: unknown): boolean {
+  if (typeof entry === "string") {
+    const trimmed = entry.trim().toLowerCase();
+    return (
+      trimmed === "bun" ||
+      trimmed.startsWith("bun@") ||
+      trimmed.startsWith("bun:") ||
+      trimmed.startsWith("bun ")
+    );
+  }
+  if (typeof entry === "object" && entry !== null) {
+    const name = (entry as Record<string, unknown>).name;
+    return typeof name === "string" && name.trim().toLowerCase() === "bun";
+  }
+  return false;
+}
+
 function resolveBunVersion(
   pkg: import("./types").JsPackageManifest | undefined,
   project: import("./types").JsProjectEnvironment,
@@ -17,25 +53,27 @@ function resolveBunVersion(
     pkg?.devEngines && typeof pkg.devEngines === "object"
       ? (pkg.devEngines as Record<string, unknown>)
       : undefined;
-  const bunDecl = devEngines?.["bun"];
 
+  // devEngines.bun (direct Bun declaration, e.g. "bun@1.4.0" or {name: "bun", version: "1.4.0"})
+  const bunDecl = devEngines?.["bun"];
   if (bunDecl !== undefined) {
-    if (typeof bunDecl === "string") {
-      const trimmed = bunDecl.trim();
-      if (trimmed !== "" && trimmed.toLowerCase() !== "bun") {
-        const atIdx = trimmed.indexOf("@");
-        if (atIdx !== -1) {
-          return trimmed.slice(atIdx + 1).trim();
-        }
-      }
-    } else if (typeof bunDecl === "object" && bunDecl !== null) {
-      const obj = bunDecl as Record<string, unknown>;
-      if (typeof obj.version === "string" && obj.version.trim() !== "") {
-        return obj.version.trim();
+    const ver = extractVersionFromRuntimeEntry(bunDecl);
+    if (ver !== undefined) return ver;
+  }
+
+  // devEngines.runtime (array or single entry declaring Bun, e.g. [{name: "bun", version: "1.4.0"}])
+  const runtimeDecl = devEngines?.["runtime"];
+  if (runtimeDecl !== undefined) {
+    const entries = Array.isArray(runtimeDecl) ? runtimeDecl : [runtimeDecl];
+    for (const entry of entries) {
+      if (isBunRuntimeEntry(entry)) {
+        const ver = extractVersionFromRuntimeEntry(entry);
+        if (ver !== undefined) return ver;
       }
     }
   }
 
+  // .bun-version file
   if (project.hasBunVersionFile) {
     try {
       const fileContent = fs.readFileSync(path.join(cwd, ".bun-version"), "utf8").trim();

@@ -98,6 +98,45 @@ describe("javascript-env", () => {
       expect(res.runtime).toEqual({ name: "bun", version: undefined });
     });
 
+    it("should resolve Bun version from devEngines.runtime array with Bun object entry", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({
+          name: "bun-app",
+          devEngines: { runtime: [{ name: "bun", version: "1.4.0" }] },
+        }),
+      );
+
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(true);
+      expect(res.runtime).toEqual({ name: "bun", version: "1.4.0" });
+    });
+
+    it("should resolve Bun version from devEngines.runtime string form (bun@1.4.0)", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({ name: "bun-app", devEngines: { runtime: "bun@1.4.0" } }),
+      );
+
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(true);
+      expect(res.runtime).toEqual({ name: "bun", version: "1.4.0" });
+    });
+
+    it("should resolve Bun version from devEngines.runtime single object entry", () => {
+      fs.writeFileSync(
+        path.join(tempDir, "package.json"),
+        JSON.stringify({
+          name: "bun-app",
+          devEngines: { runtime: { name: "bun", version: "1.4.0" } },
+        }),
+      );
+
+      const res = resolveJsEnvironment("auto", tempDir);
+      expect(res.detected).toBe(true);
+      expect(res.runtime).toEqual({ name: "bun", version: "1.4.0" });
+    });
+
     it("should not set runtime version for Node.js runtime", () => {
       fs.writeFileSync(
         path.join(tempDir, "package.json"),
