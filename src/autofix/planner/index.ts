@@ -19,15 +19,88 @@ import { processCandidateTools, processStandaloneAdapters } from "./scope-resolv
 
 type ToolRecord = { id: string; name: string; reason?: string; providerId?: string };
 
+function taskIdentityKey(task: ExecutionTask): string {
+  return `${task.id}@${task.cwd}`;
+}
+
+/**
+ * Serializes a task's `env` map deterministically. Object key order is not guaranteed
+ * by JavaScript, so keys are sorted before serialization to ensure two equivalent env
+ * maps always produce the same semantic key.
+ */
+function serializeEnv(env: ExecutionTask["env"]): string {
+  if (!env) return "undefined";
+  const keys = Object.keys(env).sort();
+  const entries = keys.map((key) => `${JSON.stringify(key)}:${JSON.stringify(env[key])}`);
+  return `{${entries.join(",")}}`;
+}
+
+/**
+ * Canonical semantic key for a task. Two tasks are considered duplicates (and one is
+ * dropped) only when every field that affects execution behavior is identical:
+ *
+ * - `id`, `cwd`, `toolId`, `toolName`, `providerId` — task identity, owning tool, tool display name, and owning provider
+ * - `executable`, `args`, `capability`, `capabilities` — what runs and what it provides
+ * - `env` — environment variables passed to the process
+ * - `provisioningCwd` — directory used to resolve the executable
+ * - `resolution` — executable resolution strategy
+ * - `requiredPackage` — package that must be installed for the task
+ * - `timeoutMs` — per-task timeout
+ *
+ * Fields intentionally excluded:
+ * - `formatFailure` — compared by reference identity (`===`) separately because it is a
+ *   function callback and cannot be serialized. Two tasks with different `formatFailure`
+ *   references are a genuine conflict, not duplicates.
+ * - `description` — human-readable only, does not affect execution.
+ *
+ * Any difference in the included fields for the same id@cwd is a genuine conflict
+ * that must not be silently dropped.
+ */
+function taskSemanticKey(task: ExecutionTask): string {
+  return JSON.stringify({
+    id: task.id,
+    cwd: task.cwd,
+    toolId: task.toolId,
+    toolName: task.toolName,
+    providerId: task.providerId,
+    executable: task.executable,
+    args: task.args,
+    capability: task.capability,
+    capabilities: task.capabilities ?? [],
+    env: serializeEnv(task.env),
+    provisioningCwd: task.provisioningCwd ?? undefined,
+    resolution: task.resolution ?? undefined,
+    requiredPackage: task.requiredPackage ?? undefined,
+    timeoutMs: task.timeoutMs ?? undefined,
+  });
+}
+
 function deduplicateTasks(tasks: ExecutionTask[]): ExecutionTask[] {
   const deduplicatedTasks: ExecutionTask[] = [];
-  const seenTaskIds = new Set<string>();
+  const seenByIdentity = new Map<
+    string,
+    { semantic: string; formatFailure: ExecutionTask["formatFailure"] | undefined }
+  >();
   for (const task of tasks) {
-    const key = `${task.id}@${task.cwd}`;
-    if (!seenTaskIds.has(key)) {
-      seenTaskIds.add(key);
+    const identity = taskIdentityKey(task);
+    const semantic = taskSemanticKey(task);
+    const previous = seenByIdentity.get(identity);
+    if (previous === undefined) {
+      seenByIdentity.set(identity, { semantic, formatFailure: task.formatFailure });
       deduplicatedTasks.push(task);
+      continue;
     }
+    if (previous.semantic !== semantic || previous.formatFailure !== task.formatFailure) {
+      throw new Error(
+        `Conflicting autofix tasks with identity "${identity}": tasks share the same id and cwd but differ in execution-relevant fields. ` +
+          `Previous semantics: ${previous.semantic}. Current semantics: ${semantic}. ` +
+          `Task deduplication requires tasks to be semantically identical (same id, cwd, toolId, toolName, providerId, executable, args, capability, capabilities, env, provisioningCwd, resolution, requiredPackage, and timeoutMs). ` +
+          `formatFailure is compared by reference identity; a different formatFailure callback is a conflict, not a duplicate. ` +
+          `description is an attribution field and does not affect execution. ` +
+          `Resolve the conflict before planning; tasks are never silently dropped.`,
+      );
+    }
+    // Semantically identical: drop the duplicate, keeping the first occurrence.
   }
   return deduplicatedTasks;
 }

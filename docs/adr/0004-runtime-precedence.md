@@ -53,4 +53,4 @@ Signals considered:
 
 - ADR 0003: Validation fails on contradictory configuration
 - `src/javascript-env/runtime-resolver.ts` — `resolveRuntime` and `validateRuntimeConflicts`
-- `docs/environment-resolution.md` — Runtime precedence rules
+- `docs/environment-resolver.md` — Runtime precedence rules

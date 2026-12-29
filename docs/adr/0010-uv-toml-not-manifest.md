@@ -49,4 +49,4 @@ Python project identification and package-manager detection are separate respons
 - ADR 0005: Python project detection includes source files
 - ADR 0006: uv over pip when both available
 - `src/python-env/project-inspector.ts` — `hasPythonProject` explicitly checks `pyproject.toml`, not `uv.toml`
-- `docs/environment-resolution.md` — Python Project Detection
+- `docs/environment-resolver.md` — Python Project Detection

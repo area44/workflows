@@ -2,7 +2,7 @@
  * Security tests — malformed manifests.
  *
  * Validates fail-closed behavior when project manifests are malformed:
- * - Invalid JSON package.json still reports hasPackageJson=true (not silently skipped)
+ * - Invalid JSON package.json fails closed (throws) instead of detecting or falling back
  * - Invalid TOML pyproject.toml does not crash Python resolution (source still detected)
  * - Invalid TOML Cargo.toml does not crash Rust resolution (source still detected)
  * - No arbitrary `fix` script fallback to typecheck
@@ -44,16 +44,13 @@ afterEach(() => {
 });
 
 describe("Malformed manifests — fail-closed", () => {
-  it("invalid JSON package.json reports packageJsonError but still detects package", () => {
+  it("invalid JSON package.json fails closed instead of detecting or falling back", () => {
     const dir = tempDir();
     writeFile(dir, "package.json", "{ not valid json }\n");
     const prev = process.cwd();
     process.chdir(dir);
     try {
-      const env = resolveJsEnvironment();
-      // Malformed package.json still counts as detected (hasPackageJson true)
-      // but produces a warning rather than silently classifying as typecheck.
-      expect(env.detected).toBe(true);
+      expect(() => resolveJsEnvironment()).toThrow(/Failed to detect package manager/);
     } finally {
       process.chdir(prev);
     }

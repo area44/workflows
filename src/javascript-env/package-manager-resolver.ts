@@ -1,5 +1,4 @@
-import * as core from "@actions/core";
-import { valid as validSemver } from "semver";
+import { valid as validSemver, validRange as validSemverRange } from "semver";
 
 const KNOWN_DIST_TAGS = new Set([
   "latest",
@@ -17,9 +16,19 @@ function isValidVersionSuffix(version: string): boolean {
   return validSemver(version) !== null;
 }
 
+function isValidVersionRange(version: string): boolean {
+  if (!version) return false;
+  if (KNOWN_DIST_TAGS.has(version.toLowerCase())) return true;
+  return validSemverRange(version) !== null;
+}
+
 import type { JsPackageManagerInfo, JsPackageManifest, JsProjectEnvironment } from "./types";
 
-function parsePackageManagerName(value: string, source: string): "npm" | "pnpm" | "bun" {
+function parsePackageManagerName(
+  value: string,
+  source: string,
+  allowRange = false,
+): JsPackageManagerInfo {
   const trimmed = value.trim();
   if (!trimmed) {
     throw new Error(`Invalid package manager in ${source}: expected npm, pnpm, or bun.`);
@@ -31,27 +40,45 @@ function parsePackageManagerName(value: string, source: string): "npm" | "pnpm" 
       `Unsupported package manager '${value}' in ${source}. Supported package managers are npm, pnpm, and bun.`,
     );
   }
+  let version: string | undefined;
   if (atIdx !== -1) {
-    const version = trimmed.slice(atIdx + 1).trim();
-    if (!version || !isValidVersionSuffix(version)) {
-      throw new Error(
-        `Unsupported package manager '${value}' in ${source}. Version suffix must be a valid semver version or dist-tag.`,
-      );
+    version = trimmed.slice(atIdx + 1).trim();
+    const isValid = allowRange ? isValidVersionRange : isValidVersionSuffix;
+    if (!version || !isValid(version)) {
+      const requirement = allowRange
+        ? "Version suffix must be a valid semver version, range, or dist-tag."
+        : "Version suffix must be a valid semver version or dist-tag; ranges are not allowed in packageManager.";
+      throw new Error(`Unsupported package manager '${value}' in ${source}. ${requirement}`);
     }
   }
-  return name;
+  return version === undefined ? { name } : { name, version };
 }
 
 function parseDevEnginePmItem(pm: unknown): JsPackageManagerInfo {
   if (typeof pm === "string") {
-    return { name: parsePackageManagerName(pm, "devEngines.packageManager") };
+    return parsePackageManagerName(pm, "devEngines.packageManager", true);
   }
   if (typeof pm === "object" && pm !== null) {
     const obj = pm as Record<string, unknown>;
     if (typeof obj.name === "string" || typeof obj.name === "number") {
-      return {
-        name: parsePackageManagerName(String(obj.name), "devEngines.packageManager"),
-      };
+      const name = String(obj.name);
+      const parsed = parsePackageManagerName(name, "devEngines.packageManager", true);
+      // Preserve the version constraint from the object form (e.g. {name: "pnpm", version: "^9.0.0"}).
+      if (obj.version !== undefined) {
+        if (typeof obj.version !== "string") {
+          throw new Error(
+            `Invalid devEngines.packageManager: version must be a string, got ${typeof obj.version}.`,
+          );
+        }
+        const version = obj.version.trim();
+        if (!version || !isValidVersionRange(version)) {
+          throw new Error(
+            `Unsupported package manager version '${version}' in devEngines.packageManager. Version suffix must be a valid semver version, range, or dist-tag.`,
+          );
+        }
+        return { ...parsed, version };
+      }
+      return parsed;
     }
   }
   throw new Error(
@@ -87,9 +114,13 @@ function getDevEnginePackageManager(pkg: JsPackageManifest): JsPackageManagerInf
 export function resolvePmFromPackageJson(
   project: JsProjectEnvironment,
 ): JsPackageManagerInfo | undefined {
+  // Fail-closed: a package.json that exists but cannot be read or parsed must halt
+  // resolution rather than falling through to a lockfile or the npm default.
   if (project.packageJsonError) {
     if (project.hasPackageJson) {
-      core.warning(`Failed to detect package manager: ${project.packageJsonError}`);
+      throw new Error(
+        `Failed to detect package manager: package.json is ${project.packageJsonErrorType} (${project.packageJsonError}). Fix or remove the manifest before running setup/install.`,
+      );
     }
     return undefined;
   }
@@ -111,23 +142,8 @@ export function resolvePmFromPackageJson(
         `Unsupported package manager ''. Supported package managers are npm, pnpm, and bun.`,
       );
     }
-    const atIdx = trimmed.indexOf("@");
-    const rawName = (atIdx !== -1 ? trimmed.slice(0, atIdx) : trimmed).trim();
-    const name = rawName.toLowerCase();
-    if (name !== "npm" && name !== "pnpm" && name !== "bun") {
-      throw new Error(
-        `Unsupported package manager '${rawName}'. Supported package managers are npm, pnpm, and bun.`,
-      );
-    }
-    if (atIdx !== -1) {
-      const version = trimmed.slice(atIdx + 1).trim();
-      if (!version || !isValidVersionSuffix(version)) {
-        throw new Error(
-          `Unsupported package manager '${pkg.packageManager}'. Version suffix must be a valid semver version or dist-tag.`,
-        );
-      }
-    }
-    return { name, source: "packageManager" };
+    const parsed = parsePackageManagerName(trimmed, "package.json packageManager");
+    return { ...parsed, source: "packageManager" };
   }
 
   const devPm = getDevEnginePackageManager(pkg);
@@ -152,11 +168,9 @@ export function resolvePmFromLockfiles(
 
   if (detectedLocks.length > 1) {
     const fileList = detectedLocks.map((l) => l.file).join(", ");
-    if (project.hasPackageJson) {
-      core.warning(
-        `Multiple conflicting lockfiles found (${fileList}). Selecting '${detectedLocks[0].file}' (${detectedLocks[0].name}) based on priority precedence.`,
-      );
-    }
+    throw new Error(
+      `Multiple conflicting lockfiles found (${fileList}). Cannot determine the package manager automatically: declare packageManager in package.json (or devEngines.packageManager) to resolve explicitly.`,
+    );
   }
 
   const selected = detectedLocks[0];

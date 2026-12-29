@@ -28,7 +28,7 @@ Use **composite actions** with bundled Node entrypoints in `dist/`.
 
 ### Negative
 
-- **Dist commitment**: Must run `npm run build` and commit `dist/` after every `src/` change (enforced by `check-dist` CI)
+- **Dist commitment**: Must run `npm run build` and commit `dist/` after every `src/` change (enforced by the `Verify dist consistency` step in the `ci` job)
 - **Node.js coupling**: Entrypoints require Node.js on the runner (always available on GitHub-hosted runners)
 - **Action.yml verbosity**: Composite action steps are inline YAML; complex logic moves to entrypoints
 

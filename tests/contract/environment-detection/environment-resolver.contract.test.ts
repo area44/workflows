@@ -651,6 +651,10 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "false");
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "pnpm");
+        expect(core.setOutput).toHaveBeenCalledWith(
+          "setup-javascript-package-manager-version",
+          "9.5.0",
+        );
         expect(core.setOutput).toHaveBeenCalledWith("javascript-package-manager", "pnpm");
       } finally {
         process.chdir(originalCwd);
@@ -678,6 +682,10 @@ describe("environment-resolver", () => {
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-runtime", "true");
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager", "true");
         expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-cache", "");
+        expect(core.setOutput).toHaveBeenCalledWith(
+          "setup-javascript-package-manager-version",
+          "1.4.0",
+        );
       } finally {
         process.chdir(originalCwd);
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -1026,6 +1034,61 @@ describe("environment-resolver", () => {
       expect(core.setOutput).toHaveBeenCalledWith("rust-setup", "false");
       expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-channel", "");
       expect(core.setOutput).toHaveBeenCalledWith("rust-toolchain-file-name", "");
+    });
+
+    it("should emit setup-javascript-package-manager-version output when a version is declared", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: true,
+          runtime: { name: "node" },
+          packageManager: { name: "pnpm", version: "9.1.0" },
+          toolchain: undefined,
+        },
+        python: {
+          detected: false,
+          packageManager: null,
+          hasSource: false,
+        },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
+      };
+
+      writeOutput(env);
+
+      expect(core.setOutput).toHaveBeenCalledWith(
+        "setup-javascript-package-manager-version",
+        "9.1.0",
+      );
+    });
+
+    it("should emit empty setup-javascript-package-manager-version output when no version is declared", () => {
+      const env: ResolvedEnvironment = {
+        javascript: {
+          detected: true,
+          runtime: { name: "node" },
+          packageManager: { name: "npm" },
+          toolchain: undefined,
+        },
+        python: {
+          detected: false,
+          packageManager: null,
+          hasSource: false,
+        },
+        rust: {
+          detected: false,
+          hasSource: false,
+          hasProject: false,
+          isWorkspace: false,
+        },
+      };
+
+      writeOutput(env);
+
+      expect(core.setOutput).toHaveBeenCalledWith("setup-javascript-package-manager-version", "");
     });
 
     it("should set python-detected to false when no Python source files exist", () => {

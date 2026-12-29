@@ -67,4 +67,4 @@ Signals for pip:
 
 - ADR 0005: Python project detection includes source files
 - `src/python-env/package-manager-detector.ts` — `detectPythonPackageManager` implementation
-- `docs/environment-resolution.md` — Python package manager rules
+- `docs/environment-resolver.md` — Python package manager rules

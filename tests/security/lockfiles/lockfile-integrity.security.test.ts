@@ -3,7 +3,7 @@
  *
  * Validates lockfile safety:
  * - Detection does not modify lockfiles
- * - Multiple conflicting lockfiles produce a warning but select the priority one
+ * - Multiple conflicting lockfiles fail closed (throw) rather than auto-selecting by priority
  * - uv.lock without valid pyproject.toml fails closed (not silently ignored)
  * - Cargo.lock is respected, never auto-created or deleted
  *
@@ -65,7 +65,7 @@ describe("Lockfile integrity — JS", () => {
     }
   });
 
-  it("conflicting lockfiles select priority precedence (pnpm over npm over bun)", () => {
+  it("conflicting lockfiles fail closed instead of auto-selecting by priority", () => {
     const dir = tempDir();
     writeFile(
       dir,
@@ -78,8 +78,7 @@ describe("Lockfile integrity — JS", () => {
     const prev = process.cwd();
     process.chdir(dir);
     try {
-      const env = resolveJsEnvironment();
-      expect(env.packageManager.name).toBe("pnpm");
+      expect(() => resolveJsEnvironment()).toThrow(/Multiple conflicting lockfiles found/);
     } finally {
       process.chdir(prev);
     }

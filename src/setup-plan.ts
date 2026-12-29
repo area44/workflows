@@ -10,6 +10,7 @@ export interface ToolSetupPlan {
 export interface PackageManagerSetupPlan {
   shouldSetup: boolean;
   name: string | null;
+  version?: string;
   cache: string | null;
 }
 
@@ -51,17 +52,20 @@ export function planJavaScriptSetup(js: ResolvedJavaScriptEnvironment): Ecosyste
       ? {
           shouldSetup: js.detected,
           name: "npm",
+          version: js.packageManager.version,
           cache: js.detected ? "npm" : null,
         }
       : pmName === "pnpm"
         ? {
             shouldSetup: js.detected,
             name: "pnpm",
+            version: js.packageManager.version,
             cache: js.detected ? "pnpm" : null,
           }
         : {
             shouldSetup: js.detected,
             name: "bun",
+            version: js.packageManager.version,
             cache: js.detected ? null : null,
           };
 

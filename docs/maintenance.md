@@ -4,12 +4,12 @@ Sources of truth, build pipeline, quality gates, and release process for this re
 
 ## Sources of truth
 
-| Domain               | Authoritative source                             |
-| -------------------- | ------------------------------------------------ |
-| Package version      | `package.json` `version`                         |
-| Public action APIs   | `pages/action.yml`, `autofix/action.yml`         |
-| Build entrypoints    | `vite.config.ts` `pack` array (`src/` → `dist/`) |
-| Environment behavior | `src/environment-resolver.ts` + `tests/`         |
+| Domain               | Authoritative source                                             |
+| -------------------- | ---------------------------------------------------------------- |
+| Package version      | `package.json` `version`                                         |
+| Public action APIs   | `pages/action.yml`, `autofix/action.yml`                         |
+| Build entrypoints    | `vite.config.ts` `pack` array (`src/` → `dist/`)                 |
+| Environment behavior | `src/environment-resolver.ts` + `src/javascript-env/` + `tests/` |
 
 Metadata, API contracts, and version declarations each have exactly one authoritative source; other files reference rather than duplicate them.
 
@@ -26,31 +26,9 @@ Each action is a root directory with an `action.yml` (inputs, outputs, step guar
 - `src/pages/site-variables.ts` → `dist/pages/site-variables.mjs`
 - `src/pages/build-command.ts` → `dist/pages/build-command.mjs`
 
-`dist/` is committed and must match `src/`. The `check-dist` job in `.github/workflows/ci.yml` runs `npm run build` and fails if `git status --porcelain dist/` is non-empty.
+`dist/` is committed and must match `src/`. The "Verify dist consistency" step in the `ci` job of `.github/workflows/ci.yml` runs `npm run build` and fails if `git status --porcelain dist/` is non-empty. It is a step inside the CI job, not a standalone CI job.
 
-## Quality gates
-
-| Gate              | Command / step              |
-| ----------------- | --------------------------- |
-| Install           | `npm ci`                    |
-| Lint + typecheck  | `npm run lint` (`vp lint`)  |
-| Format check      | `npm run format -- --check` |
-| Build             | `npm run build` (`vp pack`) |
-| Contract tests    | `npm run test:contract`     |
-| Unit tests        | `npm run test:unit`         |
-| Integration tests | `npm run test:integration`  |
-| Security tests    | `npm run test:security`     |
-| All test layers   | `npm run test:all`          |
-| Verify all gates  | `npm run verify`            |
-| Action CI matrix  | `.github/workflows/`        |
-
-`quality-test` (lint, format, test) runs on every push to `main` and pull request via:
-
-- `.github/workflows/ci.yml` — lint, format check, build dist, verify dist consistency
-- `.github/workflows/unit-tests.yml` — `npm run test:unit`
-- `.github/workflows/integration-tests.yml` — build dist, `npm run test:integration`
-- `.github/workflows/action-e2e.yml` — build dist, test Pages + Autofix composite actions
-- `.github/workflows/security-tests.yml` — build dist, `npm run test:security`
+See [`docs/ci.md`](ci.md) for the full CI workflow inventory, quality gates, and trigger details.
 
 ## Release
 
@@ -59,7 +37,9 @@ Uses `@changesets/cli`. The package is `"private": true`, so it is tagged and re
 1. PRs with user-facing changes include a changeset (`npm run changeset` → `.changeset/*.md`).
 2. Merging changeset-bearing PRs into `main` triggers the Changesets action.
 3. The action creates or updates a Version PR by running `npm run version`.
-4. Merging the Version PR triggers `npm run release`, creating git tags and GitHub Releases.
+4. Merging the Version PR pushes to `main`; after CI passes, the release workflow runs the Changesets publish script (`npm run release`), creating git tags and GitHub Releases.
+
+See [`docs/ci.md`](ci.md) for the full CI workflow inventory, release trigger details, and gating.
 
 ## Public API Compatibility
 
